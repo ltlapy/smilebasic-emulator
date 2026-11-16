@@ -10,8 +10,8 @@ rust-version.workspace = true
 # Native code for the interpreter's fused entries: see docs/performance/jit-design.md.
 # Only sb-core's `jit` feature, off by default, pulls this crate in.
 [dependencies]
-cranelift-codegen = { version = "0.124", default-features = false, features = ["std", "host-arch"] }
-cranelift-frontend = { version = "0.124", default-features = false, features = ["std"] }
+cranelift-codegen = { version = "0.137", default-features = false, features = ["std", "host-arch"] }
+cranelift-frontend = { version = "0.137", default-features = false, features = ["std"] }
 target-lexicon = { version = "0.13", default-features = false }
 
 [lints]

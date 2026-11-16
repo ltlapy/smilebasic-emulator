@@ -12,7 +12,8 @@ use std::mem::{offset_of, size_of};
 use cranelift_codegen::control::ControlPlane;
 use cranelift_codegen::ir::condcodes::{FloatCC, IntCC};
 use cranelift_codegen::ir::{
-    self, AbiParam, Block, BlockArg, InstBuilder, MemFlags, Signature, UserFuncName, Value, types,
+    self, AbiParam, Block, BlockArg, InstBuilder, MemFlagsData, Signature, UserFuncName, Value,
+    types,
 };
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
@@ -143,7 +144,10 @@ struct Restart {
     charged: u32,
 }
 
-const FLAGS: MemFlags = MemFlags::trusted();
+/// Aligned and never trapping: every address is a table pointer plus an
+/// offset below `need`. Nothing more is promised: no alias regions, and no
+/// `readonly` or `can_move`, as native code writes the tables it reads.
+const FLAGS: MemFlagsData = MemFlagsData::trusted();
 
 // The offsets of the fields of `Ctx` that native code reads and writes.
 const CTX_TABLES: [i32; 2] = [
@@ -227,7 +231,7 @@ fn build(
     }
     g.b.seal_all_blocks();
     let need = g.need;
-    g.b.finalize();
+    g.b.finalize(isa.frontend_config());
     Ok((func, need))
 }
 
@@ -321,7 +325,10 @@ impl Gen<'_, '_> {
     fn fail_if(&mut self, cond: Value) {
         let Restart { pc, charged } = self.restart;
         let pc = self.b.ins().iconst(types::I64, i64::from(pc));
-        let left = self.b.ins().iadd_imm(self.left_before, -i64::from(charged));
+        let left = self
+            .b
+            .ins()
+            .iadd_imm_s(self.left_before, -i64::from(charged));
         let on = self.b.create_block();
         let args = [BlockArg::Value(pc), BlockArg::Value(left)];
         self.b.ins().brif(cond, self.fail, &args, on, &[]);
@@ -329,7 +336,7 @@ impl Gen<'_, '_> {
     }
 
     fn fail_unless(&mut self, cond: Value) {
-        let not = self.b.ins().icmp_imm(IntCC::Equal, cond, 0);
+        let not = self.b.ins().icmp_imm_s(IntCC::Equal, cond, 0);
         self.fail_if(not);
     }
 
@@ -376,7 +383,7 @@ impl Gen<'_, '_> {
     }
 
     fn is_tag(&mut self, tag: Value, want: u8) -> Value {
-        self.b.ins().icmp_imm(IntCC::Equal, tag, i64::from(want))
+        self.b.ins().icmp_imm_s(IntCC::Equal, tag, i64::from(want))
     }
 
     /// The value, failing if it is not a number.
@@ -582,14 +589,14 @@ impl Gen<'_, '_> {
     /// Whether a number is not zero, as an `i8`; a NaN is not zero.
     fn truth(&mut self, v: Val) -> Value {
         match self.expect_number(v) {
-            Val::Int(x) => self.b.ins().icmp_imm(IntCC::NotEqual, x, 0),
+            Val::Int(x) => self.b.ins().icmp_imm_s(IntCC::NotEqual, x, 0),
             Val::Real(x) => {
                 let zero = self.b.ins().f64const(0.0);
                 self.b.ins().fcmp(FloatCC::NotEqual, x, zero)
             }
             Val::Dyn { tag, int, real, .. } => {
                 let is = self.is_tag(tag, self.layout.int_tag);
-                let i = self.b.ins().icmp_imm(IntCC::NotEqual, int, 0);
+                let i = self.b.ins().icmp_imm_s(IntCC::NotEqual, int, 0);
                 let zero = self.b.ins().f64const(0.0);
                 let r = self.b.ins().fcmp(FloatCC::NotEqual, real, zero);
                 self.b.ins().select(is, i, r)
@@ -619,12 +626,12 @@ impl Gen<'_, '_> {
                 let (x, y) = (self.expect_int(a), self.expect_int(b));
                 // Division by zero is an error, and division by -1 wraps, but
                 // Cranelift's division traps: both are left to the interpreter.
-                let zero = self.b.ins().icmp_imm(IntCC::Equal, y, 0);
+                let zero = self.b.ins().icmp_imm_s(IntCC::Equal, y, 0);
                 self.fail_if(zero);
                 let minus = self
                     .b
                     .ins()
-                    .icmp_imm(IntCC::Equal, y, i64::from(-1i32 as u32));
+                    .icmp_imm_s(IntCC::Equal, y, i64::from(-1i32 as u32));
                 self.fail_if(minus);
                 // Cranelift 0.124 divides by a constant -2147483648 wrongly
                 // (-2147483648 DIV it gives -1), which the operator test
@@ -632,7 +639,7 @@ impl Gen<'_, '_> {
                 let min = self
                     .b
                     .ins()
-                    .icmp_imm(IntCC::Equal, y, i64::from(i32::MIN as u32));
+                    .icmp_imm_s(IntCC::Equal, y, i64::from(i32::MIN as u32));
                 self.fail_if(min);
                 Val::Int(match op {
                     B::IntDiv => self.b.ins().sdiv(x, y),
@@ -677,7 +684,7 @@ impl Gen<'_, '_> {
             }
             UnOp::LogicalNot => {
                 let t = self.truth(a);
-                let c = self.b.ins().icmp_imm(IntCC::Equal, t, 0);
+                let c = self.b.ins().icmp_imm_s(IntCC::Equal, t, 0);
                 self.bool_int(c)
             }
             UnOp::Truthy => {
@@ -704,7 +711,7 @@ impl Gen<'_, '_> {
     fn fail_if_heap(&mut self, p: Place) -> Result<(), String> {
         let (base, at) = self.place(p)?;
         let old = self.b.ins().load(types::I8, FLAGS, base, at);
-        let heap = (self.b.ins()).icmp_imm(
+        let heap = (self.b.ins()).icmp_imm_s(
             IntCC::UnsignedGreaterThanOrEqual,
             old,
             i64::from(self.layout.first_heap_tag),
@@ -816,7 +823,10 @@ impl Gen<'_, '_> {
         for (place, value) in [(var, n), (step_slot, s), (to_slot, t)] {
             self.store(place, Val::Int(value))?;
         }
-        let up = self.b.ins().icmp_imm(IntCC::SignedGreaterThanOrEqual, s, 0);
+        let up = self
+            .b
+            .ins()
+            .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, s, 0);
         let below = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, n, t);
         let above = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, t);
         let more = self.b.ins().select(up, below, above);
