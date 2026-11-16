@@ -34,7 +34,9 @@ fn run(source: &str, fused: bool, native: bool) -> (String, u64) {
 /// Values of each kind, as a program sets them up. -2147483648 written
 /// so is a real: the minus is an operator on 2147483648.
 const INTS: &[&str] = &["7", "-3", "2147483647", "-2147483647-1", "0"];
-const REALS: &[&str] = &["2.5", "-0.5", "1E300", "-0.0"];
+const REALS: &[&str] = &["2.5", "-0.5", "1E300", "-0.0", NAN];
+/// A NaN, made where the program runs.
+const NAN: &str = "(1E308*10)-(1E308*10)";
 
 /// `C=A op B` and its kinds, for which native code must not fail: the
 /// right side as a variable and as a constant the entry carries.
@@ -85,7 +87,17 @@ fn cases() -> Vec<(String, String)> {
     }
     for a in &numbers {
         let setup = format!("A={a}");
-        for body in ["C=-A", "C=!A", "C=A", "IF A THEN C=C+1", "IF !A THEN C=C+1"] {
+        // The truth of a value of known kind too, a hidden one made by a
+        // real operation, of which a NaN is true.
+        for body in [
+            "C=-A",
+            "C=!A",
+            "C=A",
+            "IF A THEN C=C+1",
+            "IF !A THEN C=C+1",
+            "C=!(A*1.5)",
+            "C=-(A*1.5)",
+        ] {
             add(setup.clone(), body.into());
         }
     }
@@ -135,4 +147,33 @@ fn native_code_runs_what_it_has_without_leaving() {
         left.len(),
         left.join("\n")
     );
+}
+
+/// A number written over an array or a string drops it, as the
+/// interpreter does: native code leaves those writes to the interpreter,
+/// and a write in place would leak the array, which the program cannot see
+/// but its count of references shows.
+#[test]
+fn writes_over_arrays_drop_them() {
+    for source in [
+        "DIM M[2]\nB=M\nFOR I=1 TO 40\nB=I\nNEXT",
+        "DIM M[2]\nB=M\nFOR I=1 TO 40\nB=A+I\nNEXT",
+        "DIM M[2]\nFOR I=1 TO 40\nIF I==20 THEN B=M ELSE B=I*2\nNEXT",
+        "DIM M[2]\nDEF F\nVAR B=M\nFOR I=1 TO 40\nB=I\nNEXT\nEND\nF",
+    ] {
+        for native in [false, true] {
+            common::with_native(native, || {
+                let host = TextHost::default();
+                let program = sb_core::compile(source, &host).expect("compiles");
+                let mut host = TextHost::default();
+                let mut vm = Vm::new(program);
+                let status = vm.run(&mut host, 10_000_000);
+                assert_eq!(status.ok(), Some(Status::Ended), "{source}");
+                let Some(sb_core::value::Value::Array(m)) = vm.global("M") else {
+                    panic!("{source}: M is no array");
+                };
+                assert_eq!(std::rc::Rc::strong_count(m), 1, "{source}, native {native}");
+            });
+        }
+    }
 }
