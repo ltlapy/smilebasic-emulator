@@ -30,9 +30,10 @@ Three findings limit what it is worth in its current form:
 - **Compile time.** Cranelift takes about 1 ms per entry on the Cortex-A35,
   6.4 ms for a loop of six. Compiling every loop at load cannot ship;
   compiling only hot loops (stage 2) must come first.
-- **Size and trust.** 1.6 MB more in the aarch64 binary, about twice the
-  CPU time for a clean build, and generated code that no Rust check or
-  Miri covers. The operator tests found a Cranelift miscompilation.
+- **Size and trust.** 1.6 MB more in the aarch64 binary (1.8 MB with
+  Cranelift 0.137), about twice the CPU time for a clean build, and
+  generated code that no Rust check or Miri covers. The operator tests
+  found a Cranelift miscompilation, fixed in 0.137.
 
 The boundary with the VM is clean: a region is entered at one entry, returns
 an address and the budget left, and fails back to `step` the same as a chain
@@ -78,8 +79,10 @@ size is the price of the register allocator and instruction selector,
 which the other two would need us to write.
 
 **Recommendation: Cranelift**, pinned to the newest release that supports
-the workspace's `rust-version` (0.124 for Rust 1.87). arm32 and 32-bit x86
-builds stay interpreted.
+the workspace's `rust-version`: 0.137, which sets it at Rust 1.97. The
+prototype's numbers in this table and below are for 0.124 (Rust 1.87);
+[Cranelift 0.137](#cranelift-0137) has what the move changed. arm32 and
+32-bit x86 builds stay interpreted.
 
 ## What is compiled, and from what
 
@@ -166,8 +169,8 @@ and errors. Native code fails on:
 
 - a value that is not a number where one is needed (a string, an array, an
   omitted value);
-- `DIV` and `MOD` by 0, by -1 and by -2147483648, and `/` by zero: the
-  interpreter raises the error or computes the wrapped value;
+- `DIV` and `MOD` by 0 and by -1, and `/` by zero: the interpreter
+  raises the error or computes the wrapped value;
 - a real operand of `DIV`, `MOD`, `NOT` or a bit operator, which the
   interpreter truncates or checks;
 - a write over a string or an array, which must be dropped;
@@ -186,7 +189,13 @@ constant, on 29 values (integers at the edges, ±0, NaN, infinities, reals
 outside the 32-bit range, an omitted value, a string), and require the
 same bits as `binary_numbers` or a failure where `binary_numbers` fails.
 This test found a Cranelift 0.124 miscompilation: `-2147483648 DIV
--2147483648` with the divisor a constant gave -1. That divisor fails now.
+-2147483648` with the divisor a constant gave -1. The mid-end took the
+constant's bits, 2^31 unsigned, for a power of two and rewrote the `sdiv`
+as a division by +2^31. Native code left that divisor to the interpreter
+until 0.137, whose rule excludes the most negative number
+(`opts/arithmetic.isle`). With 0.137 the operator tests pass for it in
+both forms on x86-64 and on aarch64 under qemu, and native code divides
+by it.
 
 Every change to an operator's rules in `ops.rs` must also change its
 lowering in `sb-jit`, or make it fail there. The operator tests fail until
@@ -398,9 +407,11 @@ those of the default build.
   change to how `run_fused` charges the budget or where it stops: the same
   in `sb-jit`'s entry blocks. `Value`'s variants: their order, which the
   layout test checks.
-- **Build time and size.** Cranelift adds about 120 s of CPU to a clean
-  build (x86-64 `release`, 105 to 224 s) and 1.6 MB to an aarch64
-  `smilebasic-check` (6.13 to 7.70 MB, `dist`, stripped).
+- **Build time and size.** Cranelift 0.137 adds about 150 s of CPU to a
+  clean build (x86-64 `release`: 106 s without it, 248 to 260 s with it;
+  0.124 added about 115 s), 1.8 MB to an aarch64 `smilebasic-check`
+  (6.13 to 7.95 MB, `dist`, stripped; 0.124 added 1.6) and 4.8 MB to an
+  x86-64 one (7.29 to 12.13 MB, `release`, stripped; 0.124 added 4.3).
 - **CI.** Clippy and the tests with `--features jit` on x86-64 (and
   aarch64 hosts), `tools/build_handheld.py --jit --test` under qemu for
   aarch64, the operator tests on both, and later the fuzzer.
@@ -561,6 +572,62 @@ entries of such loops.
 The clean builds ran while the machine also ran qemu; the CPU times are the
 better guide.
 
+## Cranelift 0.137
+
+Stage 2 moved from Cranelift 0.124.3 to 0.137.1, with the workspace's
+`rust-version` from 1.87 to 1.97. The port changed three kinds of call:
+loads and stores take `MemFlagsData::trusted()` (no trap, aligned, as
+`MemFlags::trusted()` was), the `icmp_imm` and `iadd_imm` instructions
+became builder helpers that emit an `iconst` (`_imm_s`, the same numbers
+for every type narrower than i128), and `finalize` takes the target's
+frontend config. The instructions used keep their documented semantics,
+the settings set are the same, and the settings added since (x86-64
+AVX-VNNI, AVX512-VNNI, APX; aarch64 DotProd, I8MM, `csdb`; Mach-O
+compact unwind) are off. `isa::lookup` still enables no host extension.
+
+x86-64, `release`, `perf stat -e instructions:u`, the median of three
+runs of 3200 against 12800 iterations; compile times the median of seven
+runs of `--bench`:
+
+| | 0.124.3 | 0.137.1 | Change |
+|---|---|---|---|
+| Empty FOR, instructions an iteration | 40.3 | 38.4 | -4.7% |
+| VINT's loop | 97.9 | 91.8 | -6.2% |
+| Counters | 181.0 | 177.8 | -1.8% |
+| IF chain | 137.4 | 125.1 | -9.0% |
+| Scalar reals | 238.9 | 239.7 | +0.3% |
+| TPERF's VINT, millions a frame | 2.060 | 1.934 | -6.1% |
+| VINT with `SB_JIT=0` | 8.773 | 8.774 | 0.0% |
+| Compiling 40 loops of four statements (40 regions, 240 entries) | 35.8 ms | 36.6 ms | +2.3% |
+| The same, a region; an entry | 894 µs; 149 µs | 915 µs; 152 µs | |
+| Compiling TPERF's 2 hot regions (4 entries) | 1.29 ms | 1.29 ms | 0% |
+| Code an entry, the 40 loops | 274.5 bytes | 269.2 bytes | -1.9% |
+| TPERF's code | 1,151 bytes | 1,133 bytes | -1.6% |
+| `smilebasic-check` with the feature, stripped | 11.64 MB | 12.13 MB | +0.49 MB |
+| Clean `release` build of it, CPU (8 jobs) | 218 to 223 s | 248 to 260 s | +30 to 40 s |
+| The same, wall | 42 to 51 s | 65 to 71 s | |
+
+The default build takes 106 s of CPU and 29 s wall and is 7.29 MB
+stripped. VREAL, VDEF and GAME, which native code does not cover, count
+the same with both versions.
+
+aarch64, the `dist` build under qemu's Cortex-A35 model, 3200 against
+6400 iterations:
+
+| | 0.124.3 | 0.137.1 | Change |
+|---|---|---|---|
+| Empty FOR, instructions an iteration | 46.9 | 43.3 | -7.7% |
+| VINT's loop | 119.4 | 108.0 | -9.5% |
+| Counters | 210.7 | 197.7 | -6.2% |
+| IF chain | 157.5 | 140.3 | -10.9% |
+| Scalar reals | 280.5 | 268.1 | -4.4% |
+| `smilebasic-check` with the feature, stripped | 7.70 MB | 7.95 MB | +0.25 MB |
+
+The default aarch64 build is 6.13 MB. TPERF's checksums at 400 and 3600
+frames are `e8e5f6dc467db861` and `a6e1ed07824b1ad8` in the default
+build and with either version, on x86-64 and with 0.137 on aarch64 under
+qemu. The device has not run 0.137.
+
 ## Rules for work on native code
 
 These bind every change under the `jit` feature.
@@ -686,17 +753,20 @@ dominate measured projects.
 ## Dependencies
 
 The crates that the `jit` feature adds, at the versions Cargo picks for Rust
-1.87. None is in a default build.
+1.97 (`cargo tree -e normal,build --features jit`), and the license of each
+crate as its manifest gives it. None is in a default build.
 
 | Crate | Version | License |
 |---|---|---|
-| cranelift-codegen, -frontend, -bforest, -bitset, -codegen-shared, -control, -entity, -assembler-x64 | 0.124.3 | Apache-2.0 WITH LLVM-exception |
-| cranelift-isle, -codegen-meta, -assembler-x64-meta, -srcgen (build time only) | 0.124.3 | Apache-2.0 WITH LLVM-exception |
-| regalloc2 | 0.13.5 | Apache-2.0 WITH LLVM-exception |
+| cranelift-codegen, -frontend, -bforest, -bitset, -codegen-shared, -control, -entity, -assembler-x64 | 0.137.1 | Apache-2.0 WITH LLVM-exception |
+| cranelift-isle, -codegen-meta, -assembler-x64-meta, -srcgen (build time only) | 0.137.1 | Apache-2.0 WITH LLVM-exception |
+| regalloc2 | 0.15.2 | Apache-2.0 WITH LLVM-exception |
 | target-lexicon | 0.13.6 | Apache-2.0 WITH LLVM-exception |
-| wasmtime-internal-math | 37.0.3 | Apache-2.0 WITH LLVM-exception |
-| gimli | 0.32.3 | MIT OR Apache-2.0 |
-| hashbrown | 0.15.5, 0.17.1 | MIT OR Apache-2.0 |
+| wasmtime-internal-core | 50.0.1 | Apache-2.0 WITH LLVM-exception |
+| gimli | 0.33.0 | MIT OR Apache-2.0 |
+| hashbrown | 0.16.1, 0.17.1 | MIT OR Apache-2.0 |
+| foldhash | 0.2.0 | Zlib |
+| fnv | 1.0.7 | Apache-2.0 / MIT |
 | bumpalo | 3.20.3 | MIT OR Apache-2.0 |
 | allocator-api2 | 0.2.21 | MIT OR Apache-2.0 |
 | arbitrary | 1.5.0 | MIT OR Apache-2.0 |
@@ -710,10 +780,14 @@ The crates that the `jit` feature adds, at the versions Cargo picks for Rust
 
 All allow use in an `MIT OR Apache-2.0` project. Binaries that include
 them must carry the Apache-2.0 notice; the LLVM exception waives the
-attribution requirement for object code. Cranelift's default features
-(`unwind`, `timing`) are off; `host-arch` builds only the target's own
-backend. Newer Cranelift releases need a newer Rust (0.125 needs 1.88,
-0.137 needs 1.97).
+attribution requirement for object code. Zlib (foldhash, hashbrown's
+default hasher) asks for nothing in binaries; it forbids misrepresenting
+the origin and asks that altered sources say so. Cranelift's default
+features (`unwind`, `timing`) are off; `host-arch` builds only the
+target's own backend. `std` still turns on gimli and, through
+`cranelift-control/fuzz`, arbitrary. 0.137 needs Rust 1.97; 0.125
+already needed 1.88, which held the workspace at 0.124 while its
+minimum was 1.87.
 
 ## Recommendation
 
