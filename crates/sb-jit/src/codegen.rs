@@ -633,14 +633,6 @@ impl Gen<'_, '_> {
                     .ins()
                     .icmp_imm_s(IntCC::Equal, y, i64::from(-1i32 as u32));
                 self.fail_if(minus);
-                // Cranelift 0.124 divides by a constant -2147483648 wrongly
-                // (-2147483648 DIV it gives -1), which the operator test
-                // found: that divisor is left to the interpreter too.
-                let min = self
-                    .b
-                    .ins()
-                    .icmp_imm_s(IntCC::Equal, y, i64::from(i32::MIN as u32));
-                self.fail_if(min);
                 Val::Int(match op {
                     B::IntDiv => self.b.ins().sdiv(x, y),
                     _ => self.b.ins().srem(x, y),

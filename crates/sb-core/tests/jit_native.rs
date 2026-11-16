@@ -75,8 +75,8 @@ fn cases() -> Vec<(String, String)> {
             for op in BITS {
                 add(setup.clone(), format!("C=A {op} B"));
             }
-            // DIV and MOD leave 0, -1 and -2147483648 to the interpreter.
-            if !["0", "-2147483647-1"].contains(b) {
+            // DIV and MOD leave 0 and -1 to the interpreter.
+            if *b != "0" {
                 add(setup.clone(), "C=A DIV B".into());
                 add(setup.clone(), "C=A MOD B".into());
             }
