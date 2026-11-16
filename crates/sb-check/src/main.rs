@@ -542,7 +542,7 @@ fn bench(options: &BenchOptions, project: &Path, program: &str) -> Result<u8, An
         println!("build {}", sb_runtime::BUILD_OPTIONS);
     }
     #[cfg(feature = "jit")]
-    print_jit_cost();
+    print_jit_stats("load");
     let mut wav = start_wav(&mut m, options.wav.as_deref())?;
     let mut outcome = Outcome::default();
     let shots = png.and_then(Path::parent).unwrap_or(Path::new("."));
@@ -719,6 +719,8 @@ fn bench(options: &BenchOptions, project: &Path, program: &str) -> Result<u8, An
             m.vsyncs()
         );
     }
+    #[cfg(feature = "jit")]
+    print_jit_stats("end");
     if m.is_running() {
         println!("still running");
     }
@@ -735,19 +737,24 @@ fn bench(options: &BenchOptions, project: &Path, program: &str) -> Result<u8, An
     Ok(outcome.status(&mut m))
 }
 
-/// Prints the cost of making the program's native code.
+/// Prints the cost of making native code by `when`. Loops are found when
+/// the program loads and compiled when they have run often.
 #[cfg(feature = "jit")]
-fn print_jit_cost() {
+fn print_jit_stats(when: &str) {
     let s = sb_runtime::jit::stats();
+    let us = |nanos: u64| nanos as f64 / 1000.0;
     println!(
-        "jit regions {} entries {} bytes {} refused {} compile_us {:.1} most_us {:.1} setup_us {:.1}",
+        "jit {when} candidates {} attach_us {:.1} regions {} entries {} bytes {} refused {} capped {} compile_us {:.1} most_us {:.1} setup_us {:.1}",
+        s.candidates,
+        us(s.attach_nanos),
         s.regions,
         s.entries,
         s.bytes,
         s.refused,
-        s.nanos as f64 / 1000.0,
-        s.most_nanos as f64 / 1000.0,
-        s.setup_nanos as f64 / 1000.0
+        s.capped,
+        us(s.nanos),
+        us(s.most_nanos),
+        us(s.setup_nanos)
     );
 }
 
