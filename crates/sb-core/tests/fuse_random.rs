@@ -405,7 +405,7 @@ fn random_programs_run_the_same_fused_or_not() {
         for budget in [1, 2, 5, 13, 1_000_000] {
             // Loops compile on their first run, or on a later one in the
             // middle of a slice.
-            common::hot_after((1 + budget % 4) as u32);
+            common::hot_after(1 + budget % 4);
             let fused = run(&source, budget, true);
             assert_eq!(
                 fused,
