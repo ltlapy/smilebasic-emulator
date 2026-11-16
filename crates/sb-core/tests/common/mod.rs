@@ -6,7 +6,7 @@ use sb_core::bytecode::{Compiled, Want};
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::fuse::FastOp;
 use sb_core::host::{Exec, Host, TextHost};
-use sb_core::value::Value;
+use sb_core::value::{ArrayData, Value};
 use sb_core::vm::Vm;
 
 /// The number of times native code ran in the running program of `vm`: 0
@@ -33,6 +33,111 @@ pub fn native_regions(vm: &Vm) -> usize {
         let _ = vm;
         0
     }
+}
+
+thread_local! {
+    /// How many runs make a loop hot in [`with_native`], set by
+    /// [`hot_after`].
+    static HOT_AFTER: std::cell::Cell<u32> = const { std::cell::Cell::new(1) };
+}
+
+/// Sets how many times a loop runs before it is compiled, with the `jit`
+/// feature, for the VMs this thread makes after: 1, the start, compiles a
+/// loop on its first run.
+#[allow(dead_code)]
+pub fn hot_after(runs: u32) {
+    HOT_AFTER.with(|h| h.set(runs));
+    #[cfg(feature = "jit")]
+    sb_core::jit::set_hot_after(runs);
+}
+
+/// Runs `f` with native code made (`on`) or not for the programs VMs take
+/// meanwhile, EXEC's too, compiled after as many runs as [`hot_after`]
+/// said. Without the `jit` feature it just runs `f`.
+#[allow(dead_code)]
+pub fn with_native<T>(on: bool, f: impl FnOnce() -> T) -> T {
+    #[cfg(feature = "jit")]
+    {
+        // Back on afterwards, even when `f` panics, for the next test on
+        // this thread.
+        struct Restore;
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                sb_core::jit::set_enabled(true);
+            }
+        }
+        let _restore = Restore;
+        sb_core::jit::set_hot_after(HOT_AFTER.with(std::cell::Cell::get));
+        sb_core::jit::set_enabled(on);
+        f()
+    }
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = on;
+        f()
+    }
+}
+
+/// Runs `f` fused without native code and with it, and, with the `jit`
+/// feature, checks that both see the same: the third way of the
+/// differential tests, beside the unfused run the caller compares with.
+#[allow(dead_code)]
+pub fn both_ways<T: PartialEq + std::fmt::Debug>(what: &str, f: impl Fn() -> T) -> T {
+    if !cfg!(feature = "jit") {
+        return f();
+    }
+    let plain = with_native(false, &f);
+    let native = with_native(true, &f);
+    assert_eq!(
+        native, plain,
+        "{what}: native code against fused without it"
+    );
+    native
+}
+
+/// Every variable a program can see at this moment, reals by their bits so
+/// that a NaN's sign or a -0 counts: the globals and each DEF call's
+/// locals of the outermost DEF calls, folded into one number.
+#[allow(dead_code)]
+pub fn state(vm: &Vm) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    let mut add = |name: &str, v: &Value| {
+        name.hash(&mut h);
+        match v {
+            Value::Int(n) => (1u8, *n).hash(&mut h),
+            Value::Real(x) => (2u8, x.to_bits()).hash(&mut h),
+            // A string's length and ends, and an array's shape and first
+            // numbers: strings grow to millions of characters in some
+            // programs, and native code never writes them.
+            Value::Str(s) => {
+                let s = s.borrow();
+                let ends = (s.iter().take(32)).chain(s.iter().rev().take(32));
+                (3u8, s.len(), ends.collect::<Vec<_>>()).hash(&mut h);
+            }
+            Value::Array(a) => {
+                let a = a.borrow();
+                (4u8, &a.dims).hash(&mut h);
+                match &a.data {
+                    ArrayData::Int(v) => v.iter().take(16).for_each(|n| n.hash(&mut h)),
+                    ArrayData::Real(v) => v.iter().take(16).for_each(|x| x.to_bits().hash(&mut h)),
+                    ArrayData::Str(v) => v.iter().take(16).for_each(|s| s.borrow().hash(&mut h)),
+                }
+            }
+            Value::Default => 0u8.hash(&mut h),
+        }
+    };
+    for (name, v) in vm.globals() {
+        add(&name, &v);
+    }
+    // The outermost DEF calls only: a walk of every call at each slice's
+    // end would take most of the run in deep recursion.
+    for frame in 0..4 {
+        for (name, v) in vm.frame_locals(frame) {
+            add(&name, &v);
+        }
+    }
+    h.finish()
 }
 
 /// The commands, by id:

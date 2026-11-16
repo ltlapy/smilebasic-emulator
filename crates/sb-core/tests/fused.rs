@@ -20,8 +20,18 @@ fn compiled(source: &str, fused: bool) -> Compiled {
 }
 
 /// Returns the observable results of a run in slices of `budget`
-/// instructions: where each slice ended, how it ended, and the output.
+/// instructions: where each slice ended, how it ended, the variables then,
+/// and the output. Fused runs are made with native code and without
+/// (`common::both_ways`).
 fn run(source: &str, budget: u32, fused: bool) -> (Vec<String>, String) {
+    if fused {
+        let what = format!("{source} in slices of {budget}");
+        return common::both_ways(&what, || run_once(source, budget, true));
+    }
+    run_once(source, budget, false)
+}
+
+fn run_once(source: &str, budget: u32, fused: bool) -> (Vec<String>, String) {
     let mut host = TextHost::default();
     let mut vm = Vm::new(compiled(source, fused));
     let seen = run_slices(source, &mut vm, &mut host, budget);
@@ -40,7 +50,10 @@ fn run_slices(source: &str, vm: &mut Vm, host: &mut dyn Host, budget: u32) -> Ve
             Err(e) => format!("{e} {:?} {} {} {:?}", e.kind, e.line, e.col, e.detail),
         };
         let (executed, line, col) = (vm.executed(), vm.line(), vm.col());
-        seen.push(format!("{shown} executed {executed} line {line} col {col}"));
+        let state = common::state(vm);
+        seen.push(format!(
+            "{shown} executed {executed} line {line} col {col} state {state:x}"
+        ));
         if matches!(result, Ok(Status::Ended) | Err(_)) {
             return seen;
         }
@@ -888,10 +901,7 @@ const HOT_AFTER: [u32; 4] = [1, 7, 60, 200];
 /// Sets how many times a loop runs before it is compiled, with the `jit`
 /// feature, for the VMs made after.
 fn hot_after(runs: u32) {
-    #[cfg(feature = "jit")]
-    sb_core::jit::set_hot_after(runs);
-    #[cfg(not(feature = "jit"))]
-    let _ = runs;
+    common::hot_after(runs);
 }
 
 #[test]
@@ -1048,6 +1058,14 @@ END
 /// with `stop` setting the stops. The run uses the fused code only when
 /// `fused` is true.
 fn stops(fused: bool, budget: u32, stop: impl Fn(&mut Vm)) -> Vec<(String, u64)> {
+    if fused {
+        let what = format!("stops after {budget}");
+        return common::both_ways(&what, || stops_once(true, budget, &stop));
+    }
+    stops_once(false, budget, stop)
+}
+
+fn stops_once(fused: bool, budget: u32, stop: impl Fn(&mut Vm)) -> Vec<(String, u64)> {
     let mut host = TextHost::default();
     let mut vm = Vm::new(compiled(LOOP, fused)).in_slot(0);
     vm.run(&mut host, budget).unwrap();
@@ -1198,6 +1216,13 @@ fn errors_name_their_statement() {
 
 /// The output of `source` and the code of the error it stops on, or 0.
 fn outcome(source: &str, fused: bool) -> (String, i32) {
+    if fused {
+        return common::both_ways(source, || outcome_once(source, true));
+    }
+    outcome_once(source, false)
+}
+
+fn outcome_once(source: &str, fused: bool) -> (String, i32) {
     let mut host = TextHost::default();
     let mut vm = Vm::new(compiled(source, fused));
     let code = match vm.run(&mut host, 1_000_000) {
@@ -1498,6 +1523,14 @@ use common::CmdHost;
 
 /// [`run`] on a host with its own commands, which it also compiles with.
 fn run_on_host(source: &str, budget: u32, fused: bool) -> (Vec<String>, String) {
+    if fused {
+        let what = format!("{source} in slices of {budget}");
+        return common::both_ways(&what, || run_on_host_once(source, budget, true));
+    }
+    run_on_host_once(source, budget, false)
+}
+
+fn run_on_host_once(source: &str, budget: u32, fused: bool) -> (Vec<String>, String) {
     let mut host = CmdHost::default();
     let mut program = sb_core::compile(source, &host).unwrap_or_else(|e| panic!("{source}: {e}"));
     if !fused {

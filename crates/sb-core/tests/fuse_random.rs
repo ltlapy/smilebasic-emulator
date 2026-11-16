@@ -315,8 +315,16 @@ thread_local! {
 }
 
 /// Returns the observable results of a run in slices of `budget`
-/// instructions.
+/// instructions, from fused runs with native code and without.
 fn run(source: &str, budget: u32, fused: bool) -> Option<Vec<String>> {
+    if fused {
+        let what = format!("{source}\nin slices of {budget}");
+        return common::both_ways(&what, || run_once(source, budget, true));
+    }
+    run_once(source, budget, false)
+}
+
+fn run_once(source: &str, budget: u32, fused: bool) -> Option<Vec<String>> {
     let host = CmdHost::default();
     let mut program = sb_core::compile(source, &host).ok()?;
     if !fused {
@@ -336,10 +344,11 @@ fn run(source: &str, budget: u32, fused: bool) -> Option<Vec<String>> {
             Err(e) => format!("{e} {:?} {} {} {:?}", e.kind, e.line, e.col, e.detail),
         };
         seen.push(format!(
-            "{shown} {} {} {}",
+            "{shown} {} {} {} {:x}",
             vm.executed(),
             vm.line(),
-            vm.col()
+            vm.col(),
+            common::state(&vm)
         ));
         match result {
             Ok(Status::Ended) | Err(_) => {
@@ -396,8 +405,7 @@ fn random_programs_run_the_same_fused_or_not() {
         for budget in [1, 2, 5, 13, 1_000_000] {
             // Loops compile on their first run, or on a later one in the
             // middle of a slice.
-            #[cfg(feature = "jit")]
-            sb_core::jit::set_hot_after(1 + budget % 4);
+            common::hot_after((1 + budget % 4) as u32);
             let fused = run(&source, budget, true);
             assert_eq!(
                 fused,
