@@ -664,10 +664,12 @@ enum Shape<'a> {
     Chain(&'a [Micro], usize),
 }
 
-/// The shape of entry `op` at `pc`, if it has a native form.
+/// The shape of entry `op` at `pc`, if it has a native form. An entry
+/// that costs nothing has none: a loop of such entries would never use up
+/// the budget, and native code would not return.
 fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option<Shape<'a>> {
     use FastOp as F;
-    let fast = program.fast.get(pc)?;
+    let fast = program.fast.get(pc).filter(|f| f.len > 0)?;
     let after = pc + usize::from(fast.len);
     let at = |pc: usize| u32::try_from(pc).ok();
     let binary = |op: BinaryOp, a: Var, b: j::Operand, to: Var| {
@@ -1382,6 +1384,28 @@ mod tests {
         assert_eq!(counts(LOOPS[0]), (1, 0));
         let (runs, failures) = counts(LOOPS[5]);
         assert_eq!((runs, failures), (MOST_FAILURES, MOST_FAILURES));
+    }
+
+    /// An entry that costs nothing has no native form.
+    #[test]
+    fn entries_that_cost_nothing_are_not_lowered() {
+        let table = Table {
+            heads: Box::new([]),
+            limits: Limits::MOST,
+            regions: Cell::new(0),
+            bytes: Cell::new(0),
+        };
+        let host = crate::host::TextHost::default();
+        let mut program = crate::compile(LOOPS[0], &host).expect("compiles");
+        let pcs: Vec<usize> = (0..program.fast.len())
+            .filter(|&pc| lower(&program, &table, pc).is_some())
+            .collect();
+        assert!(!pcs.is_empty());
+        for &pc in &pcs {
+            program.fast[pc].len = 0;
+            assert!(lower(&program, &table, pc).is_none(), "{pc}");
+            assert!(!goes_to(&program, pc, &mut |_| {}), "{pc}");
+        }
     }
 
     /// What [`attach`] asks of an entry without lowering it is at least as
