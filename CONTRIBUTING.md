@@ -54,7 +54,10 @@ Linux.
   build that runs hot loops as native code (see
   [docs/performance/jit-design.md](docs/performance/jit-design.md)). Its tests check that native
   code ran; `tools/build_handheld.py --jit --test` runs them on aarch64
-  under qemu.
+  under qemu. `tests/jit_random.rs` runs 300 random loops; a change to native
+  code also runs tens of thousands, with
+  `SB_JIT_PROGRAMS=50000 cargo test --release -p sb-core --features jit --test jit_random`
+  (about 25 minutes on one core; `SB_JIT_SEED` picks other programs).
 - Optional, with a nightly toolchain and Miri installed:
   `cargo +nightly miri test -p sb-core --features unchecked-vars --test fused -- entries_naming`
   checks that build's `unsafe` reads for undefined behavior, in about ten minutes;
