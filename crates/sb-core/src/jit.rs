@@ -219,10 +219,21 @@ impl Native {
         self.table.as_deref().map_or(&[], |t| &t.heads)
     }
 
-    /// Returns the number of times native code has been entered.
+    /// Returns the number of times compiled code has been called, summed
+    /// over the regions of the program: once each time a head with code
+    /// runs it, whether it then continues, fails or makes no progress. The
+    /// runs of a head before its loop is compiled, or after native code
+    /// declines it, do not count.
     pub fn runs(&self) -> u64 {
         let regions = self.all_heads().iter().filter_map(|h| h.code.get());
         regions.map(|r| r.runs.get()).sum()
+    }
+
+    /// Returns the number of [`Native::runs`] that ended in a step that
+    /// could not do its work, which `step` then ran.
+    pub fn failures(&self) -> u64 {
+        let regions = self.all_heads().iter().filter_map(|h| h.code.get());
+        regions.map(|r| r.failures.get()).sum()
     }
 
     /// Returns the number of regions compiled.
@@ -1347,6 +1358,30 @@ mod tests {
                 && !matches!(f.op, FastOp::Native(_))
         ));
         assert_eq!((program.native.regions(), program.native.runs()), (1, 1));
+        assert_eq!(program.native.failures(), 0);
+    }
+
+    /// A loop that runs to its end natively is entered once and never
+    /// fails; one whose head fails every time round fails until native
+    /// code declines it.
+    #[test]
+    fn runs_and_failures_count_calls_of_compiled_code() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let counts = |source: &str| {
+            let mut host = crate::host::TextHost::default();
+            let program = crate::compile(source, &host).expect("compiles");
+            set_hot_after(1);
+            let mut vm = crate::vm::Vm::new(program);
+            set_hot_after(HOT_AFTER);
+            while let Ok(crate::vm::Status::Running) = vm.run(&mut host, 1_000_000) {}
+            let native = &vm.program().native;
+            (native.runs(), native.failures())
+        };
+        assert_eq!(counts(LOOPS[0]), (1, 0));
+        let (runs, failures) = counts(LOOPS[5]);
+        assert_eq!((runs, failures), (MOST_FAILURES, MOST_FAILURES));
     }
 
     /// What [`attach`] asks of an entry without lowering it is at least as
