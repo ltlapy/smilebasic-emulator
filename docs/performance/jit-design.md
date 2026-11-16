@@ -556,6 +556,81 @@ entries of such loops.
 The clean builds ran while the machine also ran qemu; the CPU times are the
 better guide.
 
+## Rules for work on native code
+
+These bind every change under the `jit` feature.
+
+### Results
+
+1. Native code is a faster form of the fused entries and holds no rules
+   of its own. An operator's rules live in `ops.rs`. Native code handles
+   the cases that take one machine operation per type and fails back to
+   the interpreter on the rest. `sb-jit` knows nothing of SmileBASIC.
+2. A program cannot tell native runs from interpreted ones: the values
+   match to the bit, and so do the errors, `pc` and the budget at each
+   slice end. Compiling a loop, early, late or not at all, changes only
+   time. A counter a program can read or a slice that ends elsewhere is a
+   bug.
+3. Fail closed. An entry kind the lowering does not know, a Cranelift
+   error, refused memory, a cap reached, a failed guard: the interpreter
+   runs the code. No `unwrap`, `expect`, indexing or arithmetic that can
+   panic on values a program controls.
+4. A default build stays as it was. Each change sits behind
+   `cfg(feature = "jit")`, and a default build's instruction counts on the
+   benchmarks do not move.
+5. Matches over `FastOp` and `Micro` kinds in the lowering name each kind
+   they take. A new kind is a compile error or an explicit refusal.
+
+### Memory safety
+
+6. The trusted code stays small and listed: `sb-jit`'s `exec.rs`,
+   `Code::run`, and the one call in `sb-core`'s `jit.rs`. A change that
+   adds an `unsafe` block, or a new kind of memory access in generated
+   code, adds a row to the [invariants](#memory-safety), a `// SAFETY:`
+   comment naming the check behind it, and a test that feeds the VM the
+   bad case (short tables, entries from another program).
+7. Generated code computes addresses in one function, from a table
+   pointer and a constant known when compiling, or with a bounds check
+   that stays in the generated code. No access keyed by a run-time value
+   goes unchecked.
+8. Pages are writable or executable, not both. Code is not patched once
+   it is executable. If mapping or protecting fails, the loop stays
+   interpreted.
+9. Nothing unwinds through native frames. Helpers called from native code
+   are `extern "C"`, catch panics and return a status.
+10. A program cannot make the emulator spend without bound. Regions,
+    entries a region and bytes of code a program are capped, and a loop
+    is compiled at most once.
+11. Tests come before coverage. A new entry kind lands with its operator
+    tests and inside the differential tests (unfused, fused, native, at
+    each slice size). Array elements wait for the fuzzer.
+
+### Speed
+
+12. Measure release builds by instruction counts
+    (`perf stat -e instructions:u`, and qemu's Cortex-A35 for aarch64), as
+    [benchmarking.md](benchmarking.md) says. Device times count with
+    instruction counts behind them. A claim in a commit body or in this
+    document carries its numbers.
+13. Report three builds for each change: the default build (which must
+    not move), the `jit` build with `SB_JIT=0` (the feature's cost where
+    it does not apply) and the `jit` build. A change that slows the second
+    by more than 1% gives its reason in the commit.
+14. Compiling takes the program's time. Compile loops when they are hot,
+    allocate only for loops being compiled, and measure start-up with the
+    rest.
+
+### Process
+
+15. One logical change per commit, passing fmt, clippy and the tests in
+    the default, `unchecked-vars` and `jit` builds. Review comes before a
+    merge to main.
+16. Mark a guess. Write a limit down in the module's header and in this
+    document. A measured surprise goes into this document with its
+    numbers.
+17. The plan's stop rules hold: stage 3 gains 10% on GAME on the device,
+    or the feature stays an experiment.
+
 ## Plan
 
 Each stage ends with every test of CONTRIBUTING.md passing in the default,
