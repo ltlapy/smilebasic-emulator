@@ -293,12 +293,17 @@ impl Native {
         // through it.
         let status = unsafe { region.code.run(&mut ctx) };
         region.runs.set(runs + 1);
-        let (pc, left) = (ctx.pc as usize, ctx.left);
+        let (to, rest) = (ctx.pc as usize, ctx.left);
         match status {
-            j::EXIT => Entered::Ran { pc, left },
+            // Native code that ran nothing would be entered again at once,
+            // for ever: the head's own entry runs instead. `run_fused` has
+            // checked that it fits the budget, so this is a bug in the
+            // code, not something a program can make happen.
+            j::EXIT if (to, rest) == (pc, left) => Entered::Interpret(&h.original),
+            j::EXIT => Entered::Ran { pc: to, left: rest },
             _ => {
                 region.failures.set(failures + 1);
-                Entered::Failed { pc, left }
+                Entered::Failed { pc: to, left: rest }
             }
         }
     }
@@ -1307,6 +1312,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// Native code that stops where it started, as it does with less of the
+    /// budget than its head costs (which `run_fused` never gives it), hands
+    /// back the head's own entry rather than being entered again for ever.
+    #[test]
+    fn native_code_that_runs_nothing_is_not_entered_again() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let host = crate::host::TextHost::default();
+        let source = "VAR A%\nFOR I=1 TO 300\nA%=A%+I\nNEXT";
+        let program = crate::compile(source, &host).expect("compiles");
+        set_hot_after(1);
+        let vm = crate::vm::Vm::new(program);
+        set_hot_after(HOT_AFTER);
+        let program = vm.program();
+        let at = (program.fast.iter())
+            .position(|f| matches!(f.op, FastOp::Native(_)))
+            .expect("a head");
+        let FastOp::Native(head) = program.fast[at].op else {
+            unreachable!("found above");
+        };
+        let len = u64::from(program.fast[at].len);
+        let places = crate::fuse::global_places(&program);
+        let mut globals = vec![Value::Int(0); places];
+        let mut locals = Vec::new();
+        let mut vars = Vars::new(&mut globals, &mut locals, places);
+        let got = program.native.enter(&program, head, &mut vars, at, len - 1);
+        assert!(matches!(
+            got,
+            Entered::Interpret(f) if f.len == program.fast[at].len
+                && !matches!(f.op, FastOp::Native(_))
+        ));
+        assert_eq!((program.native.regions(), program.native.runs()), (1, 1));
     }
 
     /// What [`attach`] asks of an entry without lowering it is at least as
