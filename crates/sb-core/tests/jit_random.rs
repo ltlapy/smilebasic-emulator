@@ -87,6 +87,7 @@ const NUMBERS: &[&str] = &[
     "Z#",
     "-P#",
     "-Q#",
+    "-2147483647-1",
 ];
 
 /// Variables the body reads and writes. A, B and C have no suffix and take
@@ -136,7 +137,23 @@ impl Gen<'_> {
     }
 
     fn condition(&mut self) -> String {
-        match self.r.below(5) {
+        match self.r.below(7) {
+            // The truth of a result of known kind: a real operation's,
+            // of which a NaN is true, or an integer's.
+            6 => format!(
+                "{}({} {} {})",
+                self.r.pick(&["", "!", "NOT "]),
+                self.leaf(),
+                self.r.pick(&["+", "-", "*", "/", "AND"]),
+                self.r.pick(&["0.5", "1.5", "-0.0", "2", "0", "1E300"])
+            ),
+            // Strings compared with strings or numbers.
+            5 => format!(
+                "{} {} {}",
+                self.r.pick(&["S$", "A", "\"S\""]),
+                self.r.pick(&["==", "!=", "<", ">="]),
+                self.r.pick(&["S$", "\"T\"", "B", "1"])
+            ),
             // Truth of a number, a NaN or -0 among them.
             0 => self.leaf(),
             1 => format!("{}{}", self.r.pick(&["!", "NOT "]), self.leaf()),
@@ -160,7 +177,68 @@ impl Gen<'_> {
 
     /// A statement of a loop's body; `counter` is the loop's own, if any.
     fn statement(&mut self, counter: Option<&str>) -> String {
-        match self.r.below(24) {
+        match self.r.below(30) {
+            // Divisors and shift counts at the edges, as constants the
+            // entry carries and as variables.
+            24 | 25 => format!(
+                "{}={} {} {}",
+                self.r.pick(TARGETS),
+                self.leaf(),
+                self.r.pick(&["/", "DIV", "MOD", "/", "<<", ">>", ">>>"]),
+                self.r.pick(&[
+                    "0",
+                    "Z#",
+                    "-0.0",
+                    "-1",
+                    "-2147483647-1",
+                    "L%",
+                    "K%",
+                    "Q#",
+                    "P#",
+                    "31",
+                    "32",
+                    "33",
+                    "-1",
+                    "-33",
+                    "2",
+                    "-2",
+                ])
+            ),
+            // Reals beyond 32 bits into bit operators.
+            26 => format!(
+                "{}={} {} {}",
+                self.r.pick(TARGETS),
+                self.r.pick(&["X#", "A", "K%", "P#", "Q#"]),
+                self.r.pick(&["AND", "OR", "XOR", "<<", ">>"]),
+                self.r.pick(&[
+                    "2147483648",
+                    "1E300",
+                    "-1E300",
+                    "Q#",
+                    "P#",
+                    "-2147483649",
+                    "1.5"
+                ])
+            ),
+            // NaNs made from constants, which code generation may fold,
+            // and negated.
+            27 => format!(
+                "{}={}",
+                self.r.pick(TARGETS),
+                self.r.pick(&[
+                    "(1E300*1E300)-(1E300*1E300)",
+                    "-((1E300*1E300)-(1E300*1E300))",
+                    "0*(1E300*1E300)",
+                    "-(0*(1E300*1E300))",
+                    "(1E300*1E300)/(1E300*1E300)",
+                    "P#-P#",
+                    "-(P#-P#)",
+                    "Z#*P#",
+                    "-Z#",
+                    "-(-2147483647-1)",
+                    "-(0.0)",
+                ])
+            ),
             0..=8 => self.assignment(),
             9 | 10 => format!(
                 "IF {} THEN {} ELSE {}",
@@ -405,6 +483,32 @@ fn check(source: &str) -> (bool, bool) {
     (true, native)
 }
 
+/// The program under test, by number, which a thread watches: native code
+/// that never gives back control would hang the test rather than fail it,
+/// so a program that takes a minute is printed and the process stopped.
+fn watchdog() -> std::sync::Arc<std::sync::Mutex<(u64, String)>> {
+    use std::sync::{Arc, Mutex};
+    let watched = Arc::new(Mutex::new((0u64, String::new())));
+    let w = Arc::clone(&watched);
+    // Under Miri every program takes minutes.
+    if cfg!(miri) {
+        return watched;
+    }
+    std::thread::spawn(move || {
+        let mut last = u64::MAX;
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            let Ok(now) = w.lock() else { return };
+            if now.0 == last {
+                eprintln!("did not end in a minute:\n{}", now.1);
+                std::process::abort();
+            }
+            last = now.0;
+        }
+    });
+    watched
+}
+
 /// Programs a run tries: fewer without the feature, where they test only
 /// the fuser, which tests/fuse_random.rs covers.
 const DEFAULT: usize = if cfg!(feature = "jit") { 300 } else { 30 };
@@ -419,8 +523,13 @@ fn random_loops_run_the_same_three_ways() {
         .unwrap_or(0x4A17_0BAD_C0DE_0001u64);
     let mut r = Rng(seed | 1);
     let (mut compiled, mut native) = (0, 0);
+    let watched = watchdog();
     for _ in 0..count {
         let source = program(&mut r);
+        if let Ok(mut w) = watched.lock() {
+            w.0 += 1;
+            w.1.clone_from(&source);
+        }
         let (c, n) = check(&source);
         compiled += usize::from(c);
         native += usize::from(n);

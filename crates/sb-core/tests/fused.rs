@@ -891,6 +891,10 @@ const NATIVE_LOOPS: &[&str] = &[
     "WHILE A<1000\nA=A+3\nWEND\n?A",
     "A=1E308*10:B=A-A\nFOR I=1 TO 5\nIF B==B THEN C=C+1\nIF B!=B THEN D=D+1\nNEXT\n?C,D",
     "FOR I%=2147483640 TO 2147483647\nA=A+1\nNEXT\n?A,I%",
+    // Division by zero and by -0, an error native code leaves to the
+    // interpreter (a guard the random loops once missed).
+    "A=1:Z=0\nFOR I=1 TO 10\nA=A+1\nIF I==5 THEN A=A/Z\nNEXT",
+    "A=1:Z#=-0.0\nFOR I=1 TO 10\nA=A*2\nIF I==7 THEN B=A/Z#\nNEXT",
 ];
 
 /// How many times a loop runs before it is compiled, with the `jit`
