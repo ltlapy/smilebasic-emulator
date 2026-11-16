@@ -2,14 +2,22 @@
 //! default): see docs/performance/jit-design.md.
 //!
 //! When the VM takes a program, after [`crate::fuse::check`], [`attach`]
-//! picks the loops whose entries all have a native form, compiles each with
-//! `sb_jit` into one function, and puts [`FastOp::Native`] in place of the
-//! first entry of the loop. `run_fused` calls the function there. The
-//! function runs entries until it reaches an entry it does not have, a step
-//! that cannot do its work, or the end of the budget. It leaves `pc` and
-//! the budget as the fused entries would have left them. A step that cannot
-//! do its work ends `run_fused` the same as a step of a chain does, and
-//! `step` continues from the start of the statement.
+//! finds the loops that may have native code. A loop starts at an entry
+//! with a native form that a later entry with a native form (or the entry
+//! itself) goes back to, and its entries with native forms must reach back
+//! to that head. `attach` does not work out the native forms. It only asks
+//! of the kind of each entry and of its chain steps whether it has one. It
+//! puts [`FastOp::Native`] at each head and keeps the entry it replaced.
+//! `run_fused` asks for native code there. A head counts its runs. At the
+//! [`HOT_AFTER`]th, the entries of the loop get their native forms and are
+//! compiled with `sb_jit` into one function, which the head runs from then
+//! on. The function runs entries until it reaches an entry it does not
+//! have, a step that cannot do its work, or the end of the budget. It
+//! leaves `pc` and the budget as the fused entries would have left them. A
+//! step that cannot do its work ends `run_fused` the same as a step of a
+//! chain does, and `step` continues from the start of the statement. A head
+//! that is not hot yet, or whose loop did not compile, runs the entry it
+//! replaced in `run_fused`.
 //!
 //! This file derives the native form of each entry from the same entries
 //! and chain steps that the interpreter runs. The rules of the operators
@@ -20,15 +28,12 @@
 //! - only loops in which every entry is a chain or a stack-free entry of
 //!   numbers are compiled: no array elements, builtins, DEF calls, GOSUBs,
 //!   host calls or stack entries;
-//! - a FOR's NEXT has a native form for integers only, and a region that
-//!   keeps failing is left to the interpreter permanently, which then runs
-//!   the first instruction of the loop with `step` each time the loop
-//!   repeats: the full version needs to put the replaced entry back,
-//!   without a test on every entry;
-//! - native code is made for every loop when the VM takes the program, with
-//!   no measure of which loops are hot.
+//! - a FOR's NEXT has a native form for integers only;
+//! - a loop that keeps failing is left to the interpreter permanently;
+//! - a head counts its entries, not the time spent in its loop, so a long
+//!   loop entered rarely waits as long as a short one.
 
-use std::cell::Cell;
+use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Instant;
@@ -37,7 +42,7 @@ use sb_jit as j;
 
 use crate::ast::{BinaryOp, UnaryOp};
 use crate::bytecode::{Compiled, Literal};
-use crate::fuse::{FastOp, Micro, Var};
+use crate::fuse::{Fast, FastOp, Micro, Var};
 use crate::value::Value;
 use crate::vars::Vars;
 
@@ -50,6 +55,21 @@ const MOST_ENTRIES: usize = 64;
 const MOST_FAILURES: u64 = 16;
 const FAILING_SHARE: u64 = 8;
 
+/// How many times a loop's head runs before its loop is compiled. Compiling
+/// costs about a millisecond per entry on a handheld
+/// (docs/performance/jit-design.md);
+/// a loop that runs fewer times than this saves less than that.
+const HOT_AFTER: u32 = 200;
+
+/// What one program can make the JIT spend: heads beyond [`MOST_HEADS`]
+/// are left as they are, and a loop that would compile past
+/// [`MOST_REGIONS`] regions or [`MOST_BYTES`] of code is not compiled.
+/// With [`MOST_ENTRIES`] and the fuser's longest chain, they bound the
+/// time a program can make the VM compile and the memory it holds.
+const MOST_HEADS: usize = 1024;
+const MOST_REGIONS: u32 = 256;
+const MOST_BYTES: usize = 1 << 20;
+
 /// Whether programs the VM takes from now on, on this thread, get native
 /// code. On unless turned off, for measuring and testing the same build
 /// both ways.
@@ -57,17 +77,32 @@ pub fn set_enabled(on: bool) {
     ENABLED.with(|e| e.set(on));
 }
 
+/// How many times a loop's head runs before its loop is compiled, for
+/// programs the VM takes from now on, on this thread: [`HOT_AFTER`] unless
+/// set. Tests set 1, so that native code runs from the first iteration;
+/// 0 counts as 1.
+pub fn set_hot_after(runs: u32) {
+    HOT.with(|h| h.set(runs.max(1)));
+}
+
 /// The cost of making native code on this thread.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Stats {
+    /// Loop heads found when programs were taken, and the time it took in
+    /// nanoseconds.
+    pub candidates: u64,
+    pub attach_nanos: u64,
     /// Regions compiled, the entries in them, and the bytes of code.
     pub regions: u64,
     pub entries: u64,
     pub bytes: u64,
-    /// Regions that did not compile.
+    /// Hot loops that did not compile: no region that comes back to its
+    /// head, or Cranelift refused it.
     pub refused: u64,
-    /// Time to find the regions and compile them, in nanoseconds, and
-    /// the longest for one region.
+    /// Hot loops not compiled because their program reached a cap.
+    pub capped: u64,
+    /// Time to work out hot loops' native forms and compile them, in
+    /// nanoseconds, and the longest for one loop.
     pub nanos: u64,
     pub most_nanos: u64,
     /// Time to describe the machine to Cranelift, once per thread, before
@@ -78,10 +113,36 @@ pub struct Stats {
 thread_local! {
     static STATS: Cell<Stats> = Cell::new(Stats::default());
     static ENABLED: Cell<bool> = const { Cell::new(true) };
+    static HOT: Cell<u32> = const { Cell::new(HOT_AFTER) };
+    #[cfg(test)]
+    static LIMITS: Cell<Limits> = const { Cell::new(Limits::MOST) };
 }
 
 pub fn stats() -> Stats {
     STATS.with(Cell::get)
+}
+
+/// A program's caps, which tests lower.
+#[derive(Clone, Copy, Debug)]
+struct Limits {
+    heads: usize,
+    regions: u32,
+    bytes: usize,
+}
+
+impl Limits {
+    const MOST: Limits = Limits {
+        heads: MOST_HEADS,
+        regions: MOST_REGIONS,
+        bytes: MOST_BYTES,
+    };
+
+    fn now() -> Limits {
+        #[cfg(test)]
+        return LIMITS.with(Cell::get);
+        #[cfg(not(test))]
+        Limits::MOST
+    }
 }
 
 struct Region {
@@ -90,18 +151,43 @@ struct Region {
     failures: Cell<u64>,
 }
 
+/// A loop's head: where [`FastOp::Native`] stands.
+struct Head {
+    /// The entry it replaced, which runs where native code does not.
+    original: Fast,
+    /// Its address, and the last entry that goes back to it.
+    pc: usize,
+    end: usize,
+    /// Runs left before the loop is compiled; 0 once it has been, or has
+    /// failed to.
+    countdown: Cell<u32>,
+    code: OnceCell<Region>,
+}
+
+struct Table {
+    heads: Box<[Head]>,
+    limits: Limits,
+    /// Regions compiled and their bytes of code.
+    regions: Cell<u32>,
+    bytes: Cell<usize>,
+}
+
 /// A program's native code, kept with it in [`Compiled::native`]. Cloning
 /// the program shares the code. Programs compare equal regardless of their
 /// native code.
 #[derive(Clone, Default)]
 pub struct Native {
-    regions: Option<Rc<[Region]>>,
+    table: Option<Rc<Table>>,
 }
 
 impl std::fmt::Debug for Native {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let n = self.regions.as_ref().map_or(0, |r| r.len());
-        write!(f, "Native({n} regions)")
+        write!(
+            f,
+            "Native({} heads, {} regions)",
+            self.heads(),
+            self.regions()
+        )
     }
 }
 
@@ -111,46 +197,88 @@ impl PartialEq for Native {
     }
 }
 
+/// What a head that cannot find its table runs: nothing, for `step`.
+const SLOW: Fast = Fast {
+    op: FastOp::Slow,
+    len: 1,
+    need: 0,
+};
+
 /// The result of entering native code.
-pub(crate) enum Entered {
+pub(crate) enum Entered<'a> {
     /// It ran up to `pc`, where the interpreter continues.
     Ran { pc: usize, left: u64 },
     /// A step could not do its work: `step` continues from `pc`.
     Failed { pc: usize, left: u64 },
-    /// Not entered: `step` runs the instruction, the same as for a failure.
-    Not,
+    /// Not entered: `run_fused` runs this entry, the one the head replaced.
+    Interpret(&'a Fast),
 }
 
 impl Native {
+    fn all_heads(&self) -> &[Head] {
+        self.table.as_deref().map_or(&[], |t| &t.heads)
+    }
+
     /// Returns the number of times native code has been entered.
     pub fn runs(&self) -> u64 {
-        self.regions
-            .iter()
-            .flat_map(|r| r.iter())
-            .map(|r| r.runs.get())
-            .sum()
+        let regions = self.all_heads().iter().filter_map(|h| h.code.get());
+        regions.map(|r| r.runs.get()).sum()
     }
 
-    /// Returns the number of regions.
+    /// Returns the number of regions compiled.
     pub fn regions(&self) -> usize {
-        self.regions.as_ref().map_or(0, |r| r.len())
+        self.table.as_ref().map_or(0, |t| t.regions.get() as usize)
     }
 
-    /// Runs region `region` from `pc`, with `left` of the budget, on the
-    /// variables `vars` sees.
+    /// Returns the number of loop heads.
+    pub fn heads(&self) -> usize {
+        self.all_heads().len()
+    }
+
+    /// Runs the loop of head `head`, at `pc`, with `left` of the budget, on
+    /// the variables `vars` sees; or compiles it first if it has now run
+    /// often enough.
     #[inline]
-    pub(crate) fn enter(&self, region: u32, vars: &mut Vars, pc: usize, left: u64) -> Entered {
-        let Some(r) = (self.regions.as_deref()).and_then(|r| r.get(region as usize)) else {
-            return Entered::Not;
+    pub(crate) fn enter(
+        &self,
+        program: &Compiled,
+        head: u32,
+        vars: &mut Vars,
+        pc: usize,
+        left: u64,
+    ) -> Entered<'_> {
+        let Some(table) = self.table.as_deref() else {
+            return Entered::Interpret(&SLOW);
         };
-        let (runs, failures) = (r.runs.get(), r.failures.get());
+        let Some(h) = table.heads.get(head as usize) else {
+            return Entered::Interpret(&SLOW);
+        };
+        let region = match h.code.get() {
+            Some(r) => r,
+            None => {
+                let runs = h.countdown.get();
+                if runs > 1 {
+                    h.countdown.set(runs - 1);
+                    return Entered::Interpret(&h.original);
+                }
+                if runs == 0 {
+                    return Entered::Interpret(&h.original);
+                }
+                h.countdown.set(0);
+                match make(program, table, h) {
+                    Some(r) => r,
+                    None => return Entered::Interpret(&h.original),
+                }
+            }
+        };
+        let (runs, failures) = (region.runs.get(), region.failures.get());
         if failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs {
-            return Entered::Not;
+            return Entered::Interpret(&h.original);
         }
         let [(globals, globals_len), (locals, locals_len)] = vars.native_tables();
-        let need = r.code.need();
+        let need = region.code.need();
         if globals_len < need[0] || locals_len < need[1] {
-            return Entered::Not;
+            return Entered::Interpret(&h.original);
         }
         let mut ctx = j::Ctx {
             tables: [globals.cast(), locals.cast()],
@@ -163,17 +291,65 @@ impl Native {
         // `layout()` says, which the tests below check. The code touches
         // nothing else (sb_jit) and calls nothing, so nothing can unwind
         // through it.
-        let status = unsafe { r.code.run(&mut ctx) };
-        r.runs.set(runs + 1);
+        let status = unsafe { region.code.run(&mut ctx) };
+        region.runs.set(runs + 1);
         let (pc, left) = (ctx.pc as usize, ctx.left);
         match status {
             j::EXIT => Entered::Ran { pc, left },
             _ => {
-                r.failures.set(failures + 1);
+                region.failures.set(failures + 1);
                 Entered::Failed { pc, left }
             }
         }
     }
+}
+
+/// Compiles the loop of head `h`, once: its code, or `None` if it does not
+/// compile or its program has reached a cap.
+#[cold]
+#[inline(never)]
+fn make<'a>(program: &Compiled, table: &Table, h: &'a Head) -> Option<&'a Region> {
+    let started = Instant::now();
+    let mut stats = stats();
+    let limits = table.limits;
+    let made = 'made: {
+        if table.regions.get() >= limits.regions || table.bytes.get() >= limits.bytes {
+            stats.capped += 1;
+            break 'made None;
+        }
+        let Some(region) = gather(program, table, h) else {
+            stats.refused += 1;
+            break 'made None;
+        };
+        let Ok(code) = j::compile(&region, &layout()) else {
+            stats.refused += 1;
+            break 'made None;
+        };
+        let bytes = table.bytes.get().saturating_add(code.size());
+        if bytes > limits.bytes {
+            stats.capped += 1;
+            break 'made None;
+        }
+        table.bytes.set(bytes);
+        table.regions.set(table.regions.get() + 1);
+        stats.regions += 1;
+        stats.entries += region.entries.len() as u64;
+        stats.bytes += code.size() as u64;
+        Some(code)
+    };
+    let nanos = started.elapsed().as_nanos() as u64;
+    stats.nanos += nanos;
+    stats.most_nanos = stats.most_nanos.max(nanos);
+    STATS.with(|s| s.set(stats));
+    let code = made?;
+    let region = Region {
+        code,
+        runs: Cell::new(0),
+        failures: Cell::new(0),
+    };
+    // Only this call sets it, after `countdown` went to 0.
+    h.code.set(region).ok()?;
+    h.code.get()
 }
 
 /// Returns the layout of [`Value`] in memory that `#[repr(u8)]` gives: at
@@ -207,9 +383,10 @@ struct Lowered {
     next: Vec<usize>,
 }
 
-/// Compiles the loops of `program` whose entries all have native forms,
-/// and puts [`FastOp::Native`] at the start of each. Runs after
-/// [`crate::fuse::check`], on a program not yet shared.
+/// Finds the loops of `program` that may have native code and puts
+/// [`FastOp::Native`] at the head of each. Runs after
+/// [`crate::fuse::check`], on a program not yet shared. It allocates for
+/// the loops it finds, not for each entry.
 pub(crate) fn attach(program: &mut Compiled) {
     program.native = Native::default();
     if !ENABLED.with(Cell::get) || cfg!(miri) || !j::SUPPORTED || program.fast.is_empty() {
@@ -224,92 +401,164 @@ pub(crate) fn attach(program: &mut Compiled) {
         stats.setup_nanos = (at.elapsed().as_nanos() as u64).max(1);
     }
     let started = Instant::now();
-    let layout = layout();
-    let n = program.fast.len();
-    let lowered: Vec<Option<Lowered>> = (0..n).map(|pc| lower(program, pc)).collect();
-    let ends = loop_ends(&lowered);
-    let mut regions = Vec::new();
-    for (head, end) in (0..n).filter_map(|pc| Some((pc, ends[pc]?))) {
-        let region = gather(head, end, &lowered);
-        // A region that does not come back to its start saves less than
-        // entering native code costs.
-        let closes = (region.entries.iter())
-            .any(|e| (lowered[e.pc as usize].as_ref()).is_some_and(|l| l.next.contains(&head)));
-        if !closes {
-            continue;
-        }
-        let at = Instant::now();
-        let compiled = j::compile(&region, &layout);
-        let nanos = at.elapsed().as_nanos() as u64;
-        stats.most_nanos = stats.most_nanos.max(nanos);
-        let Ok(code) = compiled else {
-            stats.refused += 1;
-            continue;
-        };
-        let Ok(index) = u32::try_from(regions.len()) else {
-            break;
-        };
-        stats.regions += 1;
-        stats.entries += region.entries.len() as u64;
-        stats.bytes += code.size() as u64;
-        regions.push(Region {
-            code,
-            runs: Cell::new(0),
-            failures: Cell::new(0),
-        });
-        program.fast[head].op = FastOp::Native(index);
-    }
-    stats.nanos += started.elapsed().as_nanos() as u64;
-    STATS.with(|s| s.set(stats));
-    if !regions.is_empty() {
-        program.native = Native {
-            regions: Some(regions.into()),
-        };
-    }
-}
-
-/// Returns the end of the loop that starts at each entry, `None` where no
-/// loop starts. A loop starts at an entry that some entry goes back to, and
-/// runs to the last entry that goes back to its start. The code after the
-/// loop belongs to another loop or to the interpreter.
-///
-/// The ends are found in one pass: looking for the end of each loop from the
-/// end of the program took time proportional to the number of loops times
-/// the program length, 27 seconds for a program of 20000 short loops.
-fn loop_ends(lowered: &[Option<Lowered>]) -> Vec<Option<usize>> {
-    let mut ends: Vec<Option<usize>> = vec![None; lowered.len()];
-    for (pc, l) in lowered.iter().enumerate() {
-        for &to in l.iter().flat_map(|l| &l.next) {
-            if to <= pc && lowered.get(to).is_some_and(Option::is_some) {
-                ends[to] = Some(pc);
+    let limits = Limits::now();
+    let hot = HOT.with(Cell::get);
+    // Each jump back, as (head, from), between entries with native forms.
+    let mut back = Vec::new();
+    for pc in 0..program.fast.len() {
+        goes_to(program, pc, &mut |to| {
+            if to <= pc {
+                back.push((to, pc));
             }
-        }
+        });
     }
-    ends
+    back.sort_unstable();
+    let mut heads: Vec<Head> = Vec::new();
+    for (head, from) in back {
+        // Sorted, so the last jump back to a head comes last.
+        if let Some(h) = heads.last_mut().filter(|h| h.pc == head) {
+            h.end = from;
+            continue;
+        }
+        if !goes_to(program, head, &mut |_| {}) {
+            continue;
+        }
+        heads.push(Head {
+            original: program.fast[head],
+            pc: head,
+            end: from,
+            countdown: Cell::new(hot),
+            code: OnceCell::new(),
+        });
+    }
+    // A head whose loop cannot come back to it natively would only cost
+    // its loop a call each time round.
+    let (mut tried, mut queue) = (Vec::new(), VecDeque::new());
+    heads.retain(|h| closes(program, h, &mut tried, &mut queue));
+    heads.truncate(limits.heads);
+    for (i, h) in heads.iter().enumerate() {
+        // Fewer than `MOST_HEADS`, so the index fits.
+        program.fast[h.pc].op = FastOp::Native(i as u32);
+    }
+    stats.candidates += heads.len() as u64;
+    stats.attach_nanos += started.elapsed().as_nanos() as u64;
+    STATS.with(|s| s.set(stats));
+    if !heads.is_empty() {
+        program.native = Native {
+            table: Some(Rc::new(Table {
+                heads: heads.into(),
+                limits,
+                regions: Cell::new(0),
+                bytes: Cell::new(0),
+            })),
+        };
+    }
 }
 
-/// The region of the loop from `head` to `end`: the entries with native
-/// forms it reaches there, up to [`MOST_ENTRIES`].
-fn gather(head: usize, end: usize, lowered: &[Option<Lowered>]) -> j::Region {
-    let mut taken = vec![false; end + 1 - head];
-    let mut queue = VecDeque::from([head]);
-    let mut entries = Vec::new();
-    taken[0] = true;
+/// Whether the entry at `pc` has a native form, calling `to` with each
+/// address it can go on to if it has. It allocates nothing: what [`lower`]
+/// would make of the entry, but for a chain's list of steps.
+fn goes_to(program: &Compiled, pc: usize, to: &mut dyn FnMut(usize)) -> bool {
+    let p = Places {
+        globals: program.globals.len(),
+        constants: &program.constants,
+    };
+    let Some(fast) = program.fast.get(pc) else {
+        return false;
+    };
+    match shape(program, &p, fast.op, pc) {
+        None => false,
+        Some(Shape::Step(step, next)) => {
+            to(next);
+            if let Some(j::Step::Jump { target, .. }) = step {
+                to(target as usize);
+            }
+            true
+        }
+        Some(Shape::For(_, [cont, exit])) => {
+            to(cont);
+            to(exit);
+            true
+        }
+        Some(Shape::Chain(micro, next)) => {
+            if !micro.iter().all(|m| lower_micro(&p, m).is_some()) {
+                return false;
+            }
+            to(next);
+            for m in micro {
+                if let Some(j::Step::Jump { target, .. }) = lower_micro(&p, m) {
+                    to(target as usize);
+                }
+            }
+            true
+        }
+    }
+}
+
+/// Whether the region [`gather`] would make for head `h` comes back to the
+/// head, found as `gather` finds its entries, but without lowering them.
+/// `tried` and `queue` are its scratch space, kept from head to head.
+fn closes(
+    program: &Compiled,
+    h: &Head,
+    tried: &mut Vec<usize>,
+    queue: &mut VecDeque<usize>,
+) -> bool {
+    let (head, end) = (h.pc, h.end);
+    tried.clear();
+    queue.clear();
+    tried.push(head);
+    queue.push_back(head);
+    let mut entries = 0;
     while let Some(pc) = queue.pop_front() {
-        let Some(l) = &lowered[pc] else { continue };
-        entries.push(l.entry.clone());
-        for &to in &l.next {
+        entries += 1;
+        let mut back = false;
+        goes_to(program, pc, &mut |to| {
+            back |= to == head;
             if (head..=end).contains(&to)
-                && !taken[to - head]
-                && lowered[to].is_some()
-                && entries.len() + queue.len() < MOST_ENTRIES
+                && !tried.contains(&to)
+                && entries + queue.len() < MOST_ENTRIES
+                && goes_to(program, to, &mut |_| {})
             {
-                taken[to - head] = true;
+                tried.push(to);
                 queue.push_back(to);
             }
+        });
+        if back {
+            return true;
         }
     }
-    j::Region { entries }
+    false
+}
+
+/// The region of head `h`'s loop: the entries with native forms it reaches
+/// up to the last that goes back to the head, at most [`MOST_ENTRIES`];
+/// `None` if none of them goes back to the head, as a region that does not
+/// come back saves less than entering native code costs. Only the entries
+/// reached get their native forms.
+fn gather(program: &Compiled, table: &Table, h: &Head) -> Option<j::Region> {
+    let (head, end) = (h.pc, h.end);
+    let first = lower(program, table, head)?;
+    // Entries looked at, with or without a native form.
+    let mut tried = vec![head];
+    let mut queue = VecDeque::from([first]);
+    let mut entries = Vec::new();
+    let mut closes = false;
+    while let Some(l) = queue.pop_front() {
+        closes |= l.next.contains(&head);
+        entries.push(l.entry);
+        for &to in &l.next {
+            if !(head..=end).contains(&to) || tried.contains(&to) {
+                continue;
+            }
+            if entries.len() + queue.len() >= MOST_ENTRIES {
+                break;
+            }
+            tried.push(to);
+            queue.extend(lower(program, table, to));
+        }
+    }
+    closes.then_some(j::Region { entries })
 }
 
 /// The operands and results of one program's entries, as native code names
@@ -388,15 +637,21 @@ fn un_op(op: UnaryOp) -> j::UnOp {
     }
 }
 
-/// The native form of the entry at `pc`, if it has one.
-fn lower(program: &Compiled, pc: usize) -> Option<Lowered> {
+/// An entry's native form, as far as it can be worked out without
+/// allocating.
+enum Shape<'a> {
+    /// At most one step, then on to the address.
+    Step(Option<j::Step>, usize),
+    /// A FOR's NEXT, which goes on to its loop or its exit.
+    For(j::Body, [usize; 2]),
+    /// A chain's steps, each to lower, then on to the address.
+    Chain(&'a [Micro], usize),
+}
+
+/// The shape of entry `op` at `pc`, if it has a native form.
+fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option<Shape<'a>> {
     use FastOp as F;
-    let p = Places {
-        globals: program.globals.len(),
-        constants: &program.constants,
-    };
-    let fast = program.fast[pc];
-    let len = u32::from(fast.len);
+    let fast = program.fast.get(pc)?;
     let after = pc + usize::from(fast.len);
     let at = |pc: usize| u32::try_from(pc).ok();
     let binary = |op: BinaryOp, a: Var, b: j::Operand, to: Var| {
@@ -420,72 +675,42 @@ fn lower(program: &Compiled, pc: usize) -> Option<Lowered> {
             when,
         })
     };
+    let one = |step: Option<j::Step>| Some(Shape::Step(Some(step?), after));
     let int = j::Operand::Int;
-    let (steps, next) = match fast.op {
-        F::Nop => (vec![], after),
-        F::Jump(to) => (vec![], to as usize),
-        F::Move { from, to } => (
-            vec![j::Step::Move {
-                from: p.operand(from)?,
-                to: p.dest(to)?,
-            }],
-            after,
-        ),
-        F::AddStore(a, b, to) => (vec![binary(BinaryOp::Add, a, p.operand(b)?, to)?], after),
-        F::SubStore(a, b, to) => (vec![binary(BinaryOp::Sub, a, p.operand(b)?, to)?], after),
-        F::MulStore(a, b, to) => (vec![binary(BinaryOp::Mul, a, p.operand(b)?, to)?], after),
-        F::AddStoreInt(a, k, to) => (vec![binary(BinaryOp::Add, a, int(k), to)?], after),
-        F::SubStoreInt(a, k, to) => (vec![binary(BinaryOp::Sub, a, int(k), to)?], after),
-        F::MulStoreInt(a, k, to) => (vec![binary(BinaryOp::Mul, a, int(k), to)?], after),
+    match op {
+        F::Nop => Some(Shape::Step(None, after)),
+        F::Jump(to) => Some(Shape::Step(None, to as usize)),
+        F::Move { from, to } => one(Some(j::Step::Move {
+            from: p.operand(from)?,
+            to: p.dest(to)?,
+        })),
+        F::AddStore(a, b, to) => one(binary(BinaryOp::Add, a, p.operand(b)?, to)),
+        F::SubStore(a, b, to) => one(binary(BinaryOp::Sub, a, p.operand(b)?, to)),
+        F::MulStore(a, b, to) => one(binary(BinaryOp::Mul, a, p.operand(b)?, to)),
+        F::AddStoreInt(a, k, to) => one(binary(BinaryOp::Add, a, int(k), to)),
+        F::SubStoreInt(a, k, to) => one(binary(BinaryOp::Sub, a, int(k), to)),
+        F::MulStoreInt(a, k, to) => one(binary(BinaryOp::Mul, a, int(k), to)),
         F::AddStoreReal(a, x, to) => {
             let x = j::Operand::Real(crate::fuse::real_of(x));
-            (vec![binary(BinaryOp::Add, a, x, to)?], after)
+            one(binary(BinaryOp::Add, a, x, to))
         }
-        F::VarsStore { op, a, b, to } => (vec![binary(op, a, p.operand(b)?, to)?], after),
-        F::UnlessEq(a, b, t) => (
-            vec![compare(BinaryOp::Eq, a, p.operand(b)?, t, false)?],
-            after,
-        ),
-        F::UnlessNotEq(a, b, t) => (
-            vec![compare(BinaryOp::NotEq, a, p.operand(b)?, t, false)?],
-            after,
-        ),
-        F::UnlessLess(a, b, t) => (
-            vec![compare(BinaryOp::Less, a, p.operand(b)?, t, false)?],
-            after,
-        ),
-        F::UnlessLessEq(a, b, t) => (
-            vec![compare(BinaryOp::LessEq, a, p.operand(b)?, t, false)?],
-            after,
-        ),
-        F::UnlessGreater(a, b, t) => (
-            vec![compare(BinaryOp::Greater, a, p.operand(b)?, t, false)?],
-            after,
-        ),
-        F::UnlessGreaterEq(a, b, t) => (
-            vec![compare(BinaryOp::GreaterEq, a, p.operand(b)?, t, false)?],
-            after,
-        ),
-        F::UnlessEqInt(a, k, t) => (vec![compare(BinaryOp::Eq, a, int(k), t, false)?], after),
-        F::UnlessNotEqInt(a, k, t) => (vec![compare(BinaryOp::NotEq, a, int(k), t, false)?], after),
-        F::UnlessLessInt(a, k, t) => (vec![compare(BinaryOp::Less, a, int(k), t, false)?], after),
-        F::UnlessLessEqInt(a, k, t) => {
-            (vec![compare(BinaryOp::LessEq, a, int(k), t, false)?], after)
+        F::VarsStore { op, a, b, to } => one(binary(op, a, p.operand(b)?, to)),
+        F::UnlessEq(a, b, t) => one(compare(BinaryOp::Eq, a, p.operand(b)?, t, false)),
+        F::UnlessNotEq(a, b, t) => one(compare(BinaryOp::NotEq, a, p.operand(b)?, t, false)),
+        F::UnlessLess(a, b, t) => one(compare(BinaryOp::Less, a, p.operand(b)?, t, false)),
+        F::UnlessLessEq(a, b, t) => one(compare(BinaryOp::LessEq, a, p.operand(b)?, t, false)),
+        F::UnlessGreater(a, b, t) => one(compare(BinaryOp::Greater, a, p.operand(b)?, t, false)),
+        F::UnlessGreaterEq(a, b, t) => {
+            one(compare(BinaryOp::GreaterEq, a, p.operand(b)?, t, false))
         }
-        F::UnlessGreaterInt(a, k, t) => (
-            vec![compare(BinaryOp::Greater, a, int(k), t, false)?],
-            after,
-        ),
-        F::UnlessGreaterEqInt(a, k, t) => (
-            vec![compare(BinaryOp::GreaterEq, a, int(k), t, false)?],
-            after,
-        ),
-        F::VarsJump { op, a, b, target } => {
-            (vec![compare(op, a, p.operand(b)?, target, false)?], after)
-        }
-        F::VarsJumpTrue { op, a, b, target } => {
-            (vec![compare(op, a, p.operand(b)?, target, true)?], after)
-        }
+        F::UnlessEqInt(a, k, t) => one(compare(BinaryOp::Eq, a, int(k), t, false)),
+        F::UnlessNotEqInt(a, k, t) => one(compare(BinaryOp::NotEq, a, int(k), t, false)),
+        F::UnlessLessInt(a, k, t) => one(compare(BinaryOp::Less, a, int(k), t, false)),
+        F::UnlessLessEqInt(a, k, t) => one(compare(BinaryOp::LessEq, a, int(k), t, false)),
+        F::UnlessGreaterInt(a, k, t) => one(compare(BinaryOp::Greater, a, int(k), t, false)),
+        F::UnlessGreaterEqInt(a, k, t) => one(compare(BinaryOp::GreaterEq, a, int(k), t, false)),
+        F::VarsJump { op, a, b, target } => one(compare(op, a, p.operand(b)?, target, false)),
+        F::VarsJumpTrue { op, a, b, target } => one(compare(op, a, p.operand(b)?, target, true)),
         F::ForNext {
             var,
             step,
@@ -514,23 +739,91 @@ fn lower(program: &Compiled, pc: usize) -> Option<Lowered> {
                 exit,
                 cont: at(after)?,
             };
-            let entry = j::Entry {
-                pc: at(pc)?,
-                len,
-                body,
-            };
-            return Some(Lowered {
-                entry,
-                next: vec![after, exit as usize],
-            });
+            Some(Shape::For(body, [after, exit as usize]))
         }
         F::Chain { first, count, next } => {
             let first = first as usize;
             let micro = program.micro.get(first..first + usize::from(count))?;
-            let steps = (micro.iter().map(|m| lower_micro(&p, m))).collect::<Option<Vec<_>>>()?;
-            (steps, next as usize)
+            Some(Shape::Chain(micro, next as usize))
         }
-        _ => return None,
+        // PROTOTYPE LIMIT: these use the stack, call out, or read array
+        // elements; a FOR's NEXT whose TO or STEP is one of its own slots
+        // reads them in an order native code does not keep.
+        F::ForNext { apart: false, .. }
+        | F::Slow
+        | F::Push(_)
+        | F::Push2(..)
+        | F::Store(_)
+        | F::Swap
+        | F::Reverse(_)
+        | F::JumpIfFalse(_)
+        | F::JumpIfTrue(_)
+        | F::On { .. }
+        | F::Gosub(_)
+        | F::Return
+        | F::CallDef { .. }
+        | F::CallArgs { .. }
+        | F::ReturnValue
+        | F::Call { .. }
+        | F::Host { .. }
+        | F::Builtin { .. }
+        | F::Unary(_)
+        | F::Truthy
+        | F::Str(_)
+        | F::CallIdx
+        | F::CallbackNext(_)
+        | F::CallChain { .. }
+        | F::Binary(_)
+        | F::Swapped(_)
+        | F::SwappedStore(..)
+        | F::Vars { .. }
+        | F::Under { .. }
+        | F::UnderStore { .. }
+        | F::Index1
+        | F::Index2
+        | F::Index1Vars { .. }
+        | F::Index1Store { .. }
+        | F::Index1Nested { .. }
+        | F::StoreIndex1
+        | F::StoreIndex2
+        | F::StoreIndex1Vars { .. }
+        | F::StoreIndex1Nested { .. }
+        | F::ForCheck { .. } => None,
+        // A head: [`lower`] looks at the entry it replaced instead.
+        F::Native(_) => None,
+    }
+}
+
+/// The native form of the entry at `pc`, if it has one: for a head, of the
+/// entry it replaced.
+fn lower(program: &Compiled, table: &Table, pc: usize) -> Option<Lowered> {
+    let p = Places {
+        globals: program.globals.len(),
+        constants: &program.constants,
+    };
+    let fast = program.fast.get(pc)?;
+    let op = match fast.op {
+        FastOp::Native(head) => table.heads.get(head as usize)?.original.op,
+        op => op,
+    };
+    let at = |pc: usize| u32::try_from(pc).ok();
+    let (steps, next) = match shape(program, &p, op, pc)? {
+        Shape::Step(step, next) => (step.into_iter().collect::<Vec<_>>(), next),
+        Shape::For(body, next) => {
+            let entry = j::Entry {
+                pc: at(pc)?,
+                len: u32::from(fast.len),
+                body,
+            };
+            return Some(Lowered {
+                entry,
+                next: next.to_vec(),
+            });
+        }
+        Shape::Chain(micro, next) => {
+            let steps = (micro.iter().map(|m| lower_micro(&p, m))).collect::<Option<Vec<_>>>()?;
+            (steps, next)
+        }
     };
     let mut ahead = vec![next];
     ahead.extend(steps.iter().filter_map(|s| match s {
@@ -543,7 +836,7 @@ fn lower(program: &Compiled, pc: usize) -> Option<Lowered> {
     };
     let entry = j::Entry {
         pc: at(pc)?,
-        len,
+        len: u32::from(fast.len),
         body,
     };
     Some(Lowered { entry, next: ahead })
@@ -925,5 +1218,121 @@ mod tests {
         }];
         assert_eq!(run_entry(steps, &mut table), Err((0, 10)));
         assert!(matches!(&table[1], Value::Str(s) if s.borrow().len() == 4));
+    }
+
+    /// Loops of the kinds native code takes, and one whose head fails every
+    /// time round (`B` holds a string), which native code then declines.
+    const LOOPS: &[&str] = &[
+        "VAR A%,B%\nFOR I=1 TO 300\nA%=(A%+I*3) AND 1023\nB%=B% XOR (A%<<1)\nNEXT\n?A%,B%",
+        "FOR J=1 TO 5\nFOR I=1 TO 50\nA=A+I*J\nNEXT\nNEXT\n?A",
+        "WHILE A<1000\nA=A+3\nWEND\n?A",
+        "VAR C,T\nFOR I=1 TO 200\nC=C+1:IF C>=60 THEN C=0:T=T+1\nNEXT\n?C,T",
+        "FOR I=1 TO 100\nK=I MOD 5\nIF K==0 THEN R=R+1 ELSE R=R-3\nNEXT\n?R",
+        "B=\"AB\"\nFOR I=1 TO 300\nC=B*2\nD=D+I\nNEXT\n?C,D",
+    ];
+
+    /// What a run of `source` in slices of `budget` shows, and how many
+    /// heads and regions its program has at the end, with `limits` and
+    /// loops compiled after `hot` runs, or with no native code for `None`.
+    fn run_program(
+        source: &str,
+        budget: u32,
+        how: Option<(Limits, u32)>,
+    ) -> (Vec<String>, [usize; 2]) {
+        let mut host = crate::host::TextHost::default();
+        let program = crate::compile(source, &host).expect("compiles");
+        set_enabled(how.is_some());
+        let (limits, hot) = how.unwrap_or((Limits::MOST, HOT_AFTER));
+        LIMITS.with(|l| l.set(limits));
+        set_hot_after(hot);
+        let mut vm = crate::vm::Vm::new(program);
+        set_enabled(true);
+        LIMITS.with(|l| l.set(Limits::MOST));
+        set_hot_after(HOT_AFTER);
+        let mut seen = Vec::new();
+        for _ in 0..1_000_000 {
+            let result = vm.run(&mut host, budget);
+            let shown = match &result {
+                Ok(status) => format!("{status:?}"),
+                Err(e) => format!("{e} {:?} {} {}", e.kind, e.line, e.col),
+            };
+            seen.push(format!(
+                "{shown} {} {} {}",
+                vm.executed(),
+                vm.line(),
+                vm.col()
+            ));
+            if !matches!(result, Ok(crate::vm::Status::Running)) {
+                break;
+            }
+        }
+        seen.push(host.output.clone());
+        let native = &vm.program().native;
+        (seen, [native.heads(), native.regions()])
+    }
+
+    /// Heads whose loops are not compiled, because of a cap or a head that
+    /// keeps failing, run the entries they replaced, the same as without
+    /// native code; the caps hold.
+    #[test]
+    fn caps_and_dead_heads_change_nothing_seen() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let most = Limits::MOST;
+        // The caps, and the most regions each allows.
+        let caps = [
+            (most, usize::MAX),
+            (Limits { regions: 0, ..most }, 0),
+            (Limits { bytes: 1, ..most }, 0),
+            (Limits { regions: 1, ..most }, 1),
+            (Limits { heads: 1, ..most }, 1),
+        ];
+        for source in LOOPS {
+            for budget in [1, 3, 7, 100, 1_000_000] {
+                let (plain, _) = run_program(source, budget, None);
+                for (limits, most_regions) in caps {
+                    for hot in [1, 5] {
+                        let how = Some((limits, hot));
+                        let (seen, [heads, made]) = run_program(source, budget, how);
+                        let what = format!("{source} {limits:?} after {hot} in {budget}");
+                        assert_eq!(seen, plain, "{what}");
+                        assert!(heads > 0 && heads <= limits.heads, "{what}: {heads}");
+                        assert!(made <= most_regions.min(heads), "{what}: {made}");
+                        // Uncapped, every loop here compiles, in slices
+                        // long enough for its entries.
+                        let capped = most_regions < usize::MAX || budget < 100;
+                        assert!(capped || made > 0, "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// What [`attach`] asks of an entry without lowering it is at least as
+    /// much as [`lower`] gives, with the same addresses to go on to.
+    #[test]
+    fn heads_are_found_for_every_entry_that_lowers() {
+        let table = Table {
+            heads: Box::new([]),
+            limits: Limits::MOST,
+            regions: Cell::new(0),
+            bytes: Cell::new(0),
+        };
+        let mut lowered = 0;
+        for source in LOOPS {
+            let host = crate::host::TextHost::default();
+            let program = crate::compile(source, &host).expect("compiles");
+            for pc in 0..program.fast.len() {
+                let mut next = Vec::new();
+                let may = goes_to(&program, pc, &mut |to| next.push(to));
+                if let Some(l) = lower(&program, &table, pc) {
+                    lowered += 1;
+                    assert!(may, "{source} {pc}");
+                    assert_eq!(next, l.next, "{source} {pc}");
+                }
+            }
+        }
+        assert!(lowered > 10, "{lowered}");
     }
 }

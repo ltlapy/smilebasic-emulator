@@ -1733,13 +1733,35 @@ impl Vm {
         let mut left = stop.saturating_sub(*executed);
         // Whether it stopped before a builtin or host call.
         let mut call = false;
-        while let Some(fast) = program.fast.get(pc) {
+        // The `match` on an entry's kind. With the `jit` feature it sits in
+        // a loop that a head repeats once on another entry. Without the
+        // feature it is the `match` alone, unchanged from a default build
+        // before native code (other forms moved its instruction counts).
+        macro_rules! entry_loop {
+            ($label:lifetime, $entry:ident = $init:expr, $($arms:tt)*) => {
+                #[cfg(feature = "jit")]
+                {
+                    let mut $entry: &crate::fuse::Fast = $init;
+                    $label: loop {
+                        match $entry.op {
+                            $($arms)*
+                        }
+                        break $label;
+                    }
+                }
+                #[cfg(not(feature = "jit"))]
+                match $init.op {
+                    $($arms)*
+                }
+            };
+        }
+        'run: while let Some(fast) = program.fast.get(pc) {
             let len = u64::from(fast.len);
             if len > left {
-                break;
+                break 'run;
             }
             if !vars.covers(fast) {
-                break;
+                break 'run;
             }
             let size = usize::from(fast.len);
             let mut next = pc + size;
@@ -1747,7 +1769,7 @@ impl Vm {
             macro_rules! store {
                 ($op:expr, $a:expr, $b:expr, $to:expr) => {{
                     let Some(n) = ops::binary_numbers($op, get(&vars, $a), get(&vars, $b)) else {
-                        break;
+                        break 'run;
                     };
                     put(at_var(&mut vars, $to), n);
                 }};
@@ -1755,7 +1777,7 @@ impl Vm {
             macro_rules! unless {
                 ($op:expr, $a:expr, $b:expr, $target:expr) => {{
                     let Some(n) = ops::binary_numbers($op, get(&vars, $a), get(&vars, $b)) else {
-                        break;
+                        break 'run;
                     };
                     if !num_truth(n) {
                         next = $target as usize;
@@ -1767,7 +1789,7 @@ impl Vm {
             macro_rules! store_k {
                 ($op:expr, $a:expr, $k:expr, $to:expr) => {{
                     let Some(n) = ops::binary_numbers($op, get(&vars, $a), &$k) else {
-                        break;
+                        break 'run;
                     };
                     put(at_var(&mut vars, $to), n);
                 }};
@@ -1775,31 +1797,36 @@ impl Vm {
             macro_rules! unless_k {
                 ($op:expr, $a:expr, $k:expr, $target:expr) => {{
                     let Some(n) = ops::binary_numbers($op, get(&vars, $a), &Value::Int($k)) else {
-                        break;
+                        break 'run;
                     };
                     if !num_truth(n) {
                         next = $target as usize;
                     }
                 }};
             }
-            match fast.op {
-                FastOp::Slow => break,
+            // A loop's head that does not run native code repeats the match
+            // once, on the entry it replaced.
+            entry_loop! {'entry, entry = fast,
+                FastOp::Slow => break 'run,
                 // A loop with native code runs that code and continues from
                 // where it stops. A failure goes to `step`, the same as a
-                // chain's failure, and so does a loop that native code does
-                // not take now: `step` runs the instruction, and the entries
-                // after it continue.
+                // chain's failure.
                 #[cfg(feature = "jit")]
-                FastOp::Native(region) => {
-                    let ran = program.native.enter(region, &mut vars, pc, left);
-                    let crate::jit::Entered::Ran { pc: to, left: rest } = ran else {
-                        if let crate::jit::Entered::Failed { pc: to, left: rest } = ran {
+                FastOp::Native(head) => {
+                    match program.native.enter(program, head, &mut vars, pc, left) {
+                        crate::jit::Entered::Ran { pc: to, left: rest } => {
                             (pc, left) = (to, rest);
+                            continue 'run;
                         }
-                        break;
-                    };
-                    (pc, left) = (to, rest);
-                    continue;
+                        crate::jit::Entered::Failed { pc: to, left: rest } => {
+                            (pc, left) = (to, rest);
+                            break 'run;
+                        }
+                        crate::jit::Entered::Interpret(original) => {
+                            entry = original;
+                            continue 'entry;
+                        }
+                    }
                 }
                 FastOp::Nop => {}
                 FastOp::Push(a) => push_copy(stack, get(&vars, a)),
@@ -1835,7 +1862,7 @@ impl Vm {
                 FastOp::Jump(a) => next = a as usize,
                 FastOp::JumpIfFalse(a) => {
                     let Some(yes) = stack.last().and_then(truth) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     if !yes {
@@ -1844,7 +1871,7 @@ impl Vm {
                 }
                 FastOp::JumpIfTrue(a) => {
                     let Some(yes) = stack.last().and_then(truth) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     if yes {
@@ -1860,7 +1887,7 @@ impl Vm {
                         }
                     };
                     let Some(selector) = selector else {
-                        break;
+                        break 'run;
                     };
                     // The table follows the entry.
                     let after = next + count as usize;
@@ -1872,7 +1899,7 @@ impl Vm {
                         };
                         if gosub {
                             if !gosub_fits(stack_taken, gosubs.len(), data_kept.len()) {
-                                break;
+                                break 'run;
                             }
                             gosubs.push((slot, after, data_kept.len()));
                         }
@@ -1886,7 +1913,7 @@ impl Vm {
                 }
                 FastOp::Gosub(target) => {
                     if !gosub_fits(stack_taken, gosubs.len(), data_kept.len()) {
-                        break;
+                        break 'run;
                     }
                     gosubs.push((slot, pc + 1, data_kept.len()));
                     next = target as usize;
@@ -1895,17 +1922,17 @@ impl Vm {
                     // Out of a DEF called in this slot, with no GOSUB of the DEF
                     // pending: the same as `return_op`. Others are for `step`.
                     let Some(frame) = frames.last() else {
-                        break;
+                        break 'run;
                     };
                     if frame.caller_slot != slot || frame.def_slot != slot {
-                        break;
+                        break 'run;
                     }
                     let info = &program.defs[frame.def as usize];
                     // The OUT variables, or the one value of a function.
                     let (start, count) = match (info.is_function, info.outs) {
                         (true, _) => (0, 0),
                         (false, Some(n)) => (usize::from(info.params.unwrap_or(0)), usize::from(n)),
-                        (false, None) => break,
+                        (false, None) => break 'run,
                     };
                     let given = match (info.is_function, frame.want) {
                         (true, _) => 1,
@@ -1913,7 +1940,7 @@ impl Vm {
                         (false, Want::Outs(_)) => count,
                     };
                     if given != frame.want.count() {
-                        break;
+                        break 'run;
                     }
                     let frame = frames.pop().expect("checked above");
                     cut(stack, frame.stack_base);
@@ -1933,10 +1960,10 @@ impl Vm {
                     // Back into another slot, or with RESTORE "PUSH" places
                     // left: for `step`.
                     let Some(&(to_slot, back, kept)) = gosubs.last() else {
-                        break;
+                        break 'run;
                     };
                     if to_slot != slot || data_kept.len() > kept {
-                        break;
+                        break 'run;
                     }
                     gosubs.pop();
                     next = back;
@@ -1951,7 +1978,7 @@ impl Vm {
                     // sure that the call fits, except for the stack's room.
                     let cost = cost as usize;
                     if room_for(stack_taken, gosubs.len(), data_kept.len(), cost) > STACK_SIZE {
-                        break;
+                        break 'run;
                     }
                     let info = &program.defs[def as usize];
                     *def_calls += 1;
@@ -1986,7 +2013,7 @@ impl Vm {
                     // replaced.
                     let cost = usize::from(cost);
                     if room_for(stack_taken, gosubs.len(), data_kept.len(), cost) > STACK_SIZE {
-                        break;
+                        break 'run;
                     }
                     let first = get(&vars, args[0]).clone();
                     let second = (argc > 1).then(|| get(&vars, args[1]).clone());
@@ -2018,10 +2045,10 @@ impl Vm {
                     // From a function called in this slot: the same as
                     // `leave_def_with`.
                     let Some(frame) = frames.last() else {
-                        break;
+                        break 'run;
                     };
                     if frame.caller_slot != slot || frame.want.count() != 1 {
-                        break;
+                        break 'run;
                     }
                     let frame = frames.pop().expect("checked above");
                     cut(locals, frame.base);
@@ -2037,7 +2064,7 @@ impl Vm {
                 }
                 FastOp::Host { .. } | FastOp::Call { .. } | FastOp::CallbackNext(_) => {
                     call = true;
-                    break;
+                    break 'run;
                 }
                 FastOp::Str(i) => {
                     // Made the same way as in `step`.
@@ -2057,7 +2084,7 @@ impl Vm {
                     let n = match f(&stack[at..]) {
                         Ok(Value::Int(n)) => Num::Int(n),
                         Ok(Value::Real(x)) => Num::Real(x),
-                        _ => break,
+                        _ => break 'run,
                     };
                     for _ in 0..argc {
                         drop_top(stack);
@@ -2067,34 +2094,34 @@ impl Vm {
                 FastOp::Unary(op) => {
                     let value = top(stack);
                     let Some(n) = ops::unary_number(op, value) else {
-                        break;
+                        break 'run;
                     };
                     put(value, n);
                 }
                 FastOp::Truthy => {
                     let value = top(stack);
                     let Some(yes) = truth(value) else {
-                        break;
+                        break 'run;
                     };
                     put(value, Num::Int(i32::from(yes)));
                 }
                 FastOp::Binary(op) => {
                     let Some(n) = on_two(stack, |l, r| ops::binary_numbers(op, l, r)) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     put(top(stack), n);
                 }
                 FastOp::Swapped(op) => {
                     let Some(n) = on_two(stack, |l, r| ops::binary_numbers(op, r, l)) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     put(top(stack), n);
                 }
                 FastOp::SwappedStore(op, to) => {
                     let Some(n) = on_two(stack, |l, r| ops::binary_numbers(op, r, l)) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     drop_top(stack);
@@ -2102,13 +2129,13 @@ impl Vm {
                 }
                 FastOp::Vars { op, a, b } => {
                     let Some(n) = ops::binary_numbers(op, get(&vars, a), get(&vars, b)) else {
-                        break;
+                        break 'run;
                     };
                     push_num(stack, n);
                 }
                 FastOp::VarsStore { op, a, b, to } => {
                     let Some(n) = ops::binary_numbers(op, get(&vars, a), get(&vars, b)) else {
-                        break;
+                        break 'run;
                     };
                     put(at_var(&mut vars, to), n);
                 }
@@ -2135,7 +2162,7 @@ impl Vm {
                 FastOp::UnlessGreaterEq(a, b, t) => unless!(BinaryOp::GreaterEq, a, b, t),
                 FastOp::VarsJump { op, a, b, target } => {
                     let Some(n) = ops::binary_numbers(op, get(&vars, a), get(&vars, b)) else {
-                        break;
+                        break 'run;
                     };
                     if !num_truth(n) {
                         next = target as usize;
@@ -2143,7 +2170,7 @@ impl Vm {
                 }
                 FastOp::VarsJumpTrue { op, a, b, target } => {
                     let Some(n) = ops::binary_numbers(op, get(&vars, a), get(&vars, b)) else {
-                        break;
+                        break 'run;
                     };
                     if num_truth(n) {
                         next = target as usize;
@@ -2152,20 +2179,20 @@ impl Vm {
                 FastOp::Under { op, a } => {
                     let rhs = top(stack);
                     let Some(n) = ops::binary_numbers(op, get(&vars, a), rhs) else {
-                        break;
+                        break 'run;
                     };
                     put(rhs, n);
                 }
                 FastOp::UnderStore { op, a, to } => {
                     let Some(n) = ops::binary_numbers(op, get(&vars, a), top(stack)) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     put(at_var(&mut vars, to), n);
                 }
                 FastOp::Index1 => {
                     let Some(n) = on_two(stack, element1) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     put(top(stack), n);
@@ -2173,7 +2200,7 @@ impl Vm {
                 FastOp::Index2 => {
                     let n = stack.len();
                     let Some(v) = element2(&stack[n - 3], &stack[n - 2], &stack[n - 1]) else {
-                        break;
+                        break 'run;
                     };
                     drop_top(stack);
                     drop_top(stack);
@@ -2181,38 +2208,38 @@ impl Vm {
                 }
                 FastOp::Index1Vars { base, i } => {
                     let Some(n) = element1(get(&vars, base), get(&vars, i)) else {
-                        break;
+                        break 'run;
                     };
                     push_num(stack, n);
                 }
                 FastOp::Index1Store { base, i, to } => {
                     let Some(n) = element1(get(&vars, base), get(&vars, i)) else {
-                        break;
+                        break 'run;
                     };
                     put(at_var(&mut vars, to), n);
                 }
                 FastOp::Index1Nested { base, inner, i } => {
                     let Some(k) = element1(get(&vars, inner), get(&vars, i)) else {
-                        break;
+                        break 'run;
                     };
                     let Some(n) = element1(get(&vars, base), &Value::from(k)) else {
-                        break;
+                        break 'run;
                     };
                     push_num(stack, n);
                 }
                 FastOp::StoreIndex1Nested { base, inner, i } => {
                     let Some(k) = element1(get(&vars, inner), get(&vars, i)) else {
-                        break;
+                        break 'run;
                     };
                     if !set_element1(get(&vars, base), &Value::from(k), top(stack)) {
-                        break;
+                        break 'run;
                     }
                     drop_top(stack);
                 }
                 FastOp::StoreIndex1 => {
                     let n = stack.len();
                     if !set_element1(&stack[n - 2], &stack[n - 1], &stack[n - 3]) {
-                        break;
+                        break 'run;
                     }
                     drop_top(stack);
                     drop_top(stack);
@@ -2222,7 +2249,7 @@ impl Vm {
                     let n = stack.len();
                     let (base, i, j) = (&stack[n - 3], &stack[n - 2], &stack[n - 1]);
                     if !set_element2(base, i, j, &stack[n - 4]) {
-                        break;
+                        break 'run;
                     }
                     drop_top(stack);
                     drop_top(stack);
@@ -2231,7 +2258,7 @@ impl Vm {
                 }
                 FastOp::StoreIndex1Vars { base, i } => {
                     if !set_element1(get(&vars, base), get(&vars, i), top(stack)) {
-                        break;
+                        break 'run;
                     }
                     drop_top(stack);
                 }
@@ -2242,7 +2269,7 @@ impl Vm {
                     exit,
                 } => {
                     let more = for_continues(get(&vars, var), get(&vars, to), get(&vars, step));
-                    let Some(more) = more else { break };
+                    let Some(more) = more else { break 'run };
                     if !more {
                         next = exit as usize;
                     }
@@ -2269,7 +2296,7 @@ impl Vm {
                             usize::from(cost),
                         ) > STACK_SIZE
                     {
-                        break;
+                        break 'run;
                     }
                     next = to as usize;
                     let first = first as usize;
@@ -2460,7 +2487,7 @@ impl Vm {
                     if failed {
                         pc = done.0;
                         left -= done.1;
-                        break;
+                        break 'run;
                     }
                 }
                 FastOp::ForNext {
@@ -2489,11 +2516,11 @@ impl Vm {
                         }
                         pc = next;
                         left -= len;
-                        continue;
+                        continue 'run;
                     }
                     let n =
                         ops::binary_numbers(BinaryOp::Add, get(&vars, var), get(&vars, step_slot));
-                    let Some(n) = n else { break };
+                    let Some(n) = n else { break 'run };
                     put(at_var(&mut vars, var), n);
                     copy_var(&mut vars, step, step_slot);
                     copy_var(&mut vars, to, to_slot);
@@ -2503,7 +2530,7 @@ impl Vm {
                         // All but the test has run, and that must not.
                         pc += size - FOR_TEST_LEN;
                         left -= len - FOR_TEST_LEN as u64;
-                        break;
+                        break 'run;
                     };
                     if !more {
                         next = exit as usize;

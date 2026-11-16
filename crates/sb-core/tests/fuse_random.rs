@@ -394,6 +394,10 @@ fn random_programs_run_the_same_fused_or_not() {
             .filter(|f| matches!(f.op, FastOp::Call { .. }))
             .count();
         for budget in [1, 2, 5, 13, 1_000_000] {
+            // Loops compile on their first run, or on a later one in the
+            // middle of a slice.
+            #[cfg(feature = "jit")]
+            sb_core::jit::set_hot_after(1 + budget % 4);
             let fused = run(&source, budget, true);
             assert_eq!(
                 fused,

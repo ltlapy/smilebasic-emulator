@@ -318,10 +318,10 @@ pub enum FastOp {
         /// reading them before any of those is written gives the same values.
         apart: bool,
     },
-    /// The start of a loop compiled to native code, the region of this
-    /// number in [`Compiled::native`]. Where native code does not run,
-    /// `step` runs the instruction, and the entries after it continue. Only
-    /// the VM puts it there, after [`check`].
+    /// The start of a loop that may run as native code, the head of this
+    /// number in [`Compiled::native`], which keeps the entry it replaced.
+    /// Where native code does not run, that entry runs. Only the VM puts
+    /// it there, after [`check`].
     #[cfg(feature = "jit")]
     Native(u32),
 }

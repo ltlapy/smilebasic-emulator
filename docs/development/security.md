@@ -48,7 +48,10 @@ runs on an open system and has to do it itself.
   that test.
 - **Native code.** The `jit` feature of `sb-core`, off by default and a
   prototype, compiles loops of the fused code to machine code with
-  Cranelift (`crates/sb-jit`) and runs it on the variables' tables. Its
+  Cranelift (`crates/sb-jit`) and runs it on the variables' tables. A
+  loop is compiled once, after it has run 200 times, and a program gets
+  at most 1024 loop heads, 256 compiled loops and 1 MiB of code, so a
+  program cannot make the VM compile without bound. Its
   `unsafe` is in three parts: `sb-jit`'s executable memory
   (`exec.rs`: `mmap`, `mprotect`, `munmap`, and the aarch64 cache
   maintenance), the call into generated code (`Code::run`), and the one

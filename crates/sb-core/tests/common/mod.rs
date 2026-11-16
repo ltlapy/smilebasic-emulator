@@ -22,6 +22,19 @@ pub fn native_runs(vm: &Vm) -> u64 {
     }
 }
 
+/// How many of `vm`'s running program's loops have been compiled: 0
+/// without the `jit` feature.
+#[allow(dead_code)]
+pub fn native_regions(vm: &Vm) -> usize {
+    #[cfg(feature = "jit")]
+    return vm.program().native.regions();
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = vm;
+        0
+    }
+}
+
 /// The commands, by id:
 ///
 /// - `PUT a,b,...` prints its numbers; a string is a Type mismatch, a

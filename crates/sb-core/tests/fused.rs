@@ -880,16 +880,33 @@ const NATIVE_LOOPS: &[&str] = &[
     "FOR I%=2147483640 TO 2147483647\nA=A+1\nNEXT\n?A,I%",
 ];
 
+/// How many times a loop runs before it is compiled, with the `jit`
+/// feature: 1 compiles it on its first run, the others in the middle of
+/// the loop and of a slice, or never for the shorter loops.
+const HOT_AFTER: [u32; 4] = [1, 7, 60, 200];
+
+/// Sets how many times a loop runs before it is compiled, with the `jit`
+/// feature, for the VMs made after.
+fn hot_after(runs: u32) {
+    #[cfg(feature = "jit")]
+    sb_core::jit::set_hot_after(runs);
+    #[cfg(not(feature = "jit"))]
+    let _ = runs;
+}
+
 #[test]
 fn native_loops_run_as_the_interpreter() {
     for source in NATIVE_LOOPS {
         for budget in [1, 2, 3, 5, 7, 13, 100, 1_000_000] {
-            let fused = run(source, budget, true);
-            assert_eq!(
-                fused,
-                run(source, budget, false),
-                "{source} in slices of {budget}"
-            );
+            let unfused = run(source, budget, false);
+            for hot in HOT_AFTER {
+                hot_after(hot);
+                assert_eq!(
+                    run(source, budget, true),
+                    unfused,
+                    "{source} in slices of {budget}, compiled after {hot}"
+                );
+            }
             // And fused without native code, the third way.
             #[cfg(feature = "jit")]
             {
@@ -897,7 +914,7 @@ fn native_loops_run_as_the_interpreter() {
                 let plain = run(source, budget, true);
                 sb_core::jit::set_enabled(true);
                 assert_eq!(
-                    fused, plain,
+                    plain, unfused,
                     "{source} in slices of {budget}, no native code"
                 );
             }
@@ -906,12 +923,59 @@ fn native_loops_run_as_the_interpreter() {
     // With the feature, the native code ran them, except the real FOR,
     // which it leaves to the interpreter.
     if cfg!(feature = "jit") {
+        hot_after(1);
         for source in NATIVE_LOOPS.iter().filter(|s| !s.contains("STEP 0.5")) {
             let mut host = TextHost::default();
             let mut vm = Vm::new(compiled(source, true));
             while let Ok(Status::Running) = vm.run(&mut host, 1_000_000) {}
             assert!(common::native_runs(&vm) > 0, "{source}");
         }
+    }
+}
+
+/// A loop that runs fewer times than it takes to compile it never is, and
+/// one that runs more is compiled while it runs, in the middle of a slice;
+/// neither shows.
+#[test]
+fn loops_are_compiled_when_hot() {
+    let source = "VAR A%,B%\nFOR I=1 TO 150\nA%=(A%+I*3) AND 1023\nB%=B% XOR (A%<<1)\nNEXT\n?A%,B%";
+    for (hot, compiled_then) in [(200, false), (1000, false), (140, true), (75, true)] {
+        hot_after(hot);
+        for budget in [1, 2, 3, 5, 7, 13, 100, 1_000_000] {
+            assert_eq!(
+                run(source, budget, true),
+                run(source, budget, false),
+                "compiled after {hot}, in slices of {budget}"
+            );
+        }
+        if cfg!(feature = "jit") {
+            let mut host = TextHost::default();
+            let mut vm = Vm::new(compiled(source, true));
+            while let Ok(Status::Running) = vm.run(&mut host, 1_000_000) {}
+            assert_eq!(common::native_runs(&vm) > 0, compiled_then, "{hot}");
+            assert_eq!(common::native_regions(&vm) > 0, compiled_then, "{hot}");
+        }
+    }
+    hot_after(1);
+}
+
+/// A program that came from another VM, with heads of loops in it, runs
+/// without them, as it would unfused.
+#[test]
+fn programs_from_another_vm_run_the_same() {
+    hot_after(1);
+    for source in NATIVE_LOOPS {
+        let mut host = TextHost::default();
+        let mut vm = Vm::new(compiled(source, true));
+        while let Ok(Status::Running) = vm.run(&mut host, 1_000_000) {}
+        // With its loops compiled by now.
+        let program = (*vm.program()).clone();
+        let first = host.output;
+        let mut host = TextHost::default();
+        let mut again = Vm::new(program);
+        while let Ok(Status::Running) = again.run(&mut host, 1_000_000) {}
+        assert_eq!(host.output, first, "{source}");
+        assert_eq!(again.executed(), vm.executed(), "{source}");
     }
 }
 
