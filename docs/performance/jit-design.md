@@ -276,6 +276,11 @@ emits, and that function records the highest index per table (`need`).
 | The tables are at least `need` long | `Native::enter` compares `need` with the `Vars` view's lengths before each call |
 | Nothing else uses the tables during the call | `Vars::native_tables` takes `&mut self` of the view that holds the borrows |
 | Native code writes only valid numbers, and never over a string or array | tags written are the integer or real tag; the write guard fails on tags from 3 |
+| A value's unused bytes may be read and copied | native code loads both payload readings of a place and stores both; the tag says which counts, and Rust never reads the other |
+| The entry a head runs interpreted is one `fuse::check` bounded for this program | `attach` copies it from the program `check` just passed; `Native::enter` gives it out only at the head's own address |
+| Native code that makes no progress is not entered again | `Native::enter` runs the head's own entry when the address and budget come back unchanged |
+| A region uses up the budget | an entry of length 0 has no native form |
+| A program's native code is bounded | 1024 heads, 256 regions and 1 MiB of code per program, 64 entries per region; a loop is compiled once |
 | `Ctx` is laid out as native code reads it | `#[repr(C)]`; the offsets come from `offset_of!` |
 | Code is mapped while it runs | `Code::run` borrows the `Code`, which the program's `Rc` owns |
 | No unwinding through native frames | native code calls nothing |

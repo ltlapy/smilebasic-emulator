@@ -264,6 +264,11 @@ impl Native {
         let Some(h) = table.heads.get(head as usize) else {
             return Entered::Interpret(&SLOW);
         };
+        // A table that is not this program's (a `Compiled` put together by
+        // hand) must not lend it an entry `fuse::check` did not bound here.
+        if h.pc != pc {
+            return Entered::Interpret(&SLOW);
+        }
         let region = match h.code.get() {
             Some(r) => r,
             None => {
