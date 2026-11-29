@@ -67,14 +67,29 @@ const sbFiles = (() => {
     return (c ^ 0xffffffff) >>> 0;
   }
 
-  async function inflate(bytes) {
-    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Uint8Array(await new Response(stream).arrayBuffer());
+  // Unpacks `bytes` into the `size` bytes that the .zip says they hold, and
+  // stops when there are more: a small file can unpack into any amount.
+  async function inflate(bytes, size) {
+    const reader = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw')).getReader();
+    const data = new Uint8Array(size);
+    let at = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      if (at + value.length > size) {
+        reader.cancel();
+        throw new Error('The .zip file is damaged.');
+      }
+      data.set(value, at);
+      at += value.length;
+    }
+    return data.subarray(0, at);
   }
 
   // The files of a .zip, as [{ name, data }]. Reads stored and deflated
-  // entries; no zip64, no encryption.
-  async function unzip(buffer) {
+  // entries; no zip64, no encryption. With `limit`, a .zip whose files hold
+  // more bytes than that is refused before any is unpacked.
+  async function unzip(buffer, limit = Infinity) {
     const bytes = new Uint8Array(buffer);
     const view = new DataView(buffer);
     const END = 0x06054b50, ENTRY = 0x02014b50, LOCAL = 0x04034b50;
@@ -88,6 +103,7 @@ const sbFiles = (() => {
     if (count === 0xffff || at === 0xffffffff) throw new Error('This .zip file is too large.');
     const text = new TextDecoder();
     const files = [];
+    let total = 0;
     for (let n = 0; n < count; n++) {
       if (at + 46 > bytes.length || view.getUint32(at, true) !== ENTRY) {
         throw new Error('The .zip file is damaged.');
@@ -102,6 +118,8 @@ const sbFiles = (() => {
       const name = text.decode(bytes.subarray(at + 46, at + 46 + nameLength));
       at += 46 + nameLength + skip;
       if (name.endsWith('/')) continue;
+      total += size;
+      if (total > limit) throw new Error('The files in the .zip are too large.');
       if (flags & 1) throw new Error('The .zip file is encrypted.');
       if (local + 30 > bytes.length || view.getUint32(local, true) !== LOCAL) {
         throw new Error('The .zip file is damaged.');
@@ -111,7 +129,7 @@ const sbFiles = (() => {
       const raw = bytes.subarray(start, start + packed);
       let data;
       if (method === 0) data = raw;
-      else if (method === 8) data = await inflate(raw);
+      else if (method === 8) data = await inflate(raw, size);
       else throw new Error(`The .zip file packs ${name} in a way this page cannot read.`);
       if (data.length !== size) throw new Error('The .zip file is damaged.');
       files.push({ name, data });

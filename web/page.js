@@ -19,18 +19,46 @@ var Module = {
   ],
   print: text => console.log(text),
   printErr: text => console.warn(text),
-  onRuntimeInitialized: () => { cover.hidden = true; },
+  onRuntimeInitialized: () => {
+    const project = query.get('project');
+    if (project) loadPackage(project);
+    else cover.hidden = true;
+  },
   onAbort: what => stopped('The emulator stopped' + (what ? ': ' + what : '.')),
   onExit: () => stopped('The emulator ended.'),
 };
 
 const cover = document.getElementById('cover');
 
+// Fetches the project that the address names, behind the cover. The
+// emulator runs under it, and shows either its question about the project
+// or, when that fails, itself.
+async function loadPackage(address) {
+  const progress = document.getElementById('cover-progress');
+  const text = document.getElementById('cover-text');
+  const dismiss = document.getElementById('cover-dismiss');
+  text.textContent = 'Fetching the project...';
+  progress.removeAttribute('value');
+  try {
+    await sbPage.openPackage(address, done => { progress.value = done; });
+    cover.hidden = true;
+  } catch (error) {
+    text.textContent = 'The project could not be opened. ' + error.message;
+    progress.hidden = true;
+    dismiss.hidden = false;
+    dismiss.onclick = () => {
+      cover.hidden = true;
+      Module.canvas.focus();
+    };
+  }
+}
+
 // Covers the frozen screen. The files are still there to back up.
 function stopped(why) {
   document.getElementById('cover-text').textContent =
     why + ' Files saved before this are kept; the Files button can still save a backup.';
   document.getElementById('cover-progress').hidden = true;
+  document.getElementById('cover-dismiss').hidden = true;
   document.getElementById('cover-restart').hidden = false;
   cover.hidden = false;
 }
@@ -104,21 +132,26 @@ const sbPage = (() => {
       return folder + '/' + parts[0];
     }
     const root = `${TEMP}/in-${asked.id}`;
-    let entries;
     if (input.webkitdirectory) {
-      entries = [];
+      const entries = [];
       for (const file of files) entries.push({ name: file.webkitRelativePath, data: await bytes(file) });
-    } else {
-      entries = await sbFiles.unzip(await files[0].arrayBuffer());
-      // A .zip of the files alone, without their folder: the folder gets
-      // the .zip's name.
-      const tops = new Set(entries.map(entry => entry.name.split('/')[0]));
-      if (tops.size !== 1 || entries.some(entry => !entry.name.includes('/'))) {
-        const name = files[0].name.replace(/\.zip$/i, '');
-        if (!sbFiles.plainParts(name)) throw new Error('That file has a name this page cannot use.');
-        entries = entries.map(entry => ({ name: name + '/' + entry.name, data: entry.data }));
-      }
+      return unpack(FS, root, entries);
     }
+    return unpack(FS, root, inFolder(await sbFiles.unzip(await files[0].arrayBuffer()), files[0].name));
+  }
+
+  // The entries of a .zip named `zipName`, all under one folder. A .zip of
+  // the files alone, without their folder, gets a folder of its own name.
+  function inFolder(entries, zipName) {
+    const tops = new Set(entries.map(entry => entry.name.split('/')[0]));
+    if (tops.size === 1 && entries.every(entry => entry.name.includes('/'))) return entries;
+    const name = zipName.replace(/\.zip$/i, '');
+    if (!sbFiles.plainParts(name) || name.includes('/')) throw new Error('That file has a name this page cannot use.');
+    return entries.map(entry => ({ name: name + '/' + entry.name, data: entry.data }));
+  }
+
+  // Writes a folder's files under `root` and returns the folder's path.
+  function unpack(FS, root, entries) {
     let top = null;
     for (const { name, data } of entries) {
       const parts = sbFiles.plainParts(name);
@@ -174,7 +207,48 @@ const sbPage = (() => {
     remove(FS, path);
   }
 
-  return { pick, download };
+  // A project's files may be 50 MiB, as the emulator also checks.
+  const PACKAGE_LIMIT = 50 << 20;
+
+  // Fetches the .zip of a project that the page's address names, unpacks
+  // it and hands the folder to the emulator, which asks what to do with
+  // it. `progress` gets how far the download is, from 0 to 1.
+  async function openPackage(address, progress) {
+    const url = new URL(address, location.href);
+    if (url.protocol !== 'http:' && url.protocol !== 'https:') throw new Error('The address is not a web address.');
+    let response;
+    try {
+      response = await fetch(url, { credentials: 'omit' });
+    } catch {
+      // A browser does not say which.
+      throw new Error('The site did not answer, or does not let other pages fetch its files. '
+        + 'Download the file yourself and use Import in the Projects window.');
+    }
+    if (!response.ok) throw new Error(`The site answered ${response.status} ${response.statusText}.`);
+    const total = Number(response.headers.get('Content-Length')) || 0;
+    const reader = response.body.getReader();
+    const chunks = [];
+    let got = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      got += value.length;
+      // Packed, it cannot be larger than its files unpacked.
+      if (got > PACKAGE_LIMIT) {
+        reader.cancel();
+        throw new Error('The file is larger than 50 MiB.');
+      }
+      chunks.push(value);
+      if (total) progress(got / total);
+    }
+    const entries = await sbFiles.unzip(await new Blob(chunks).arrayBuffer(), PACKAGE_LIMIT);
+    const name = decodeURIComponent(url.pathname.split('/').pop() || 'PROJECT');
+    const path = unpack(Module.FS, `${TEMP}/link`, inFolder(entries, name));
+    if (!Module._sb_page_package) throw new Error('This build of the emulator cannot open a project from a link.');
+    Module.ccall('sb_page_package', null, ['string', 'string'], [path, url.href]);
+  }
+
+  return { pick, download, openPackage };
 })();
 
 // A key press as SDL hears it from the keyboard.
