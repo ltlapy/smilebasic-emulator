@@ -78,6 +78,20 @@ impl Page {
         page
     }
 
+    /// A page from the pixels of an image of [`GRP_SIZE`] rows of
+    /// [`GRP_SIZE`] pixels, one row after another, without the image.
+    pub fn collect(pixels: impl ExactSizeIterator<Item = u32>) -> Page {
+        assert_eq!(pixels.len(), SIDE * SIDE, "a page image is 2048x2048");
+        let mut page = Page::cleared();
+        let mut pixels = pixels;
+        for row in page.rows_mut(0..SIDE) {
+            for (p, from) in row.iter_mut().zip(&mut pixels) {
+                *p = from;
+            }
+        }
+        page
+    }
+
     /// The page as an image of [`GRP_SIZE`] rows of [`GRP_SIZE`] pixels,
     /// one after another; all 0 when it is blank.
     pub fn to_rows(&self) -> Vec<u32> {

@@ -13,7 +13,8 @@ use std::path::{Path, PathBuf};
 use crate::font::{Font, FontError};
 use crate::graphics::GRP_SIZE;
 use crate::help::Help;
-use crate::sbfile::{self, DataValues};
+use crate::page::Page;
+use crate::sbfile::{self, DataView};
 use crate::sound::bank::Bank;
 use crate::sound::seq::Sequences;
 use crate::sprites::{self, SpriteDef};
@@ -90,20 +91,17 @@ fn read(path: &Path) -> Result<Vec<u8>, ResourceError> {
 }
 
 /// A page image: a 2048x2048 integer DAT in a SmileBASIC 4 container.
-pub fn page_pixels(bytes: &[u8]) -> Option<Vec<u32>> {
-    let data = sbfile::parse(bytes).ok()?.data().ok()?;
+pub fn page_pixels(bytes: &[u8]) -> Option<Page> {
+    let body = sbfile::parse(bytes).ok()?.body;
+    let data = DataView::read(&body).ok()?;
     let side = GRP_SIZE as usize;
-    match data.values {
-        DataValues::Int(px) if data.dims == [side, side] => {
-            Some(px.into_iter().map(|p| p as u32).collect())
-        }
-        _ => None,
-    }
+    let px = data.ints().filter(|_| data.dims == [side, side])?;
+    Some(Page::collect(px.map(|p| p as u32)))
 }
 
 /// The default sprite image and definitions from the resource directory,
 /// each `None` if it was not imported or is damaged.
-pub fn load_sprites(dir: &Path) -> (Option<Vec<u32>>, Option<Vec<SpriteDef>>) {
+pub fn load_sprites(dir: &Path) -> (Option<Page>, Option<Vec<SpriteDef>>) {
     let page = std::fs::read(dir.join(SPRITE_PAGE))
         .ok()
         .and_then(|b| page_pixels(&b));

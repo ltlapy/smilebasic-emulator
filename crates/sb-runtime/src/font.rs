@@ -29,7 +29,7 @@ use crate::extra_glyphs::{self, BundledSet};
 use crate::graphics::Graphics;
 use crate::half_width::HalfGlyphs;
 use crate::page::Page;
-use crate::sbfile::{self, DataValues, FileError};
+use crate::sbfile::{self, DataView, FileError};
 
 /// Width and height of the font page in pixels.
 pub const PAGE_SIZE: u32 = 2048;
@@ -378,13 +378,19 @@ impl Font {
     /// file (a SmileBASIC 4 DAT container).
     pub fn from_files(map: &[u8], page: &[u8]) -> Result<Font, FontError> {
         let (glyphs, metrics) = parse_map(map)?;
-        let data = sbfile::parse(page)?.data()?;
+        let body = sbfile::parse(page)?.body;
+        let data = DataView::read(&body)?;
         let side = PAGE_SIZE as usize;
-        let page = match data.values {
-            DataValues::Int(px) if data.dims == [side, side] => {
-                px.into_iter().map(|p| p as u32).collect()
+        let page = match data.ints() {
+            Some(px) if data.dims == [side, side] => px.map(|p| p as u32).collect(),
+            Some(_) => return Err(FontError::PageShape),
+            // The error a damaged array of strings has, as for any file.
+            None => {
+                return Err(data
+                    .to_data()
+                    .err()
+                    .map_or(FontError::PageShape, FontError::Page));
             }
-            _ => return Err(FontError::PageShape),
         };
         let source = Source::Page {
             glyphs,

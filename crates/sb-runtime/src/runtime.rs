@@ -1618,11 +1618,7 @@ impl Runtime {
     }
 
     /// Sets the sprite image from 2048x2048 pixels row by row.
-    pub fn set_sprite_page(&mut self, pixels: Vec<u32>) {
-        self.put_sprite_page(Page::from_rows(pixels));
-    }
-
-    pub(crate) fn put_sprite_page(&mut self, page: Page) {
+    pub fn set_sprite_page(&mut self, page: Page) {
         self.grp.set_page(SPRITE_PAGE, page.clone());
         self.sprite_page = Some(page);
     }

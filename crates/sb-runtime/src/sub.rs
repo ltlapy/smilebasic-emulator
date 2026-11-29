@@ -39,7 +39,7 @@ impl Runtime {
             rt.system.fix();
         }
         if let Some(page) = self.sprite_page() {
-            rt.put_sprite_page(page.clone());
+            rt.set_sprite_page(page.clone());
         }
         rt.sprites = Sprites::new(self.sprites.default_defs().to_vec());
         rt.sound.set_instruments(self.sound.instruments().cloned());

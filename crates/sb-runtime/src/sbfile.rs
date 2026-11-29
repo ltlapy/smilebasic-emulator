@@ -181,8 +181,7 @@ pub fn parse(bytes: &[u8]) -> Result<File, FileError> {
         _ => stored,
     };
     let body = if compressed {
-        miniz_oxide::inflate::decompress_to_vec_zlib_with_limit(stored, MAX_BODY)
-            .map_err(|_| FileError::Decompress)?
+        inflate(stored, matches!(kind, Kind::Data | Kind::Grp))?
     } else {
         stored.to_vec()
     };
@@ -200,6 +199,44 @@ pub fn parse(bytes: &[u8]) -> Result<File, FileError> {
         usage: u16_at(bytes, 6),
         body,
     })
+}
+
+/// Inflates a zlib stream of at most [`MAX_BODY`] bytes. The output grows
+/// by doubling, so for an array (`array` set) it starts at the size the
+/// array's header states: a 16 MiB page then takes 16 MiB, not 32.
+fn inflate(stored: &[u8], array: bool) -> Result<Vec<u8>, FileError> {
+    use miniz_oxide::inflate::core::inflate_flags::{
+        TINFL_FLAG_PARSE_ZLIB_HEADER, TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF,
+    };
+    use miniz_oxide::inflate::core::{DecompressorOxide, decompress};
+    use miniz_oxide::inflate::{TINFLStatus, decompress_to_vec_zlib_with_limit};
+    let stated = || {
+        // The stream's first bytes, which an error with too little room
+        // for the rest holds.
+        let start = decompress_to_vec_zlib_with_limit(stored, DATA_HEADER).err()?;
+        array_size(&start.output)
+    };
+    let first = array.then(stated).flatten();
+    let first = first.unwrap_or(stored.len().saturating_mul(2));
+    let mut out = vec![0; first.clamp(1, MAX_BODY)];
+    let flags = TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF;
+    let mut state = Box::<DecompressorOxide>::default();
+    let (mut input, mut at) = (stored, 0);
+    loop {
+        let (status, used, made) = decompress(&mut state, input, &mut out, at, flags);
+        at += made;
+        match status {
+            TINFLStatus::Done => {
+                out.truncate(at);
+                return Ok(out);
+            }
+            TINFLStatus::HasMoreOutput if out.len() < MAX_BODY => {
+                input = input.get(used..).ok_or(FileError::Decompress)?;
+                out.resize(out.len().saturating_mul(2).min(MAX_BODY), 0);
+            }
+            _ => return Err(FileError::Decompress),
+        }
+    }
 }
 
 /// A container around `body`, as SmileBASIC 4 writes it: compressed if
@@ -309,6 +346,19 @@ const MAX_ELEMENTS: usize = 1 << 28;
 /// `PCBN0004`, u16 element type, u16 dimension count, u32 x 4 dimensions
 /// (unused ones may hold anything), then the elements, little-endian.
 pub fn parse_data(body: &[u8]) -> Result<Data, FileError> {
+    DataView::read(body)?.to_data()
+}
+
+/// The size of the body whose array starts with `header`, if its header
+/// says it: the array holds numbers.
+fn array_size(header: &[u8]) -> Option<usize> {
+    let (dims, elem) = data_header(header).ok()?;
+    let count = checked_elements(&dims).ok()?;
+    count.checked_mul(width(elem)?)?.checked_add(DATA_HEADER)
+}
+
+/// The sizes and element type of a `PCBN` array.
+fn data_header(body: &[u8]) -> Result<(Vec<usize>, u16), FileError> {
     // Files SmileBASIC 4 converted from SmileBASIC 3 say PCBN0001.
     if body.len() < DATA_HEADER || !body.starts_with(b"PCBN000") {
         return Err(FileError::BadData);
@@ -318,42 +368,94 @@ pub fn parse_data(body: &[u8]) -> Result<Data, FileError> {
     if !(1..=4).contains(&ndims) {
         return Err(FileError::BadData);
     }
-    let dims: Vec<usize> = (0..ndims)
+    let dims = (0..ndims)
         .map(|i| u32_at(body, 12 + 4 * i) as usize)
         .collect();
-    let count = checked_elements(&dims)?;
-    let payload = &body[DATA_HEADER..];
-    let width = match elem {
-        PIXEL16_TYPE => 2,
-        4 => 4,
-        5 => 8,
-        STR_TYPE => return parse_strings(payload, count).map(|v| Data { dims, values: v }),
-        t => return Err(FileError::UnsupportedType(t)),
-    };
-    if payload.len() != count.checked_mul(width).ok_or(FileError::BadData)? {
-        return Err(FileError::BadData);
+    Ok((dims, elem))
+}
+
+/// The bytes of each element of a type of numbers.
+fn width(elem: u16) -> Option<usize> {
+    match elem {
+        PIXEL16_TYPE => Some(2),
+        4 => Some(4),
+        5 => Some(8),
+        _ => None,
     }
-    let values = match elem {
-        PIXEL16_TYPE => DataValues::Int(
-            payload
-                .chunks_exact(2)
-                .map(|c| argb_from_5551(u16::from_le_bytes([c[0], c[1]])))
-                .collect(),
-        ),
-        4 => DataValues::Int(
-            payload
-                .chunks_exact(4)
-                .map(|c| i32::from_le_bytes(c.try_into().expect("4")))
-                .collect(),
-        ),
-        _ => DataValues::Real(
-            payload
-                .chunks_exact(8)
-                .map(|c| f64::from_le_bytes(c.try_into().expect("8")))
-                .collect(),
-        ),
-    };
-    Ok(Data { dims, values })
+}
+
+/// A `PCBN` array whose elements are still the body's bytes, for reading
+/// a large one without making it.
+pub struct DataView<'a> {
+    pub dims: Vec<usize>,
+    elem: u16,
+    count: usize,
+    payload: &'a [u8],
+}
+
+impl<'a> DataView<'a> {
+    /// The array in `body`; numbers have the size its header states.
+    pub fn read(body: &'a [u8]) -> Result<DataView<'a>, FileError> {
+        let (dims, elem) = data_header(body)?;
+        let count = checked_elements(&dims)?;
+        let payload = &body[DATA_HEADER..];
+        match (elem, width(elem)) {
+            (STR_TYPE, _) => {}
+            (_, Some(w)) if payload.len() == count.checked_mul(w).ok_or(FileError::BadData)? => {}
+            (_, Some(_)) => return Err(FileError::BadData),
+            (t, None) => return Err(FileError::UnsupportedType(t)),
+        }
+        Ok(DataView {
+            dims,
+            elem,
+            count,
+            payload,
+        })
+    }
+
+    /// The elements of an integer array, 16-bit pixels as ARGB colors;
+    /// `None` for an array of other values.
+    pub fn ints(&self) -> Option<impl ExactSizeIterator<Item = i32> + 'a> {
+        let elem = self.elem;
+        let w = match elem {
+            PIXEL16_TYPE | 4 => width(elem)?,
+            _ => return None,
+        };
+        Some(self.payload.chunks_exact(w).map(move |c| match elem {
+            PIXEL16_TYPE => argb_from_5551(u16::from_le_bytes([c[0], c[1]])),
+            _ => i32::from_le_bytes([c[0], c[1], c[2], c[3]]),
+        }))
+    }
+
+    pub fn to_data(&self) -> Result<Data, FileError> {
+        let payload = self.payload;
+        let values = match self.elem {
+            STR_TYPE => parse_strings(payload, self.count)?,
+            // Not through `ints`, which decides the type for each element.
+            PIXEL16_TYPE => DataValues::Int(
+                payload
+                    .chunks_exact(2)
+                    .map(|c| argb_from_5551(u16::from_le_bytes([c[0], c[1]])))
+                    .collect(),
+            ),
+            4 => DataValues::Int(
+                payload
+                    .chunks_exact(4)
+                    .map(|c| i32::from_le_bytes(c.try_into().expect("4")))
+                    .collect(),
+            ),
+            _ => DataValues::Real(
+                payload
+                    .chunks_exact(8)
+                    .map(|c| f64::from_le_bytes(c.try_into().expect("8")))
+                    .collect(),
+            ),
+        };
+        Ok(Data {
+            dims: self.dims.clone(),
+            values,
+        })
+    }
 }
 
 /// The number of elements an array of these sizes holds. A zero in any
@@ -583,6 +685,42 @@ mod tests {
         assert_eq!(String::from_utf16(&items[0]).unwrap(), "あいう");
         assert_eq!(items[1].len(), 300);
         assert_eq!(&data_body(&s)[28..], &long[..]);
+    }
+
+    #[test]
+    fn a_compressed_array_takes_the_memory_it_states() {
+        let payload: Vec<u8> = (0..300 * 200)
+            .flat_map(|n: i32| (n % 7).to_le_bytes())
+            .collect();
+        let body = dat(4, &[300, 200], &payload);
+        let f = parse(&container(Kind::Data, usage::DAT, DATE, &body, true)).unwrap();
+        assert_eq!(f.body, body);
+        assert_eq!(f.body.capacity(), body.len());
+        let view = DataView::read(&f.body).unwrap();
+        let ints: Vec<i32> = view.ints().unwrap().collect();
+        assert_eq!(view.to_data().unwrap().values, DataValues::Int(ints));
+        // A header that states too little, and text, inflate all the same.
+        let mut short = body.clone();
+        short[12..16].copy_from_slice(&100u32.to_le_bytes());
+        let f = parse(&container(Kind::Data, usage::DAT, DATE, &short, true)).unwrap();
+        assert_eq!(f.body, short);
+        let text = "PRINT 1\n".repeat(5000);
+        let f = parse(&container(
+            Kind::Text,
+            usage::TEXT,
+            DATE,
+            text.as_bytes(),
+            true,
+        ))
+        .unwrap();
+        assert_eq!(f.text().unwrap(), text);
+        // Reals and strings have no integers.
+        assert!(
+            DataView::read(&dat(5, &[1], &[0; 8]))
+                .unwrap()
+                .ints()
+                .is_none()
+        );
     }
 
     #[test]
