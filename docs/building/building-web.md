@@ -1,6 +1,6 @@
 # Building for browsers
 
-This builds `smilebasic` as WebAssembly with Emscripten. The result is a folder of four
+This builds `smilebasic` as WebAssembly with Emscripten. The result is a folder of five
 files that any web server can serve, and that runs in a desktop or phone browser.
 
 The build is new. Drawing, the keyboard, DIRECT mode and the files below are checked in
@@ -28,7 +28,7 @@ Without `--emsdk`, it takes the folder from the `EMSDK` variable, or uses the `e
 
 | File | What it is |
 |---|---|
-| `index.html`, `files.js` | The page, from `web/` |
+| `index.html`, `page.js`, `files.js` | The page, from `web/` |
 | `smilebasic.js`, `smilebasic.wasm` | The emulator, about 42 MB; most of it is the bundled fonts |
 
 To publish it, copy the folder to a web server. It needs no special headers: the build
@@ -38,8 +38,12 @@ uses no threads.
 
 - **One loop, kept as it is.** The window's loop never returns, and a page must give the
   browser its turn. Asyncify does that at each present and each wait.
-- **The window is the page.** It fills the browser window and follows its size. The menu
-  leaves out Quit, Open projects folder, the window sizes and the separate editor window.
+- **The page sizes the window.** The canvas takes the page under the bar and follows the
+  browser window's size. The menus leave out Quit, Open projects folder, the window sizes
+  and the separate editor window.
+- **A bar above the screen** has what only the page can do, and a few keys as buttons: Run
+  (F5), Stop (Pause) and Projects (F12), which a browser may keep for itself, then Files,
+  Restart and Fullscreen. The emulator's own menu bar is still there.
 - **No second thread.** The frames that the standby thread runs while the main thread is
   blocked ([frame-thread.md](../development/frame-thread.md)) do not run. The JIT is off.
 - **Add `?software` to the address** to draw with SDL's software renderer in place of
@@ -51,7 +55,7 @@ The emulator's data folder is kept in the browser's IndexedDB, for this site and
 browser only. Clearing the site's data removes it, and some browsers clear sites that go
 unused, so keep a backup of what matters.
 
-The **Files** button at the top right saves and loads that folder as a `.zip`:
+The **Files** button in the bar saves and loads that folder as a `.zip`:
 
 - **Save a backup** downloads the `projects` and `resources` folders and `settings.txt`.
 - **Load a .zip file**, or dropping one on the page, adds its files over those of the same

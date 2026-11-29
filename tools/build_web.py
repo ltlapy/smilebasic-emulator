@@ -20,7 +20,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parent.parent
 TARGET = "wasm32-unknown-emscripten"
 OUT = REPO / "target" / "web"
-PAGE = ("index.html", "files.js")
+PAGE = ("index.html", "files.js", "page.js")
 BUILT = ("smilebasic.js", "smilebasic.wasm")
 
 LINK_ARGS = (

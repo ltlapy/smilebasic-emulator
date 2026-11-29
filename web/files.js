@@ -206,19 +206,13 @@ const sbFiles = (() => {
     setTimeout(() => URL.revokeObjectURL(link.href), 60000);
   }
 
-  // Wires the Files panel: `root` holds the buttons of index.html.
-  function panel(module, root) {
+  // Wires the Files panel: `toggle` shows and hides `root`, which holds the
+  // buttons of index.html.
+  function panel(module, toggle, root) {
     const find = id => root.querySelector('#' + id);
     const status = find('files-status');
     const input = find('files-input');
-    // SDL hides the page's other elements when its window fills the page.
-    new MutationObserver(() => {
-      if (root.parentNode !== document.body) document.body.appendChild(root);
-    }).observe(document.body, { childList: true });
-    find('files-toggle').onclick = () => {
-      root.classList.toggle('open');
-      module.canvas.focus();
-    };
+    toggle.onclick = () => root.classList.toggle('open');
     find('files-backup').onclick = () => {
       try {
         download(backup(module), 'smilebasic-emulator.zip');
