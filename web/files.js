@@ -33,15 +33,22 @@ const sbFiles = (() => {
       FS.syncfs(false, error => (error ? reject(error) : resolve())));
   }
 
-  // The parts of a path inside a .zip, or null when it must not be written:
-  // outside the data folder, not one of its known parts, or oddly named.
-  function safeParts(name) {
+  // The parts of a relative path that someone else named, or null when it
+  // could lead out of the folder it is written under, or is oddly named.
+  function plainParts(name) {
     const parts = name.split('/');
-    if (parts[0] === 'smilebasic-emulator') parts.shift();
-    if (parts.length === 0 || parts.length > MAX_DEPTH) return null;
-    const known = parts.length === 1 ? FILES.includes(parts[0]) : FOLDERS.includes(parts[0]);
     const plain = part => part !== '' && part !== '.' && part !== '..' && !/[\\\0:]/.test(part);
-    return known && parts.every(plain) ? parts : null;
+    return parts.length <= MAX_DEPTH && parts.every(plain) ? parts : null;
+  }
+
+  // The parts of a path inside a backup, or null when it must not be
+  // written: see `plainParts`, or not one of the data folder's known parts.
+  function safeParts(name) {
+    const parts = plainParts(name);
+    if (!parts) return null;
+    if (parts[0] === 'smilebasic-emulator') parts.shift();
+    const known = parts.length === 1 ? FILES.includes(parts[0]) : FOLDERS.includes(parts[0]);
+    return known ? parts : null;
   }
 
   const CRC_TABLE = (() => {
@@ -247,5 +254,5 @@ const sbFiles = (() => {
     });
   }
 
-  return { mount, panel, backup, restore, zip, unzip, safeParts };
+  return { mount, panel, backup, restore, zip, unzip, collect, download, plainParts, safeParts, DATA };
 })();

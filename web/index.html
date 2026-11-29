@@ -55,7 +55,18 @@
     gap: 12px; align-items: center; justify-content: center; text-align: center;
     padding: 16px; background: #000c;
   }
-  #cover[hidden] { display: none; }
+  #cover[hidden], #chooser[hidden] { display: none; }
+  #chooser {
+    position: absolute; inset: 0; z-index: 1; display: flex;
+    align-items: center; justify-content: center; background: #000c;
+  }
+  #chooser div {
+    display: flex; flex-direction: column; gap: 6px; width: 260px; padding: 12px;
+    background: #222; border: 1px solid #666; border-radius: 4px;
+  }
+  #chooser p { margin: 0 0 4px; }
+  #chooser button { padding: 4px 10px; }
+  #chooser-status:empty { display: none; }
   #cover progress { width: min(320px, 80vw); }
   #cover p { margin: 0; max-width: 480px; }
 </style>
@@ -66,11 +77,23 @@
     <progress id="cover-progress" max="1"></progress>
     <button type="button" id="cover-restart" hidden>Restart</button>
   </div>
+  <div id="chooser" hidden>
+    <div>
+      <p id="chooser-title"></p>
+      <button type="button" id="chooser-file">Choose a file</button>
+      <button type="button" id="chooser-folder">Choose a folder</button>
+      <button type="button" id="chooser-zip">Choose a .zip file</button>
+      <button type="button" id="chooser-cancel">Cancel</button>
+      <p id="chooser-status"></p>
+      <input id="chooser-input" type="file" hidden>
+    </div>
+  </div>
 </div>
 <div id="bar">
   <button type="button" data-key="F5" data-code="116" title="F5">Run</button>
   <button type="button" data-key="Pause" data-code="19" title="Pause">Stop</button>
   <button type="button" data-key="F12" data-code="123" title="F12">Projects</button>
+  <button type="button" id="settings">Settings</button>
   <span class="space"></span>
   <button type="button" id="files-toggle">Files</button>
   <button type="button" id="restart">Restart</button>

@@ -36,6 +36,141 @@ addEventListener('error', event => {
   if (event.error instanceof WebAssembly.RuntimeError) stopped('The emulator stopped: ' + event.error.message);
 });
 
+// What the emulator asks of the page in place of the system's file dialogs
+// (crates/sb-sdl/src/page.rs): choosing files, and downloading what it
+// wrote.
+const sbPage = (() => {
+  const TEMP = '/tmp/sb-page';
+  // Files that a setting names, so they must outlast a restart.
+  const KEPT = sbFiles.DATA + '/chosen';
+  const find = id => document.getElementById(id);
+  const chooser = find('chooser');
+  const input = find('chooser-input');
+  const status = find('chooser-status');
+  // The request being answered: { id, kind, accept }.
+  let asked = null;
+
+  function close() {
+    chooser.hidden = true;
+    asked = null;
+    Module.canvas.focus();
+  }
+
+  function cancel() {
+    if (asked) Module._sb_page_canceled(asked.id);
+    close();
+  }
+
+  // Shows the chooser. A page may open the browser's file window only from
+  // a click, so the buttons here open it, not the emulator's request.
+  function pick(id, kind, accept, title) {
+    if (asked) cancel();
+    asked = { id, kind, accept };
+    find('chooser-title').textContent = title;
+    find('chooser-file').hidden = kind === 'folder';
+    find('chooser-folder').hidden = kind !== 'folder' || !('webkitdirectory' in input);
+    find('chooser-zip').hidden = kind !== 'folder';
+    status.textContent = '';
+    chooser.hidden = false;
+  }
+
+  function open(accept, folder) {
+    input.accept = accept;
+    input.webkitdirectory = folder;
+    input.click();
+  }
+
+  function write(FS, folder, parts, data) {
+    FS.mkdirTree([folder, ...parts.slice(0, -1)].join('/'));
+    FS.writeFile([folder, ...parts].join('/'), data);
+  }
+
+  // Puts the chosen files into the emulator's file system and returns the
+  // path that answers the request.
+  async function take(files) {
+    const { FS } = Module;
+    const bytes = async file => new Uint8Array(await file.arrayBuffer());
+    if (asked.kind !== 'folder') {
+      const parts = sbFiles.plainParts(files[0].name);
+      if (!parts || parts.length !== 1) throw new Error('That file has a name this page cannot use.');
+      const folder = asked.kind === 'kept' ? KEPT : `${TEMP}/in-${asked.id}`;
+      write(FS, folder, parts, await bytes(files[0]));
+      return folder + '/' + parts[0];
+    }
+    const root = `${TEMP}/in-${asked.id}`;
+    let entries;
+    if (input.webkitdirectory) {
+      entries = [];
+      for (const file of files) entries.push({ name: file.webkitRelativePath, data: await bytes(file) });
+    } else {
+      entries = await sbFiles.unzip(await files[0].arrayBuffer());
+      // A .zip of the files alone, without their folder: the folder gets
+      // the .zip's name.
+      const tops = new Set(entries.map(entry => entry.name.split('/')[0]));
+      if (tops.size !== 1 || entries.some(entry => !entry.name.includes('/'))) {
+        const name = files[0].name.replace(/\.zip$/i, '');
+        if (!sbFiles.plainParts(name)) throw new Error('That file has a name this page cannot use.');
+        entries = entries.map(entry => ({ name: name + '/' + entry.name, data: entry.data }));
+      }
+    }
+    let top = null;
+    for (const { name, data } of entries) {
+      const parts = sbFiles.plainParts(name);
+      if (!parts || parts.length < 2) continue;
+      write(FS, root, parts, data);
+      top = parts[0];
+    }
+    if (!top) throw new Error('There are no files in it.');
+    return root + '/' + top;
+  }
+
+  input.onchange = async () => {
+    const files = [...input.files];
+    input.value = '';
+    if (!asked || files.length === 0) return;
+    status.textContent = 'Reading...';
+    try {
+      const { id } = asked;
+      const path = await take(files);
+      close();
+      Module.ccall('sb_page_picked', null, ['number', 'string'], [id, path]);
+    } catch (error) {
+      status.textContent = error.message;
+    }
+  };
+  find('chooser-file').onclick = () => open(asked.accept, false);
+  find('chooser-folder').onclick = () => open('', true);
+  find('chooser-zip').onclick = () => open('.zip,application/zip', false);
+  find('chooser-cancel').onclick = cancel;
+
+  function remove(FS, path) {
+    if (FS.isDir(FS.stat(path).mode)) {
+      for (const name of FS.readdir(path)) {
+        if (name !== '.' && name !== '..') remove(FS, path + '/' + name);
+      }
+      FS.rmdir(path);
+    } else {
+      FS.unlink(path);
+    }
+  }
+
+  // Downloads the file at `path`, or the files under the folder there as a
+  // .zip, under `name`, and removes it.
+  function download(path, name) {
+    const { FS } = Module;
+    if (!FS.analyzePath(path).exists) return;
+    if (FS.isDir(FS.stat(path).mode)) {
+      const files = sbFiles.collect(FS, path, '', []);
+      if (files.length > 0) sbFiles.download(sbFiles.zip(files), name);
+    } else {
+      sbFiles.download(new Blob([FS.readFile(path)]), name);
+    }
+    remove(FS, path);
+  }
+
+  return { pick, download };
+})();
+
 // A key press as SDL hears it from the keyboard.
 function press(key, keyCode) {
   for (const type of ['keydown', 'keyup']) {
@@ -44,7 +179,7 @@ function press(key, keyCode) {
 }
 
 function wireBar() {
-  for (const button of document.querySelectorAll('#bar button, #files-panel button, #cover button')) {
+  for (const button of document.querySelectorAll('#bar button, #files-panel button, #stage button')) {
     // The canvas keeps the keyboard.
     button.addEventListener('mousedown', event => event.preventDefault());
     button.tabIndex = -1;
@@ -52,6 +187,7 @@ function wireBar() {
   for (const button of document.querySelectorAll('#bar [data-key]')) {
     button.onclick = () => press(button.dataset.key, Number(button.dataset.code));
   }
+  document.getElementById('settings').onclick = () => Module._sb_page_settings();
   const restart = () => location.reload();
   document.getElementById('restart').onclick = () => {
     if (confirm('Restart the emulator? A program that is not saved is lost.')) restart();

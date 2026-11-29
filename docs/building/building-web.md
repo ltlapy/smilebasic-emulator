@@ -44,8 +44,8 @@ uses no threads.
   edge. The menus leave out Quit, Open projects folder, the window sizes
   and the separate editor window.
 - **A bar below the screen** has what only the page can do, and a few keys as buttons: Run
-  (F5), Stop (Pause) and Projects (F12), which a browser may keep for itself, then Files,
-  Restart, Hide UI and Fullscreen. The emulator's own menu bar is still there.
+  (F5), Stop (Pause) and Projects (F12), which a browser may keep for itself, Settings, then
+  Files, Restart, Hide UI and Fullscreen. The emulator's own menu bar is still there.
 - **No second thread.** The frames that the standby thread runs while the main thread is
   blocked ([frame-thread.md](../development/frame-thread.md)) do not run. The JIT is off.
 - **Add `?software` to the address** to draw with SDL's software renderer in place of
@@ -60,6 +60,7 @@ unused, so keep a backup of what matters.
 The **Files** button in the bar saves and loads that folder as a `.zip`:
 
 - **Save a backup** downloads the `projects` and `resources` folders and `settings.txt`.
+  It leaves out `chosen`: choose those files again after loading a backup elsewhere.
 - **Load a .zip file**, or dropping one on the page, adds its files over those of the same
   name and restarts the emulator. Files outside those folders are left out.
 
@@ -67,6 +68,18 @@ The `.zip` has the layout of the desktop's data folder, so a zip of its `project
 `resources` folders moves projects and imported resources
 ([importing.md](../using/importing.md)) to the browser, and a backup unpacks back there.
 
-Not working yet: the project manager's Import and Export, and the settings that choose a
-file (fonts, SoundFont, editor colors). They open the system's file dialogs, which a page
-does not have.
+## File dialogs
+
+A page cannot open the system's file dialogs, so the page stands in for them. Where the
+desktop build would open one, the page shows a small window with a button that opens the
+browser's own chooser.
+
+| In the emulator | In the page |
+|---|---|
+| Projects: Import | Choose the project's folder, or a `.zip` of it |
+| Projects: Export | The project downloads as `NAME.zip`, in SmileBASIC 4's files |
+| A project's icon, the editor colors' Import | Choose a file |
+| The editor colors' Export | `editor-colors.txt` downloads |
+| Settings: SoundFont, the editor's extra font | Choose a file; it is kept in the data folder's `chosen` folder, since the setting names it |
+
+A phone's browser cannot choose a folder, and the button for it is left out there.

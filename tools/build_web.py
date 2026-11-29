@@ -39,7 +39,9 @@ LINK_ARGS = (
     "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$Browser",
     # web/files.js keeps the data folder in IndexedDB.
     "-lidbfs.js",
-    "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV,addRunDependency,removeRunDependency",
+    "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV,addRunDependency,removeRunDependency,ccall",
+    # What web/page.js calls: crates/sb-sdl/src/page.rs.
+    "-sEXPORTED_FUNCTIONS=_main,_sb_page_picked,_sb_page_canceled,_sb_page_settings",
 )
 
 
