@@ -1320,7 +1320,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 }
                 Some(Kind::PauseMenu | Kind::Dialog | Kind::Welcome | Kind::Package) | None => {}
             }
-            let below = events::Below {
+            let below = events::below::Below {
                 screens: &mut screens,
                 menu: &mut menu,
                 side_panel: &mut side_panel,
@@ -1334,7 +1334,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 profile_display,
                 editor_zoom_size,
                 popup_room,
-                at: events::Where {
+                at: events::below::Where {
                     simple_ui,
                     from_editor,
                     on_editor,
@@ -1347,20 +1347,20 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             let places = (to_display, to_menu, to_screen);
             // Does what an item of the menu bar says, for a click on it or
             // for the key that stands for it.
-            if let Some(action) = events::below_screens(event, below, cx!(), places) {
-                let tools = events::Tools {
+            if let Some(action) = events::below::below_screens(event, below, cx!(), places) {
+                let tools = events::actions::Tools {
                     clipboard: &clipboard,
                     help: help.as_deref(),
                     renderer_text: &paths.renderer_text,
                 };
-                let main = events::MainWindow {
+                let main = events::actions::MainWindow {
                     window: canvas.window_mut(),
                     display: profile_display,
                     keep_shape: &mut keep_shape,
                     kms,
                 };
                 let (side, bar) = (&mut side_panel, &mut menu);
-                events::menu_action(action, &mut screens, side, bar, tools, main, cx!());
+                events::actions::menu_action(action, &mut screens, side, bar, tools, main, cx!());
             }
         }
 
