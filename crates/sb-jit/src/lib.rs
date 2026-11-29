@@ -11,7 +11,8 @@
 //! The function runs entries until one of these, and then returns:
 //!
 //! - the next entry is not in the region, or costs more than the budget
-//!   left: [`EXIT`], with `pc` the next entry's address;
+//!   left, or is one that declines its work: [`EXIT`], with `pc` the next
+//!   entry's address;
 //! - a step cannot do its work (a value that is not a number, an integer
 //!   that overflows into a real where the step leaves that to the
 //!   interpreter, a string in the place a number is written to): [`FAIL`],
@@ -35,6 +36,12 @@
 //! viewer the first time a call of the code uses the place. Every element
 //! address comes from one function, which compares the index with the
 //! view's length in the generated code first.
+//!
+//! Values on the interpreter's stack are [`Operand::Stack`] values here,
+//! numbers kept in registers. The caller says how deep the stack is at
+//! each entry and exit; the code writes the values of the point it returns
+//! at to [`Ctx::stack`], and reads them from there when it starts at an
+//! entry point other than the first ([`Region::resumes`]).
 //!
 //! PROTOTYPE LIMITS, each needed by the full version:
 //! - executable memory on Linux only ([`exec`]); macOS needs `MAP_JIT` and
@@ -70,23 +77,32 @@ pub struct Place {
     pub index: u32,
 }
 
-/// What a step reads: a place, one of the entry's hidden values, or a
-/// number the step carries.
+/// What a step reads: a place, one of the entry's hidden values, a number
+/// the step carries, or the stack value of this number.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Operand {
     Place(Place),
     Hidden(u8),
     Int(i32),
     Real(f64),
+    Stack(u8),
 }
 
 /// Where a step's result goes. A hidden value lives only while its entry
-/// runs, so native code keeps it in registers.
+/// runs, so native code keeps it in registers. A stack value lives from
+/// entry to entry, in registers too, and is always a number: the code hands
+/// the ones below the depth of the point it returns at to its caller in
+/// [`Ctx::stack`], and takes them from there at the entry it starts at.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Dest {
     Place(Place),
     Hidden(u8),
+    Stack(u8),
 }
+
+/// The most stack values: [`Operand::Stack`] and [`Dest::Stack`] name
+/// numbers below it, and no depth is above it.
+pub const MOST_STACK: usize = 16;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BinOp {
@@ -237,6 +253,9 @@ pub enum Step {
         to: u32,
         charged: u32,
     },
+    /// From here on in the entry, the stack is this deep: the depth of
+    /// the entry's later ways out, and of a later [`Step::Commit`].
+    Depth(u8),
     /// A call of the `extern "C"` function at address `helper`, with a
     /// pointer to the [`Ctx`] and then `args` up to the first `None`,
     /// returning a `u32` status. Any status but [`HELPER_OK`] fails. With
@@ -284,28 +303,42 @@ pub enum Body {
     },
 }
 
-/// An entry at address `pc`, costing `len` of the budget.
+/// An entry at address `pc`, costing `len` of the budget. `depth` is the
+/// number of stack values when it starts, and when one of its steps fails
+/// before a [`Step::Commit`]. An entry that `declines` does not fail: a
+/// step that cannot do its work returns [`EXIT`] before the entry, with
+/// nothing charged, so its steps must change nothing before the last
+/// check.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Entry {
     pub pc: u32,
     pub len: u32,
+    pub depth: u8,
+    pub declines: bool,
     pub body: Body,
 }
 
-/// Entries compiled together; the first is where the code starts. A jump
-/// to an address of another entry goes there directly. `viewer` is the
+/// Entries compiled together. The code starts at the first, or at the
+/// entry at one of the addresses `resumes` lists: entry point 0 is the
+/// first entry, and entry point `i + 1` the one at `resumes[i]`. A jump
+/// to an address of another entry goes there directly, and both must
+/// agree on the stack's depth. `viewer` is the
 /// address of the `extern "C"` function that fills a [`View`], which a
 /// region with array elements needs: it takes the [`Ctx`], the address of
 /// the place and the view, and returns a status.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Region {
     pub entries: Vec<Entry>,
+    pub resumes: Vec<u32>,
     pub viewer: Option<usize>,
 }
 
 /// The input and output of native code. `tables` point to the two tables,
 /// `pc` is where it stopped, `left` the budget left, `out` holds what a
 /// helper gives back, and `views` points to the [`View`]s of the call.
+/// `entry` is the entry point to start at. `depth` is the number of stack
+/// values in `stack`, from the bottom: going in, the depth of the entry
+/// point ([`Code::point`]); coming out, the depth where the code stopped.
 #[repr(C)]
 #[derive(Debug)]
 pub struct Ctx {
@@ -314,6 +347,25 @@ pub struct Ctx {
     pub left: u64,
     pub out: Number,
     pub views: *mut View,
+    pub entry: u32,
+    pub depth: u32,
+    pub stack: [Number; MOST_STACK],
+}
+
+impl Ctx {
+    /// A `Ctx` for entry point 0 with no stack values.
+    pub fn new(tables: [*mut u8; 2], pc: u64, left: u64, views: *mut View) -> Ctx {
+        Ctx {
+            tables,
+            pc,
+            left,
+            out: Number::default(),
+            views,
+            entry: 0,
+            depth: 0,
+            stack: [Number::default(); MOST_STACK],
+        }
+    }
 }
 
 /// A number in the form of [`Arg::Number`]: a tag of the [`Layout`] and the
@@ -338,6 +390,8 @@ pub struct Code {
     mem: exec::Mem,
     need: [usize; 2],
     views: usize,
+    /// The address and depth of each entry point, in order.
+    points: Vec<(u32, u8)>,
 }
 
 impl Code {
@@ -352,12 +406,21 @@ impl Code {
         self.views
     }
 
+    /// Returns the entry point at address `pc`, if the code has one, and
+    /// the depth of the stack there.
+    pub fn point(&self, pc: u32) -> Option<(u32, u8)> {
+        let i = self.points.iter().position(|p| p.0 == pc)?;
+        Some((u32::try_from(i).ok()?, self.points[i].1))
+    }
+
     /// Bytes of machine code.
     pub fn size(&self) -> usize {
         self.mem.len()
     }
 
-    /// Runs the code from its first entry, with `ctx.left` of the budget.
+    /// Runs the code from entry point `ctx.entry`, with `ctx.left` of the
+    /// budget. An entry point the code does not have returns [`EXIT`] with
+    /// `ctx` unchanged.
     ///
     /// # Safety
     ///
@@ -371,7 +434,12 @@ impl Code {
     ///
     /// `ctx.views` must point to at least `views()` [`View`]s, each equal
     /// to [`View::EMPTY`], valid to read and write and used by nothing but
-    /// the code and the viewer until this returns. The region's viewer
+    /// the code and the viewer until this returns.
+    /// `ctx.stack` must hold a number, with the tag of an integer or a
+    /// real, in each of the first `depth` places that [`Code::point`]
+    /// gives for `ctx.entry`.
+    ///
+    /// The region's viewer
     /// must be such a function too, taking the `Ctx`, a place and a view;
     /// each view it fills must have `ints` valid `i32`s or `reals` valid
     /// `f64`s at `data`, which stay valid to read and write, and are used

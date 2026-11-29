@@ -6,7 +6,7 @@
 //! which reading counts. An operator on values of unknown kind tests the
 //! tags and takes an integer or a real path, which meet again after it.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::mem::{offset_of, size_of};
 
 use cranelift_codegen::control::ControlPlane;
@@ -17,11 +17,11 @@ use cranelift_codegen::ir::{
 };
 use cranelift_codegen::isa::{CallConv, OwnedTargetIsa};
 use cranelift_codegen::settings::{self, Configurable};
-use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
+use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Switch, Variable};
 
 use crate::{
-    Arg, BinOp, Body, Code, Cond, Ctx, Dest, Entry, HELPER_OK, Index, Layout, MOST_VIEWS, Number,
-    Operand, Place, Region, SUPPORTED, Step, UnOp, View, exec,
+    Arg, BinOp, Body, Code, Cond, Ctx, Dest, Entry, HELPER_OK, Index, Layout, MOST_STACK,
+    MOST_VIEWS, Number, Operand, Place, Region, SUPPORTED, Step, UnOp, View, exec,
 };
 
 thread_local! {
@@ -69,7 +69,12 @@ pub fn compile(region: &Region, layout: &Layout) -> Result<Code, String> {
     check_layout(layout)?;
     ISA.with(|isa| {
         let isa = isa.as_ref().map_err(Clone::clone)?;
-        let (func, need, views) = build(region, layout, isa)?;
+        let Built {
+            func,
+            need,
+            views,
+            points,
+        } = build(region, layout, isa)?;
         let mut ctx = cranelift_codegen::Context::for_function(func);
         let compiled = ctx
             .compile(&**isa, &mut ControlPlane::default())
@@ -79,7 +84,12 @@ pub fn compile(region: &Region, layout: &Layout) -> Result<Code, String> {
             return Err("code with relocations".into());
         }
         let mem = exec::Mem::new(compiled.code_buffer())?;
-        Ok(Code { mem, need, views })
+        Ok(Code {
+            mem,
+            need,
+            views,
+            points,
+        })
     })
 }
 
@@ -130,8 +140,17 @@ struct Gen<'f, 'c> {
     tables: [Value; 2],
     left: Variable,
     blocks: HashMap<u32, Block>,
-    exit: Block,
-    fail: Block,
+    /// The depth of the stack at the start of each entry.
+    depths: HashMap<u32, u8>,
+    /// The depth of the stack where code is being made.
+    depth: u8,
+    /// Each stack value's tag and its two readings.
+    slots: Vec<[Variable; 3]>,
+    /// The ways out made so far, by whether they fail and by depth: each
+    /// takes `pc` and `left`, writes the stack values below its depth to
+    /// the `Ctx` and returns. In order, so that the same region always
+    /// compiles to the same code.
+    outs: BTreeMap<(bool, u8), Block>,
     need: [usize; 2],
     /// The pointer to the call's views, the view of each place that holds
     /// an array, and the helper that fills a view.
@@ -159,6 +178,18 @@ struct Restart {
     pc: u32,
     /// The part of the entry's cost that is charged.
     charged: u32,
+    /// The depth of the stack there.
+    depth: u8,
+    /// Whether the entry declines: a failure leaves before it instead.
+    soft: bool,
+}
+
+/// What [`build`] makes of a region.
+struct Built {
+    func: ir::Function,
+    need: [usize; 2],
+    views: usize,
+    points: Vec<(u32, u8)>,
 }
 
 /// Aligned and never trapping: every address is a table pointer plus an
@@ -176,6 +207,18 @@ const CTX_LEFT: i32 = offset_of!(Ctx, left) as i32;
 const CTX_OUT_TAG: i32 = (offset_of!(Ctx, out) + offset_of!(Number, tag)) as i32;
 const CTX_OUT_BITS: i32 = (offset_of!(Ctx, out) + offset_of!(Number, bits)) as i32;
 const CTX_VIEWS: i32 = offset_of!(Ctx, views) as i32;
+const CTX_ENTRY: i32 = offset_of!(Ctx, entry) as i32;
+const CTX_DEPTH: i32 = offset_of!(Ctx, depth) as i32;
+
+/// The offsets of the tag and the payload of stack value `k` in the `Ctx`.
+/// `k` is below [`MOST_STACK`], which the callers check.
+fn ctx_stack(k: u8) -> (i32, i32) {
+    let at = offset_of!(Ctx, stack) + usize::from(k) * size_of::<Number>();
+    (
+        (at + offset_of!(Number, tag)) as i32,
+        (at + offset_of!(Number, bits)) as i32,
+    )
+}
 
 // The fields of `View`.
 const VIEW_DATA: i32 = offset_of!(View, data) as i32;
@@ -201,14 +244,17 @@ const INDEX_BELOW: f64 = 2147483648.0;
 const STORED_LOWEST: f64 = -2147483648.0;
 const STORED_HIGHEST: f64 = 2147483647.0;
 
-fn build(
-    region: &Region,
-    layout: &Layout,
-    isa: &OwnedTargetIsa,
-) -> Result<(ir::Function, [usize; 2], usize), String> {
+fn build(region: &Region, layout: &Layout, isa: &OwnedTargetIsa) -> Result<Built, String> {
     let Some(head) = region.entries.first() else {
         return Err("empty region".into());
     };
+    if region
+        .entries
+        .iter()
+        .any(|e| usize::from(e.depth) > MOST_STACK)
+    {
+        return Err("stack too deep".into());
+    }
     let ptr = isa.pointer_type();
     if ptr != types::I64 {
         return Err("64-bit targets only".into());
@@ -232,23 +278,81 @@ fn build(
     let views_at = b.ins().load(ptr, FLAGS, ctx, CTX_VIEWS);
     let left = b.declare_var(types::I64);
     b.def_var(left, left0);
-    let mut blocks = HashMap::new();
+    let (mut blocks, mut depths) = (HashMap::new(), HashMap::new());
     for e in &region.entries {
         if blocks.insert(e.pc, b.create_block()).is_some() {
             return Err(format!("two entries at {}", e.pc));
         }
+        depths.insert(e.pc, e.depth);
     }
-    // The two ways out: stopped before an entry, or failed.
+    // Every stack value has a number from the start, so that each path
+    // to a use has one; a region reads only the ones it wrote or was
+    // given.
+    let mut slots = Vec::with_capacity(MOST_STACK);
+    for _ in 0..MOST_STACK {
+        let slot = [types::I8, types::I32, types::F64].map(|t| b.declare_var(t));
+        let tag = b.ins().iconst(types::I8, i64::from(layout.int_tag));
+        let int = b.ins().iconst(types::I32, 0);
+        let real = b.ins().f64const(0.0);
+        for (var, value) in slot.into_iter().zip([tag, int, real]) {
+            b.def_var(var, value);
+        }
+        slots.push(slot);
+    }
+    // The entry points: the first entry, then the region's others. Each
+    // takes the stack values of its depth from the `Ctx`. An index the
+    // region does not have returns with the `Ctx` as it came.
+    let mut points = vec![(head.pc, head.depth)];
+    for &pc in &region.resumes {
+        let Some(&depth) = depths.get(&pc) else {
+            return Err(format!("no entry to resume at {pc}"));
+        };
+        if points.iter().any(|p| p.0 == pc) {
+            return Err(format!("two entry points at {pc}"));
+        }
+        points.push((pc, depth));
+    }
+    let which = b.ins().load(types::I32, FLAGS, ctx, CTX_ENTRY);
+    let mut switch = Switch::new();
+    let mut stubs = Vec::new();
+    for (i, &(pc, depth)) in points.iter().enumerate() {
+        let stub = b.create_block();
+        switch.set_entry(i as u128, stub);
+        stubs.push((stub, pc, depth));
+    }
+    let none = b.create_block();
+    switch.emit(&mut b, which, none);
+    b.switch_to_block(none);
+    let status = b.ins().iconst(types::I32, i64::from(crate::EXIT));
+    b.ins().return_(&[status]);
+    for (stub, pc, depth) in stubs {
+        b.switch_to_block(stub);
+        for k in 0..depth {
+            let (tag_at, bits_at) = ctx_stack(k);
+            let tag = b.ins().load(types::I32, FLAGS, ctx, tag_at);
+            let bits = b.ins().load(types::I64, FLAGS, ctx, bits_at);
+            let values = [
+                b.ins().ireduce(types::I8, tag),
+                b.ins().ireduce(types::I32, bits),
+                b.ins().bitcast(types::F64, MemFlagsData::new(), bits),
+            ];
+            for (var, value) in slots[usize::from(k)].into_iter().zip(values) {
+                b.def_var(var, value);
+            }
+        }
+        b.ins().jump(blocks[&pc], &[]);
+    }
+    // The two ways out: stopped before an entry, or failed. Each takes
+    // `pc`, `left` and the depth, from the blocks of `Gen::out`.
     let way_out = |b: &mut FunctionBuilder, status: u32| {
         let block = b.create_block();
         let pc = b.append_block_param(block, types::I64);
         let left = b.append_block_param(block, types::I64);
-        (block, pc, left, status)
+        let depth = b.append_block_param(block, types::I32);
+        (block, pc, left, depth, status)
     };
     let exit = way_out(&mut b, crate::EXIT);
     let fail = way_out(&mut b, crate::FAIL);
-    let first = blocks[&head.pc];
-    b.ins().jump(first, &[]);
     let mut g = Gen {
         b,
         layout,
@@ -257,8 +361,10 @@ fn build(
         tables,
         left,
         blocks,
-        exit: exit.0,
-        fail: fail.0,
+        depths,
+        depth: head.depth,
+        slots,
+        outs: BTreeMap::new(),
         need: [0; 2],
         views_at,
         views: HashMap::new(),
@@ -268,22 +374,47 @@ fn build(
         restart: Restart {
             pc: head.pc,
             charged: 0,
+            depth: head.depth,
+            soft: false,
         },
     };
     for e in &region.entries {
         g.entry(e)?;
     }
-    for (block, pc, left, status) in [exit, fail] {
+    for (&(fails, depth), &block) in &g.outs.clone() {
+        g.b.switch_to_block(block);
+        let [pc, left] = *g.b.block_params(block) else {
+            return Err("a way out without its two values".into());
+        };
+        for k in 0..depth {
+            let v = g.read(Operand::Stack(k))?;
+            let (tag, bits) = g.number_words(v);
+            let (tag_at, bits_at) = ctx_stack(k);
+            g.b.ins().store(FLAGS, tag, ctx, tag_at);
+            g.b.ins().store(FLAGS, bits, ctx, bits_at);
+        }
+        let depth = g.b.ins().iconst(types::I32, i64::from(depth));
+        let to = if fails { fail.0 } else { exit.0 };
+        let args = [pc, left, depth].map(BlockArg::Value);
+        g.b.ins().jump(to, &args);
+    }
+    for (block, pc, left, depth, status) in [exit, fail] {
         g.b.switch_to_block(block);
         g.b.ins().store(FLAGS, pc, ctx, CTX_PC);
         g.b.ins().store(FLAGS, left, ctx, CTX_LEFT);
+        g.b.ins().store(FLAGS, depth, ctx, CTX_DEPTH);
         let status = g.b.ins().iconst(types::I32, i64::from(status));
         g.b.ins().return_(&[status]);
     }
     g.b.seal_all_blocks();
     let (need, views) = (g.need, g.views.len());
     g.b.finalize(isa.frontend_config());
-    Ok((func, need, views))
+    Ok(Built {
+        func,
+        need,
+        views,
+        points,
+    })
 }
 
 fn int_cc(op: BinOp) -> IntCC {
@@ -321,9 +452,11 @@ impl Gen<'_, '_> {
         let over = self.b.ins().icmp(IntCC::UnsignedGreaterThan, len, left);
         let body = self.b.create_block();
         let pc = self.b.ins().iconst(types::I64, i64::from(e.pc));
+        self.depth = e.depth;
+        let out = self.out(false, e.depth);
         self.b.ins().brif(
             over,
-            self.exit,
+            out,
             &[BlockArg::Value(pc), BlockArg::Value(left)],
             body,
             &[],
@@ -335,6 +468,8 @@ impl Gen<'_, '_> {
         self.restart = Restart {
             pc: e.pc,
             charged: 0,
+            depth: e.depth,
+            soft: e.declines,
         };
         self.hidden.clear();
         match &e.body {
@@ -342,7 +477,7 @@ impl Gen<'_, '_> {
                 for step in steps {
                     self.step(step)?;
                 }
-                self.goto(*next);
+                self.goto(*next)?;
             }
             Body::ForNext {
                 var,
@@ -357,24 +492,54 @@ impl Gen<'_, '_> {
         Ok(())
     }
 
-    /// Returns the destination of a jump to `pc`: its entry's block, or out.
-    fn target(&mut self, pc: u32) -> (Block, Vec<BlockArg>) {
-        if let Some(&block) = self.blocks.get(&pc) {
-            return (block, Vec::new());
+    /// The way out for the stack at `depth`, failing or not: a block that
+    /// takes `pc` and `left`. `build` fills it in.
+    fn out(&mut self, fails: bool, depth: u8) -> Block {
+        if let Some(&block) = self.outs.get(&(fails, depth)) {
+            return block;
         }
-        let pc = self.b.ins().iconst(types::I64, i64::from(pc));
-        let left = self.b.use_var(self.left);
-        (self.exit, vec![BlockArg::Value(pc), BlockArg::Value(left)])
+        let block = self.b.create_block();
+        self.b.append_block_param(block, types::I64);
+        self.b.append_block_param(block, types::I64);
+        self.outs.insert((fails, depth), block);
+        block
     }
 
-    fn goto(&mut self, pc: u32) {
-        let (block, args) = self.target(pc);
+    /// Returns the destination of a jump to `pc`: its entry's block, which
+    /// must start at the depth the stack has here, or out.
+    fn target(&mut self, pc: u32) -> Result<(Block, Vec<BlockArg>), String> {
+        if let Some(&block) = self.blocks.get(&pc) {
+            if self.depths.get(&pc) != Some(&self.depth) {
+                return Err(format!("entry {pc} reached at depth {}", self.depth));
+            }
+            return Ok((block, Vec::new()));
+        }
+        let out = self.out(false, self.depth);
+        let pc = self.b.ins().iconst(types::I64, i64::from(pc));
+        let left = self.b.use_var(self.left);
+        Ok((out, vec![BlockArg::Value(pc), BlockArg::Value(left)]))
+    }
+
+    fn goto(&mut self, pc: u32) -> Result<(), String> {
+        let (block, args) = self.target(pc)?;
         self.b.ins().jump(block, &args);
+        Ok(())
+    }
+
+    /// The variables of stack value `k`.
+    fn slot(&self, k: u8) -> Result<[Variable; 3], String> {
+        let slot = self.slots.get(usize::from(k)).copied();
+        slot.ok_or_else(|| format!("no stack value {k}"))
     }
 
     /// Fails when `cond` is true, and continues in a new block when not.
     fn fail_if(&mut self, cond: Value) {
-        let Restart { pc, charged } = self.restart;
+        let Restart {
+            pc,
+            charged,
+            depth,
+            soft,
+        } = self.restart;
         let pc = self.b.ins().iconst(types::I64, i64::from(pc));
         let left = self
             .b
@@ -382,7 +547,8 @@ impl Gen<'_, '_> {
             .iadd_imm_s(self.left_before, -i64::from(charged));
         let on = self.b.create_block();
         let args = [BlockArg::Value(pc), BlockArg::Value(left)];
-        self.b.ins().brif(cond, self.fail, &args, on, &[]);
+        let out = self.out(!soft, depth);
+        self.b.ins().brif(cond, out, &args, on, &[]);
         self.b.switch_to_block(on);
     }
 
@@ -423,6 +589,15 @@ impl Gen<'_, '_> {
             Operand::Int(n) => Val::Int(self.b.ins().iconst(types::I32, i64::from(n as u32))),
             Operand::Real(x) => Val::Real(self.b.ins().f64const(x)),
             Operand::Hidden(k) => *self.hidden.get(&k).ok_or("hidden value read before made")?,
+            Operand::Stack(k) => {
+                let [tag, int, real] = self.slot(k)?.map(|var| self.b.use_var(var));
+                Val::Dyn {
+                    tag,
+                    int,
+                    real,
+                    numeric: true,
+                }
+            }
             Operand::Place(p) => {
                 let (base, at) = self.place(p)?;
                 let l = self.layout;
@@ -774,10 +949,34 @@ impl Gen<'_, '_> {
                 self.hidden.insert(k, v);
                 return Ok(());
             }
+            Dest::Stack(k) => return self.write_stack(k, v),
             Dest::Place(p) => p,
         };
         self.fail_if_heap(p)?;
         self.store(p, v)
+    }
+
+    /// Makes `v` stack value `k`, failing if it is not a number.
+    fn write_stack(&mut self, k: u8, v: Val) -> Result<(), String> {
+        let slot = self.slot(k)?;
+        let l = *self.layout;
+        let values = match self.expect_number(v) {
+            Val::Int(x) => [
+                self.b.ins().iconst(types::I8, i64::from(l.int_tag)),
+                x,
+                self.b.ins().f64const(0.0),
+            ],
+            Val::Real(x) => [
+                self.b.ins().iconst(types::I8, i64::from(l.real_tag)),
+                self.b.ins().iconst(types::I32, 0),
+                x,
+            ],
+            Val::Dyn { tag, int, real, .. } => [tag, int, real],
+        };
+        for (var, value) in slot.into_iter().zip(values) {
+            self.b.def_var(var, value);
+        }
+        Ok(())
     }
 
     /// Fails if `p` holds a string or an array, which needs dropping: that
@@ -859,14 +1058,27 @@ impl Gen<'_, '_> {
                     }
                 };
                 let on = self.b.create_block();
-                let (to, args) = self.target(target);
+                let (to, args) = self.target(target)?;
                 match when {
                     true => self.b.ins().brif(c, to, &args, on, &[]),
                     false => self.b.ins().brif(c, on, &[], to, &args),
                 };
                 self.b.switch_to_block(on);
             }
-            Step::Commit { to, charged } => self.restart = Restart { pc: to, charged },
+            Step::Commit { to, charged } => {
+                self.restart = Restart {
+                    pc: to,
+                    charged,
+                    depth: self.depth,
+                    soft: false,
+                }
+            }
+            Step::Depth(depth) => {
+                if usize::from(depth) > MOST_STACK {
+                    return Err("stack too deep".into());
+                }
+                self.depth = depth;
+            }
             Step::Call { helper, args, to } => self.call(helper, &args, to)?,
             Step::Load { array, index, to } => {
                 let v = self.load_element(array, index)?;
@@ -1178,6 +1390,7 @@ impl Gen<'_, '_> {
                 self.hidden.insert(k, v);
                 Ok(())
             }
+            Dest::Stack(k) => self.write_stack(k, v),
             Dest::Place(p) => self.store(p, v),
         }
     }
@@ -1222,8 +1435,8 @@ impl Gen<'_, '_> {
         let below = self.b.ins().icmp(IntCC::SignedLessThanOrEqual, n, t);
         let above = self.b.ins().icmp(IntCC::SignedGreaterThanOrEqual, n, t);
         let more = self.b.ins().select(up, below, above);
-        let (yes, yes_args) = self.target(cont);
-        let (no, no_args) = self.target(exit);
+        let (yes, yes_args) = self.target(cont)?;
+        let (no, no_args) = self.target(exit)?;
         self.b.ins().brif(more, yes, &yes_args, no, &no_args);
         Ok(())
     }
@@ -1295,20 +1508,18 @@ mod tests {
             entries: vec![Entry {
                 pc: 0,
                 len: 4,
+                depth: 0,
+                declines: false,
                 body: Body::Steps { steps, next: 100 },
             }],
+            resumes: Vec::new(),
             viewer,
         };
         let code = compile(&region, &LAYOUT).expect("compiles");
         assert!(code.need()[0] <= table.len());
         let mut views = vec![View::EMPTY; code.views()];
-        let mut ctx = Ctx {
-            tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
-            pc: 0,
-            left: 10,
-            out: Number::default(),
-            views: views.as_mut_ptr(),
-        };
+        let tables = [table.as_mut_ptr().cast(), std::ptr::null_mut()];
+        let mut ctx = Ctx::new(tables, 0, 10, views.as_mut_ptr());
         // SAFETY: test only: the table holds every place the code names,
         // laid out as LAYOUT says, the views are as many as the code uses
         // and empty, and the helpers below take what the calls pass.
@@ -1384,7 +1595,11 @@ mod tests {
         assert_eq!(CTX_OUT_TAG as usize, 32);
         assert_eq!(CTX_OUT_BITS as usize, 40);
         assert_eq!(CTX_VIEWS as usize, 48);
-        assert_eq!(size_of::<Ctx>(), 56);
+        assert_eq!(CTX_ENTRY as usize, 56);
+        assert_eq!(CTX_DEPTH as usize, 60);
+        assert_eq!(ctx_stack(0), (64, 72));
+        assert_eq!(ctx_stack(15), (304, 312));
+        assert_eq!(size_of::<Ctx>(), 320);
         let add = add as extern "C" fn(*mut Ctx, *const Slot, u32, u64) -> u32 as usize;
         let echo = echo as extern "C" fn(*mut Ctx, u32, u64) -> u32 as usize;
         for (b, want) in [
@@ -1428,6 +1643,254 @@ mod tests {
                 _ => assert_eq!((got.tag, got.real.to_bits()), (2, v.real.to_bits())),
             }
         }
+    }
+
+    /// A region that works on the stack: `p0` pushed, `p0+p1` pushed, `p2`
+    /// pushed by an entry that declines anything but a number, then `p2`
+    /// stored to `p3` and the sum of the two below to `p4`.
+    fn stack_region(resumes: Vec<u32>) -> Region {
+        let place = |i| Operand::Place(at(i));
+        let entry = |pc, depth, declines, steps| Entry {
+            pc,
+            len: 1,
+            depth,
+            declines,
+            body: Body::Steps {
+                steps,
+                next: if pc == 3 { 100 } else { pc + 1 },
+            },
+        };
+        let push = |from, k| Step::Move {
+            from,
+            to: Dest::Stack(k),
+        };
+        let add = |a, b, to| Step::Binary {
+            op: BinOp::Add,
+            a,
+            b,
+            to,
+        };
+        Region {
+            entries: vec![
+                entry(0, 0, false, vec![push(place(0), 0), Step::Depth(1)]),
+                entry(
+                    1,
+                    1,
+                    false,
+                    vec![
+                        add(Operand::Stack(0), place(1), Dest::Stack(1)),
+                        Step::Depth(2),
+                    ],
+                ),
+                entry(2, 2, true, vec![push(place(2), 2), Step::Depth(3)]),
+                entry(
+                    3,
+                    3,
+                    false,
+                    vec![
+                        Step::Depth(2),
+                        Step::Move {
+                            from: Operand::Stack(2),
+                            to: Dest::Place(at(3)),
+                        },
+                        Step::Depth(0),
+                        add(Operand::Stack(0), Operand::Stack(1), Dest::Place(at(4))),
+                    ],
+                ),
+            ],
+            resumes,
+            viewer: None,
+        }
+    }
+
+    /// Runs `code` on `table` from entry point `entry` with `stack` and a
+    /// budget of `left`: the status and the `Ctx` it leaves.
+    fn run_from(
+        code: &Code,
+        table: &mut [Slot],
+        entry: u32,
+        stack: &[Number],
+        left: u64,
+    ) -> (u32, Ctx) {
+        assert!(code.need()[0] <= table.len());
+        let tables = [table.as_mut_ptr().cast(), std::ptr::null_mut()];
+        let mut ctx = Ctx::new(tables, 77, left, std::ptr::null_mut());
+        ctx.entry = entry;
+        ctx.depth = stack.len() as u32;
+        ctx.stack[..stack.len()].copy_from_slice(stack);
+        // SAFETY: test only: the table holds every place the code names,
+        // laid out as LAYOUT says, the region has no views or helpers, and
+        // the stack values given are numbers.
+        let status = unsafe { code.run(&mut ctx) };
+        (status, ctx)
+    }
+
+    fn number(v: Slot) -> Number {
+        match v.tag {
+            1 => Number {
+                tag: 1,
+                bits: v.int as i64 as u64,
+            },
+            _ => Number {
+                tag: 2,
+                bits: v.real.to_bits(),
+            },
+        }
+    }
+
+    /// Wherever the code returns, the `Ctx` holds the stack values of that
+    /// point and their count: at the end, before an entry over the budget,
+    /// before an entry that declines, and at a failure, which gives the
+    /// stack from before the failing entry.
+    #[test]
+    fn stack_values_are_handed_over_at_every_way_out() {
+        if !SUPPORTED {
+            return;
+        }
+        let code = compile(&stack_region(Vec::new()), &LAYOUT).expect("compiles");
+        let string = Slot {
+            tag: 3,
+            int: 0,
+            real: 0.0,
+        };
+        for (a, b, sum) in [
+            (int(5), int(-7), int(-2)),
+            (int(i32::MAX), int(1), real(2147483648.0)),
+            (real(0.5), int(2), real(2.5)),
+            (real(-0.0), real(f64::INFINITY), real(f64::INFINITY)),
+        ] {
+            let table = || [a, b, real(9.25), int(0), int(0)];
+            // To the end: nothing is left on the stack.
+            let mut t = table();
+            let (status, ctx) = run_from(&code, &mut t, 0, &[], 10);
+            assert_eq!((status, ctx.pc, ctx.left, ctx.depth), (EXIT, 100, 6, 0));
+            assert_eq!((t[3].tag, t[3].real), (2, 9.25));
+            // `a + (a + b)`, as the fourth entry adds the two pushed.
+            let twice = match (a.tag, sum.tag) {
+                (1, 1) => (1, f64::from(a.int + sum.int)),
+                (1, _) => (2, f64::from(a.int) + sum.real),
+                _ => (2, a.real + sum.real),
+            };
+            let got = match t[4].tag {
+                1 => (1, f64::from(t[4].int)),
+                tag => (tag, t[4].real),
+            };
+            assert_eq!(got, twice, "{a:?} {b:?}");
+            // The budget ends before each entry in turn.
+            for left in 0..4 {
+                let mut t = table();
+                let (status, ctx) = run_from(&code, &mut t, 0, &[], left);
+                assert_eq!((status, ctx.pc, ctx.left), (EXIT, left, 0));
+                assert_eq!(u64::from(ctx.depth), left);
+                let want = [number(a), number(sum), number(real(9.25))];
+                assert_eq!(ctx.stack[..left as usize], want[..left as usize], "{left}");
+            }
+            // An entry that declines leaves before it, with nothing charged.
+            let mut t = table();
+            t[2] = string;
+            let (status, ctx) = run_from(&code, &mut t, 0, &[], 10);
+            assert_eq!((status, ctx.pc, ctx.left, ctx.depth), (EXIT, 2, 8, 2));
+            assert_eq!(ctx.stack[..2], [number(a), number(sum)]);
+            // A failure gives the stack from before its entry.
+            let mut t = table();
+            t[1] = string;
+            let (status, ctx) = run_from(&code, &mut t, 0, &[], 10);
+            assert_eq!((status, ctx.pc, ctx.left, ctx.depth), (FAIL, 1, 9, 1));
+            assert_eq!(ctx.stack[0], number(a));
+        }
+    }
+
+    /// The code starts at the entry point asked for, with the stack values
+    /// it is given, and an entry point it does not have returns with the
+    /// `Ctx` as it came.
+    #[test]
+    fn code_starts_at_its_entry_points_only() {
+        if !SUPPORTED {
+            return;
+        }
+        let code = compile(&stack_region(vec![3, 1]), &LAYOUT).expect("compiles");
+        assert_eq!(code.point(0), Some((0, 0)));
+        assert_eq!(code.point(3), Some((1, 3)));
+        assert_eq!(code.point(1), Some((2, 1)));
+        assert_eq!(code.point(2), None);
+        let given = [int(4), real(1.5), real(-0.0)].map(number);
+        let mut t = [int(0); 5];
+        let (status, ctx) = run_from(&code, &mut t, 1, &given, 10);
+        assert_eq!((status, ctx.pc, ctx.left, ctx.depth), (EXIT, 100, 9, 0));
+        assert_eq!((t[3].tag, t[3].real.to_bits()), (2, (-0.0f64).to_bits()));
+        assert_eq!((t[4].tag, t[4].real), (2, 5.5));
+        // From the second entry, with the value the first would have pushed.
+        let mut t = [int(0), int(3), real(8.0), int(0), int(0)];
+        let (status, ctx) = run_from(&code, &mut t, 2, &given[..1], 10);
+        assert_eq!((status, ctx.pc, ctx.left, ctx.depth), (EXIT, 100, 7, 0));
+        assert_eq!((t[3].tag, t[3].real), (2, 8.0));
+        assert_eq!((t[4].tag, t[4].int), (1, 11));
+        for entry in [3, 4, 1000, u32::MAX] {
+            let mut t = [int(1); 5];
+            let (status, ctx) = run_from(&code, &mut t, entry, &given, 10);
+            assert_eq!((status, ctx.pc, ctx.left, ctx.depth), (EXIT, 77, 10, 3));
+            assert_eq!(ctx.stack[..3], given);
+            assert!(t.iter().all(|v| (v.tag, v.int) == (1, 1)), "{entry}");
+        }
+    }
+
+    /// A region is refused when it names a stack value past the cap, goes
+    /// deeper than the cap, reaches an entry at a depth other than its own,
+    /// or lists an entry point that is not one of its entries.
+    #[test]
+    fn stack_values_and_entry_points_are_bounded() {
+        if !SUPPORTED {
+            return;
+        }
+        let region = |depth, steps, resumes| Region {
+            entries: vec![Entry {
+                pc: 0,
+                len: 1,
+                depth,
+                declines: false,
+                body: Body::Steps { steps, next: 100 },
+            }],
+            resumes,
+            viewer: None,
+        };
+        let push = |k| Step::Move {
+            from: Operand::Int(1),
+            to: Dest::Stack(k),
+        };
+        let pop = |k| Step::Move {
+            from: Operand::Stack(k),
+            to: Dest::Place(at(0)),
+        };
+        let top = MOST_STACK as u8;
+        let ok = |r: &Region| compile(r, &LAYOUT).is_ok();
+        assert!(ok(&region(top, vec![pop(top - 1)], vec![])));
+        assert!(ok(&region(
+            top - 1,
+            vec![push(top - 1), Step::Depth(top)],
+            vec![]
+        )));
+        assert!(!ok(&region(top + 1, vec![], vec![])));
+        assert!(!ok(&region(top, vec![push(top)], vec![])));
+        assert!(!ok(&region(top, vec![pop(top)], vec![])));
+        assert!(!ok(&region(top, vec![Step::Depth(top + 1)], vec![])));
+        assert!(!ok(&region(0, vec![], vec![5])));
+        assert!(!ok(&region(0, vec![], vec![0])));
+        // An entry that goes back to itself one deeper.
+        let mut deeper = region(0, vec![push(0), Step::Depth(1)], vec![]);
+        deeper.entries[0].body = Body::Steps {
+            steps: vec![push(0), Step::Depth(1)],
+            next: 0,
+        };
+        assert!(!ok(&deeper));
+        // At the cap, all sixteen come back out.
+        let full = region(top, vec![], vec![]);
+        let code = compile(&full, &LAYOUT).expect("compiles");
+        let given: Vec<Number> = (0..i32::from(top))
+            .map(|n| number(int(n * 3 - 7)))
+            .collect();
+        let (status, ctx) = run_from(&code, &mut [int(0)], 0, &given, 10);
+        assert_eq!((status, ctx.pc, ctx.depth), (EXIT, 100, u32::from(top)));
+        assert_eq!(ctx.stack[..], given[..]);
     }
 
     /// A status other than OK, a result that is not a number, an argument
@@ -1627,8 +2090,11 @@ mod tests {
             entries: vec![Entry {
                 pc: 0,
                 len: 4,
+                depth: 0,
+                declines: false,
                 body: Body::Steps { steps, next: 100 },
             }],
+            resumes: Vec::new(),
             viewer,
         };
         assert!(compile(&region(vec![load(0)], None), &LAYOUT).is_err());

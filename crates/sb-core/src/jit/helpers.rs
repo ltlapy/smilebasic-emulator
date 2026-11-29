@@ -272,13 +272,7 @@ mod tests {
     use crate::value::{Array, ElemType};
 
     fn ctx() -> j::Ctx {
-        j::Ctx {
-            tables: [std::ptr::null_mut(); 2],
-            pc: 0,
-            left: 0,
-            out: j::Number::default(),
-            views: std::ptr::null_mut(),
-        }
+        j::Ctx::new([std::ptr::null_mut(); 2], 0, 0, std::ptr::null_mut())
     }
 
     fn array(elem: ElemType, dims: Vec<usize>) -> Rc<std::cell::RefCell<Array>> {

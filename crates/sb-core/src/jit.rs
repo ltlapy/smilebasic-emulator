@@ -323,13 +323,12 @@ impl Native {
         let Some(mut views) = empty_views(region) else {
             return Entered::Interpret(&h.original);
         };
-        let mut ctx = j::Ctx {
-            tables: [globals.cast(), locals.cast()],
-            pc: pc as u64,
+        let mut ctx = j::Ctx::new(
+            [globals.cast(), locals.cast()],
+            pc as u64,
             left,
-            out: j::Number::default(),
-            views: views.as_mut_ptr(),
-        };
+            views.as_mut_ptr(),
+        );
         // SAFETY: the tables are the ones `vars` holds the only borrows of
         // for the duration of this call, and each has at least the places
         // the code names, checked just above. `Value` is laid out as
@@ -649,7 +648,11 @@ fn gather(program: &Compiled, table: &Table, h: &Head) -> Option<j::Region> {
         }
     }
     let viewer = Some(helpers::view_address());
-    closes.then_some(j::Region { entries, viewer })
+    closes.then_some(j::Region {
+        entries,
+        resumes: Vec::new(),
+        viewer,
+    })
 }
 
 /// The operands and results of one program's entries, as native code names
@@ -923,6 +926,8 @@ fn lower(program: &Compiled, table: &Table, pc: usize) -> Option<Lowered> {
             let entry = j::Entry {
                 pc: at(pc)?,
                 len: u32::from(fast.len),
+                depth: 0,
+                declines: false,
                 body,
             };
             return Some(Lowered {
@@ -947,6 +952,8 @@ fn lower(program: &Compiled, table: &Table, pc: usize) -> Option<Lowered> {
     let entry = j::Entry {
         pc: at(pc)?,
         len: u32::from(fast.len),
+        depth: 0,
+        declines: false,
         body,
     };
     Some(Lowered { entry, next: ahead })
@@ -1248,13 +1255,12 @@ mod tests {
         assert!(code.need()[0] <= table.len());
         let mut empty: [Value; 0] = [];
         let mut views = vec![j::View::EMPTY; code.views()];
-        let mut ctx = j::Ctx {
-            tables: [table.as_mut_ptr().cast(), empty.as_mut_ptr().cast()],
-            pc: 0,
-            left: 10,
-            out: j::Number::default(),
-            views: views.as_mut_ptr(),
-        };
+        let mut ctx = j::Ctx::new(
+            [table.as_mut_ptr().cast(), empty.as_mut_ptr().cast()],
+            0,
+            10,
+            views.as_mut_ptr(),
+        );
         // SAFETY: test only: the table holds every place the steps name,
         // and the views are as many as the code uses, empty.
         let status = unsafe { code.run(&mut ctx) };
@@ -1377,8 +1383,11 @@ mod tests {
             entries: vec![j::Entry {
                 pc: 0,
                 len: 4,
+                depth: 0,
+                declines: false,
                 body: j::Body::Steps { steps, next: 100 },
             }],
+            resumes: Vec::new(),
             viewer: Some(helpers::view_address()),
         };
         j::compile(&region, &layout()).expect("compiles")
@@ -1389,13 +1398,12 @@ mod tests {
     fn run_on(code: &j::Code, table: &mut [Value]) -> (u32, u64, u64) {
         assert!(code.need()[0] <= table.len() && code.need()[1] == 0);
         let mut views = vec![j::View::EMPTY; code.views()];
-        let mut ctx = j::Ctx {
-            tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
-            pc: 0,
-            left: 10,
-            out: j::Number::default(),
-            views: views.as_mut_ptr(),
-        };
+        let mut ctx = j::Ctx::new(
+            [table.as_mut_ptr().cast(), std::ptr::null_mut()],
+            0,
+            10,
+            views.as_mut_ptr(),
+        );
         // SAFETY: test only: the table holds every place the code names,
         // checked above, and it names none of the other table. The views
         // are as many as the code uses, empty, and the viewer is the one
@@ -1859,13 +1867,7 @@ mod tests {
             args: [None; j::MOST_ARGS],
             to: None,
         }]);
-        let mut ctx = j::Ctx {
-            tables: [std::ptr::null_mut(); 2],
-            pc: 0,
-            left: 10,
-            out: j::Number::default(),
-            views: std::ptr::null_mut(),
-        };
+        let mut ctx = j::Ctx::new([std::ptr::null_mut(); 2], 0, 10, std::ptr::null_mut());
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: test only: the code names no place and calls only
             // the test helper, which takes nothing but the `Ctx`.
