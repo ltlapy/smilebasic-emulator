@@ -2266,48 +2266,47 @@ enum Asking {
     Run(String, String),
 }
 
-/// Asks for a SoundFont file; the choice comes through `send`.
-fn choose_sound_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, toasts: &mut Toasts) {
+/// A kind of file to ask for: its name and patterns in the system's file
+/// dialog, and the extensions and the title that the browser's page asks
+/// with.
+struct FileFilter {
+    name: &'static str,
+    patterns: &'static str,
+    accept: &'static str,
+    title: &'static str,
+}
+
+const SOUND_FONT_FILE: FileFilter = FileFilter {
+    name: "SoundFont",
+    patterns: "sf2",
+    accept: ".sf2",
+    title: "Choose a SoundFont",
+};
+
+/// A font for the editor's extra characters.
+const EXTRA_FONT_FILE: FileFilter = FileFilter {
+    name: "Fonts",
+    patterns: "bdf;ttf;otf",
+    accept: ".bdf,.ttf,.otf",
+    title: "Choose a font",
+};
+
+/// Asks for a file of the kind `file` says; the choice comes through
+/// `send`.
+fn choose_file(
+    window: &Window,
+    file: &FileFilter,
+    send: std::sync::mpsc::Sender<PathBuf>,
+    toasts: &mut Toasts,
+) {
     if web::IN_BROWSER {
-        return web::pick(Pick::KeptFile(".sf2"), "Choose a SoundFont", move |path| {
+        return web::pick(Pick::KeptFile(file.accept), file.title, move |path| {
             let _ = send.send(path);
         });
     }
     let filters = [sdl3::dialog::DialogFileFilter {
-        name: "SoundFont",
-        pattern: "sf2",
-    }];
-    let shown = sdl3::dialog::show_open_file_dialog(
-        &filters,
-        None::<&Path>,
-        false,
-        window,
-        Box::new(move |chosen, _| {
-            if let Some(path) = chosen.ok().and_then(|p| p.into_iter().next()) {
-                let _ = send.send(path);
-            }
-        }),
-    );
-    if let Err(e) = shown {
-        toasts.push(format!("Could not open a file dialog: {e}"));
-    }
-}
-
-/// Asks for a font file for the editor's extra characters; the choice
-/// comes through `send`.
-fn choose_extra_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, toasts: &mut Toasts) {
-    if web::IN_BROWSER {
-        return web::pick(
-            Pick::KeptFile(".bdf,.ttf,.otf"),
-            "Choose a font",
-            move |path| {
-                let _ = send.send(path);
-            },
-        );
-    }
-    let filters = [sdl3::dialog::DialogFileFilter {
-        name: "Fonts",
-        pattern: "bdf;ttf;otf",
+        name: file.name,
+        pattern: file.patterns,
     }];
     let shown = sdl3::dialog::show_open_file_dialog(
         &filters,

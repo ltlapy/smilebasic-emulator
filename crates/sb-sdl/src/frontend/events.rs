@@ -38,7 +38,7 @@ use crate::windows::simple_ui::{
     welcome::Welcomed,
 };
 use crate::{
-    Asking, choose_extra_font, choose_sound_font, editor::help, editor::index,
+    Asking, EXTRA_FONT_FILE, SOUND_FONT_FILE, choose_file, editor::help, editor::index,
     editor::side_panel::Side, editor::side_panel::SidePanel, editor::side_panel::side_outcome,
     frontend::screens::Screens, frontend::window::toggle_fullscreen, use_instruments,
     windows::colors, windows::file_dialogs, windows::file_dialogs::FileDialog,
@@ -697,7 +697,8 @@ pub fn settings_window(
             use_instruments(machine, bank, toasts);
         }
         settings_window::Outcome::ChooseSoundFont => {
-            choose_sound_font(choosers.window, choosers.font.clone(), toasts);
+            let send = choosers.font.clone();
+            choose_file(choosers.window, &SOUND_FONT_FILE, send, toasts);
         }
         settings_window::Outcome::ExtraFont => {
             if let Err(e) = machine.rt.load_extra_font() {
@@ -708,7 +709,7 @@ pub fn settings_window(
         settings_window::Outcome::BundledGlyphs => machine.apply_bundled_glyphs(),
         settings_window::Outcome::ChooseExtraFont => {
             let send = choosers.extra_font.clone();
-            choose_extra_font(choosers.window, send, toasts);
+            choose_file(choosers.window, &EXTRA_FONT_FILE, send, toasts);
         }
         // The picker goes over the settings, which stay open.
         settings_window::Outcome::ChooseTool(n) => {
