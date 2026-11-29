@@ -574,10 +574,10 @@ better guide.
 
 ## Cranelift 0.137
 
-Stage 2 moved from Cranelift 0.124.3 to 0.137.1, with the workspace's
-`rust-version` from 1.87 to 1.97. The port changed three kinds of call:
-loads and stores take `MemFlagsData::trusted()` (no trap, aligned, as
-`MemFlags::trusted()` was), the `icmp_imm` and `iadd_imm` instructions
+Stage 2 moved from Cranelift 0.124.3 to 0.137.1, which needs the
+workspace's `rust-version` of 1.97 (it was 1.87). The port changed three
+kinds of call: loads and stores take `MemFlagsData::trusted()` (no trap,
+aligned, the same as `MemFlags::trusted()`), the `icmp_imm` and `iadd_imm` instructions
 became builder helpers that emit an `iconst` (`_imm_s`, the same numbers
 for every type narrower than i128), and `finalize` takes the target's
 frontend config. The instructions used keep their documented semantics,
@@ -591,17 +591,17 @@ runs of `--bench`:
 
 | | 0.124.3 | 0.137.1 | Change |
 |---|---|---|---|
-| Empty FOR, instructions an iteration | 40.3 | 38.4 | -4.7% |
+| Empty FOR, instructions per iteration | 40.3 | 38.4 | -4.7% |
 | VINT's loop | 97.9 | 91.8 | -6.2% |
 | Counters | 181.0 | 177.8 | -1.8% |
 | IF chain | 137.4 | 125.1 | -9.0% |
 | Scalar reals | 238.9 | 239.7 | +0.3% |
-| TPERF's VINT, millions a frame | 2.060 | 1.934 | -6.1% |
+| TPERF's VINT, millions per frame | 2.060 | 1.934 | -6.1% |
 | VINT with `SB_JIT=0` | 8.773 | 8.774 | 0.0% |
 | Compiling 40 loops of four statements (40 regions, 240 entries) | 35.8 ms | 36.6 ms | +2.3% |
-| The same, a region; an entry | 894 µs; 149 µs | 915 µs; 152 µs | |
+| The same, per region; per entry | 894 µs; 149 µs | 915 µs; 152 µs | |
 | Compiling TPERF's 2 hot regions (4 entries) | 1.29 ms | 1.29 ms | 0% |
-| Code an entry, the 40 loops | 274.5 bytes | 269.2 bytes | -1.9% |
+| Code per entry, the 40 loops | 274.5 bytes | 269.2 bytes | -1.9% |
 | TPERF's code | 1,151 bytes | 1,133 bytes | -1.6% |
 | `smilebasic-check` with the feature, stripped | 11.64 MB | 12.13 MB | +0.49 MB |
 | Clean `release` build of it, CPU (8 jobs) | 218 to 223 s | 248 to 260 s | +30 to 40 s |
@@ -616,7 +616,7 @@ aarch64, the `dist` build under qemu's Cortex-A35 model, 3200 against
 
 | | 0.124.3 | 0.137.1 | Change |
 |---|---|---|---|
-| Empty FOR, instructions an iteration | 46.9 | 43.3 | -7.7% |
+| Empty FOR, instructions per iteration | 46.9 | 43.3 | -7.7% |
 | VINT's loop | 119.4 | 108.0 | -9.5% |
 | Counters | 210.7 | 197.7 | -6.2% |
 | IF chain | 157.5 | 140.3 | -10.9% |
@@ -634,10 +634,11 @@ These bind every change under the `jit` feature.
 
 ### Results
 
-1. Native code is a faster form of the fused entries and holds no rules
-   of its own. An operator's rules live in `ops.rs`. Native code handles
-   the cases that take one machine operation per type and fails back to
-   the interpreter on the rest. `sb-jit` knows nothing of SmileBASIC.
+1. Native code is a faster form of the fused entries and holds no
+   separate rules. An operator's rules live in `ops.rs`. Native code
+   handles the cases that take one machine operation per type and fails
+   back to the interpreter on the rest. `sb-jit` has no knowledge of
+   SmileBASIC.
 2. A program cannot tell native runs from interpreted ones: the values
    match to the bit, and so do the errors, `pc` and the budget at each
    slice end. Compiling a loop, early, late or not at all, changes only
@@ -647,7 +648,7 @@ These bind every change under the `jit` feature.
    error, refused memory, a cap reached, a failed guard: the interpreter
    runs the code. No `unwrap`, `expect`, indexing or arithmetic that can
    panic on values a program controls.
-4. A default build stays as it was. Each change sits behind
+4. A default build stays unchanged. Each change sits behind
    `cfg(feature = "jit")`, and a default build's instruction counts on the
    benchmarks do not move.
 5. Matches over `FastOp` and `Micro` kinds in the lowering name each kind
@@ -671,8 +672,8 @@ These bind every change under the `jit` feature.
 9. Nothing unwinds through native frames. Helpers called from native code
    are `extern "C"`, catch panics and return a status.
 10. A program cannot make the emulator spend without bound. Regions,
-    entries a region and bytes of code a program are capped, and a loop
-    is compiled at most once.
+    entries per region and bytes of code per program are capped, and a
+    loop is compiled at most once.
 11. Tests come before coverage. A new entry kind lands with its operator
     tests and inside the differential tests (unfused, fused, native, at
     each slice size). Array elements wait for the fuzzer.

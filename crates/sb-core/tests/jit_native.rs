@@ -1,12 +1,12 @@
-//! Where native code must do the work itself. The differential tests pass
-//! when native code leaves everything to the interpreter, and so does the
-//! operator test in `jit.rs`; this one states, for each operator and kind
-//! of operand that is one machine operation, that a loop of it runs in
-//! native code from its first entry to its end without leaving once.
+//! The cases where native code must do the work itself. The differential
+//! tests pass when native code leaves everything to the interpreter, and so
+//! does the operator test in `jit.rs`. This test states, for each operator
+//! and kind of operand that is one machine operation, that a loop of it
+//! runs in native code from its first entry to its end without leaving once.
 //!
-//! A loop that native code runs through is entered once: a failure leaves
-//! it, the interpreter runs the statement, and the next time round enters
-//! it again, which [`common::native_runs`] counts.
+//! A loop that native code runs through is entered once. After a failure
+//! the interpreter runs the statement, and the next iteration enters native
+//! code again, which [`common::native_runs`] counts.
 
 #[allow(dead_code)]
 mod common;

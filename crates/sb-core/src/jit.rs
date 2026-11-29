@@ -55,14 +55,14 @@ const MOST_ENTRIES: usize = 64;
 const MOST_FAILURES: u64 = 16;
 const FAILING_SHARE: u64 = 8;
 
-/// How many times a loop's head runs before its loop is compiled. Compiling
-/// costs about a millisecond per entry on a handheld
-/// (docs/performance/jit-design.md);
-/// a loop that runs fewer times than this saves less than that.
+/// The number of times a loop's head runs before its loop is compiled.
+/// Compiling costs about a millisecond per entry on a handheld
+/// (docs/performance/jit-design.md). A loop that runs fewer times than this
+/// saves less than that.
 const HOT_AFTER: u32 = 200;
 
-/// What one program can make the JIT spend: heads beyond [`MOST_HEADS`]
-/// are left as they are, and a loop that would compile past
+/// The caps on what one program can make the JIT spend. Heads beyond
+/// [`MOST_HEADS`] stay unchanged, and a loop that would compile past
 /// [`MOST_REGIONS`] regions or [`MOST_BYTES`] of code is not compiled.
 /// With [`MOST_ENTRIES`] and the fuser's longest chain, they bound the
 /// time a program can make the VM compile and the memory it holds.
@@ -77,8 +77,8 @@ pub fn set_enabled(on: bool) {
     ENABLED.with(|e| e.set(on));
 }
 
-/// How many times a loop's head runs before its loop is compiled, for
-/// programs the VM takes from now on, on this thread: [`HOT_AFTER`] unless
+/// Sets the number of times a loop's head runs before its loop is
+/// compiled, for programs the VM takes from now on, on this thread: [`HOT_AFTER`] unless
 /// set. Tests set 1, so that native code runs from the first iteration;
 /// 0 counts as 1.
 pub fn set_hot_after(runs: u32) {
@@ -311,8 +311,8 @@ impl Native {
         region.runs.set(runs + 1);
         let (to, rest) = (ctx.pc as usize, ctx.left);
         match status {
-            // Native code that ran nothing would be entered again at once,
-            // for ever: the head's own entry runs instead. `run_fused` has
+            // Native code that ran nothing would be entered again
+            // immediately, without end: the head's own entry runs instead. `run_fused` has
             // checked that it fits the budget, so this is a bug in the
             // code, not something a program can make happen.
             j::EXIT if (to, rest) == (pc, left) => Entered::Interpret(&h.original),
@@ -452,8 +452,8 @@ pub(crate) fn attach(program: &mut Compiled) {
             code: OnceCell::new(),
         });
     }
-    // A head whose loop cannot come back to it natively would only cost
-    // its loop a call each time round.
+    // A head whose loop cannot come back to it natively would only add a
+    // call to each iteration of its loop.
     let (mut tried, mut queue) = (Vec::new(), VecDeque::new());
     heads.retain(|h| closes(program, h, &mut tried, &mut queue));
     heads.truncate(limits.heads);
@@ -477,7 +477,7 @@ pub(crate) fn attach(program: &mut Compiled) {
 }
 
 /// Whether the entry at `pc` has a native form, calling `to` with each
-/// address it can go on to if it has. It allocates nothing: what [`lower`]
+/// address that can follow it if it has. It allocates nothing: what [`lower`]
 /// would make of the entry, but for a chain's list of steps.
 fn goes_to(program: &Compiled, pc: usize, to: &mut dyn FnMut(usize)) -> bool {
     let p = Places {
@@ -554,8 +554,8 @@ fn closes(
 
 /// The region of head `h`'s loop: the entries with native forms it reaches
 /// up to the last that goes back to the head, at most [`MOST_ENTRIES`];
-/// `None` if none of them goes back to the head, as a region that does not
-/// come back saves less than entering native code costs. Only the entries
+/// `None` if none of them goes back to the head, because a region that does
+/// not come back saves less than entering native code costs. Only the entries
 /// reached get their native forms.
 fn gather(program: &Compiled, table: &Table, h: &Head) -> Option<j::Region> {
     let (head, end) = (h.pc, h.end);
@@ -663,7 +663,7 @@ fn un_op(op: UnaryOp) -> j::UnOp {
 enum Shape<'a> {
     /// At most one step, then on to the address.
     Step(Option<j::Step>, usize),
-    /// A FOR's NEXT, which goes on to its loop or its exit.
+    /// A FOR's NEXT, which continues to its loop or its exit.
     For(j::Body, [usize; 2]),
     /// A chain's steps, each to lower, then on to the address.
     Chain(&'a [Micro], usize),
@@ -1243,8 +1243,8 @@ mod tests {
         assert!(matches!(&table[1], Value::Str(s) if s.borrow().len() == 4));
     }
 
-    /// Loops of the kinds native code takes, and one whose head fails every
-    /// time round (`B` holds a string), which native code then declines.
+    /// Loops of the kinds native code takes, and one whose head fails in
+    /// every iteration (`B` holds a string), which native code then declines.
     const LOOPS: &[&str] = &[
         "VAR A%,B%\nFOR I=1 TO 300\nA%=(A%+I*3) AND 1023\nB%=B% XOR (A%<<1)\nNEXT\n?A%,B%",
         "FOR J=1 TO 5\nFOR I=1 TO 50\nA=A+I*J\nNEXT\nNEXT\n?A",
@@ -1334,7 +1334,7 @@ mod tests {
 
     /// Native code that stops where it started, as it does with less of the
     /// budget than its head costs (which `run_fused` never gives it), hands
-    /// back the head's own entry rather than being entered again for ever.
+    /// back the head's own entry rather than being entered again without end.
     #[test]
     fn native_code_that_runs_nothing_is_not_entered_again() {
         if !j::SUPPORTED {
@@ -1369,7 +1369,7 @@ mod tests {
     }
 
     /// A loop that runs to its end natively is entered once and never
-    /// fails; one whose head fails every time round fails until native
+    /// fails. One whose head fails in every iteration fails until native
     /// code declines it.
     #[test]
     fn runs_and_failures_count_calls_of_compiled_code() {
@@ -1414,7 +1414,7 @@ mod tests {
     }
 
     /// What [`attach`] asks of an entry without lowering it is at least as
-    /// much as [`lower`] gives, with the same addresses to go on to.
+    /// much as [`lower`] gives, with the same addresses to continue to.
     #[test]
     fn heads_are_found_for_every_entry_that_lowers() {
         let table = Table {
