@@ -268,6 +268,12 @@ fn statement(r: &mut Rng) -> String {
         16 => format!("A=POP(M):PUSH M,{}", expr(r, 1)),
         17 => "SORT N%".to_string(),
         18 => format!("?MID$(S$,{},2)", expr(r, 1)),
+        // INC, fused as `+` on numbers: on every kind of target, with and
+        // without an amount.
+        21 => match r.below(3) {
+            0 => format!("INC {}", target(r)),
+            _ => format!("INC {},{}", target(r), leaf(r, 1)),
+        },
         _ => format!("?{}", expr(r, 0)),
     }
 }

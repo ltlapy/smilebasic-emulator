@@ -129,6 +129,23 @@ const PROGRAMS: &[&str] = &[
     "READ A,B$,C:?A:?B$:?C:DATA 1,\"S\",2.5",
     "A=1:B=2:SWAP A,B:?A:?B:INC A:DEC B:?A:?B:INC A,2:?A",
     "S$=\"A\":INC S$,\"B\":?S$:T$=S$:INC T$,\"C\":?S$",
+    // INC on numbers is fused as `+`: integers, reals, overflow, amounts of
+    // each kind, array elements, and the values it leaves to `code`.
+    "A=1:A%=2147483646:X#=0.5:FOR I=1 TO 3:INC A:INC A%:INC X#,0.25:INC A,X#:NEXT:?A;A%;X#",
+    "A=2147483647:INC A:?A;TYPEOF(A):B%=-5:INC B%,-2147483643:?B%:INC B%,-1:?B%",
+    "N#=1E308*10:M#=N#-N#:A=1:INC A,M#:?A:INC N#:?N#:Z#=-0.0:INC Z#,-0.0:?1/Z#",
+    "DIM A%[4],B#[2,2]:FOR I=0 TO 7:INC A%[I AND 3]:INC B#[I AND 1,1],0.5:NEXT:?A%[0];B#[1,1]",
+    "DIM R%[4],K%[4]:K%[2]=3:FOR I=0 TO 3:INC R%[K%[I]],I:NEXT:?R%[0];R%[3]",
+    "DEF F A\nVAR K\nFOR K=1 TO 5:INC A,K:NEXT\n?A\nEND\nF 1:F 1.5",
+    "S$=\"A\":FOR I=1 TO 3:INC S$:NEXT:?S$",
+    "S$=\"A\":FOR I=1 TO 3:INC S$,S$:NEXT:?S$",
+    "A=1:S$=\"X\"\n?1:INC A,S$:?2",
+    "A=1:S$=\"X\"\n?1:INC S$,A:?2",
+    "DIM A%[2]\n?1:INC A%[0],1E300:?2",
+    "DIM A%[2]\n?1:I=2:INC A%[I]:?2",
+    "DIM A$[2]:A$[1]=\"Q\":INC A$[1],\"R\":?A$[1]\n?1:INC A$[0]:?2",
+    "A=1:B=0\n?1:INC A,1/B:?2",
+    "DEF F(A)\nINC A\nRETURN A*2\nEND\n?F(1);F(2.5)\n?1:B=F(\"S\")",
     "?ABS(-1)+1:?MAX(1,2)*2:?FLOOR(1.5)+CEIL(1.5):?LEN(\"AB\")+1:?SIN(0)",
     "DIM A[3]:?LEN(A)+1:A[1]=MAX(1,2):?A[1]:PUSH A,5:?A[3]:?POP(A)",
     "X=-1:?-X:?!X:?NOT X:Y=-X+1:?Y",
@@ -894,6 +911,31 @@ fn native_loops_run_as_the_interpreter() {
             let mut vm = Vm::new(compiled(source, true));
             while let Ok(Status::Running) = vm.run(&mut host, 1_000_000) {}
             assert!(common::native_runs(&vm) > 0, "{source}");
+        }
+    }
+}
+
+/// INC on a number is fused as `+`: the entries from the start of its
+/// statement to its end leave nothing to `code`.
+#[test]
+fn inc_is_fused() {
+    for source in [
+        "A=1:INC A:?A",
+        "A=1:X#=0.5:INC A,X#:?A",
+        "DIM M%[2]:I=1:INC M%[I]:?M%[1]",
+        "DEF F A\nINC A,2\n?A\nEND\nF 1",
+    ] {
+        let program = compiled(source, true);
+        let at = (program.code.iter().rposition(|op| matches!(op, Op::Append))).expect("INC");
+        let mut pc = (program.starts[..=at].iter().rposition(|&s| s)).expect("a statement");
+        while pc <= at {
+            let f = program.fast[pc];
+            assert!(
+                !matches!(f.op, FastOp::Slow),
+                "{source}: at {pc} {:?}",
+                program.fast
+            );
+            pc += usize::from(f.len);
         }
     }
 }

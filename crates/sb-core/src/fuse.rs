@@ -566,10 +566,10 @@ fn forms(code: &[Op], defs: &[DefInfo], c: &mut Constants, add: &mut dyn FnMut(F
         }
         Op::Swap => {
             add(F::Swap, 1);
-            if let Some(Op::Binary(op)) = code.get(1) {
-                add(F::Swapped(*op), 2);
+            if let Some(op) = code.get(1).and_then(binary_of) {
+                add(F::Swapped(op), 2);
                 if let Some(to) = store(code.get(2)) {
-                    add(F::SwappedStore(*op, to), 3);
+                    add(F::SwappedStore(op, to), 3);
                 }
             }
         }
@@ -615,6 +615,7 @@ fn forms(code: &[Op], defs: &[DefInfo], c: &mut Constants, add: &mut dyn FnMut(F
         Op::Unary(op) => add(F::Unary(op), 1),
         Op::Truthy => add(F::Truthy, 1),
         Op::Binary(op) => add(F::Binary(op), 1),
+        Op::Append => add(F::Binary(BinaryOp::Add), 1),
         Op::Index(1) => add(F::Index1, 1),
         Op::Index(2) => add(F::Index2, 1),
         Op::StoreIndex(1) => add(F::StoreIndex1, 1),
@@ -633,8 +634,9 @@ fn forms(code: &[Op], defs: &[DefInfo], c: &mut Constants, add: &mut dyn FnMut(F
         let from = Selector::Var(a);
         add(F::On { from, count, gosub }, 2);
     }
-    if let Some([Op::Swap, Op::Binary(op)]) = code.get(1..3) {
-        let op = *op;
+    if let Some([Op::Swap, second]) = code.get(1..3)
+        && let Some(op) = binary_of(second)
+    {
         add(F::Under { op, a }, 3);
         if let Some(to) = store(code.get(3)) {
             add(F::UnderStore { op, a, to }, 4);
@@ -748,6 +750,17 @@ fn forms(code: &[Op], defs: &[DefInfo], c: &mut Constants, add: &mut dyn FnMut(F
     }
     if let Some(for_next) = for_next_form(code, c) {
         add(for_next, 14);
+    }
+}
+
+/// The operator of a binary instruction. INC's [`Op::Append`] is `+` on
+/// numbers. An entry or step does its work only on numbers, so a string
+/// leaves it to `code`, which appends it in place.
+fn binary_of(op: &Op) -> Option<BinaryOp> {
+    match *op {
+        Op::Binary(op) => Some(op),
+        Op::Append => Some(BinaryOp::Add),
+        _ => None,
     }
 }
 
@@ -1105,7 +1118,8 @@ impl Chain {
                 let from = self.stack.len().checked_sub(n as usize)?;
                 self.stack[from..].reverse();
             }
-            Op::Binary(op) => {
+            Op::Binary(_) | Op::Append => {
+                let op = binary_of(op)?;
                 let b = self.pop()?;
                 let a = self.pop()?;
                 self.make(|to| binary_micro(c, op, a, b, to))?;
