@@ -506,6 +506,13 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         builder.fullscreen();
     }
     let window = builder.build()?;
+    if cfg!(target_os = "emscripten") {
+        // In a browser the window is the page: it fills it and follows the
+        // browser window's size, where a canvas of a fixed size would be
+        // cut off or leave the page to scroll.
+        // SAFETY: the window was just built and is alive.
+        unsafe { sdl3::sys::video::SDL_SetWindowFillDocument(window.raw(), true) };
+    }
 
     video.text_input().start(&window);
     let clipboard = video.clipboard();
