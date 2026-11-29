@@ -54,14 +54,13 @@ use sb_runtime::sprites::Sprites;
 use sb_runtime::storage::Storage;
 use sb_runtime::{Framebuffer, Runtime, resources, sbfile};
 use sdl3::event::Event;
-use sdl3::event::WindowEvent;
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
 use sdl3::messagebox::{MessageBoxFlag, show_simple_message_box};
 use sdl3::mouse::MouseButton;
 use sdl3::pixels::Color;
 use sdl3::render::FRect;
-use sdl3::sys::events::{SDL_EVENT_RENDER_DEVICE_LOST, SDL_EVENT_RENDER_DEVICE_RESET};
+use sdl3::sys::events::SDL_EVENT_RENDER_DEVICE_RESET;
 use sdl3::video::{FullscreenType, Window};
 use ui::dialog::Dialog;
 use ui::keyhint::KeyHint;
@@ -70,7 +69,6 @@ use ui::toast::Toasts;
 use ui::{corner, slow_hint};
 use web::Pick;
 use windows::colors::{load_colors, save_colors};
-use windows::file_dialogs::FileDialog;
 use windows::package::Package;
 use windows::program_dialog::ProgramView;
 use windows::projects::{Memory, Transfer};
@@ -873,167 +871,48 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 }
             }
             let event = inputs.pad_event(event, repeated, screen);
-            // Any effect of the event may show on the screens.
-            machine.rt.touch();
-            // Some renderers lose the contents of textures, which then have
-            // to be supplied again.
-            if matches!(
-                event,
-                Event::RenderTargetsReset { .. } | Event::RenderDeviceReset { .. }
-            ) {
-                textures.forget_targets();
-                overlays.forget();
-                // A target comes back empty, and the frames are drawn again.
-                machine.touch_sub();
-            }
-            // Direct3D 11 and 12 and Vulkan have released every texture,
-            // and fail on textures still held. A page sent to the GPU has
-            // to be sent again too.
-            if let Event::RenderDeviceReset { .. } = event {
-                paths.forget();
-                textures.forget_device();
-                texture = drawing!(frame_texture(&canvas, texture_creator, texture_kind));
-            }
-            // It cannot come back, and SDL says to make a new renderer.
-            if let Event::Unknown { type_, .. } = event
-                && type_ == SDL_EVENT_RENDER_DEVICE_LOST.0
-            {
-                renderer_failed = Some("the graphics device was lost".to_string());
-            }
-            let editor_id = editor_gfx.get().map(|gfx| gfx.id);
-            let from_editor = editor_id.is_some() && event.get_window_id() == editor_id;
-            // A window shown again tries vsync again.
-            if let Event::Window {
-                win_event:
-                    WindowEvent::Exposed
-                    | WindowEvent::Shown
-                    | WindowEvent::Restored
-                    | WindowEvent::FocusGained,
-                ..
-            } = event
-                && !from_editor
-            {
-                main_presents.retry(&canvas);
-            }
-            if let Event::Window {
-                win_event: WindowEvent::PixelSizeChanged(..) | WindowEvent::Resized(..),
-                ..
-            } = event
-                && !from_editor
-            {
-                main_presents.resized();
-            }
-            if let Event::Window {
-                win_event: WindowEvent::Resized(..),
-                ..
-            } = event
-                && !from_editor
-            {
-                keep_shape.resized(Instant::now());
-            }
-            // Back from another program, which may have changed the files.
-            if let Event::Window {
-                win_event: WindowEvent::FocusGained,
-                ..
-            } = event
-            {
-                let storage = &machine.rt.storage;
-                if let Some(open) = &mut screens.manager {
-                    open.reread(storage, true);
-                }
-                if let Some(FileDialog::Load(picker)) = &mut screens.file_dialog {
-                    picker.reread(storage, true);
-                }
-            }
-            if let (true, Event::Window { win_event, .. }) = (from_editor, &event) {
-                match win_event {
-                    WindowEvent::FocusGained => editor_focused = true,
-                    WindowEvent::FocusLost => editor_focused = false,
-                    WindowEvent::MouseEnter => pointer_in_editor = true,
-                    WindowEvent::MouseLeave => pointer_in_editor = false,
-                    _ => {}
-                }
-                if !screens.any() && editor_focused != ui_on_editor {
-                    ui_on_editor = editor_focused;
-                    ui_editor = apart && ui_on_editor;
-                    menu.leave();
-                }
-            }
-            // Closing the editor window closes the editor. Closing the main
-            // window quits, even while the editor window is shown.
-            let event = match event {
-                Event::Window {
-                    win_event: WindowEvent::CloseRequested,
-                    ..
-                } if from_editor => {
-                    if machine.is_editing() {
-                        machine.toggle_editor();
-                    }
-                    continue;
-                }
-                Event::Window {
-                    win_event: WindowEvent::CloseRequested,
-                    timestamp,
-                    ..
-                } => Event::Quit { timestamp },
-                event => event,
+            let before = events::before::Before {
+                machine: &mut *machine,
+                screens: &mut screens,
+                menu: &mut menu,
+                inputs: &mut inputs,
+                debugger: &debugger,
+                side_panel: &side_panel,
+                program_dialog: &program_dialog,
+                canvas: &mut canvas,
+                texture: &mut texture,
+                texture_creator,
+                texture_kind,
+                textures: &mut textures,
+                overlays: &mut overlays,
+                paths: &mut paths,
+                renderer_failed: &mut renderer_failed,
+                main_presents: &mut main_presents,
+                keep_shape: &mut keep_shape,
+                editor_gfx: editor_gfx.get(),
+                apart,
+                editor_focused: &mut editor_focused,
+                pointer_in_editor: &mut pointer_in_editor,
+                ui_on_editor: &mut ui_on_editor,
+                ui_editor: &mut ui_editor,
+                raised: &mut raised,
+                source: &source,
+                windows_on_editor: &windows_on_editor,
             };
-            let from_editor = apart && from_editor;
-            source.set(usize::from(from_editor));
-            windows_on_editor.set(ui_editor && screens.any());
-            // The event is on the editor, wherever it shows, unless a
-            // subprogram beside it has the keys...
-            let on_editor = machine.is_editing()
-                && (!apart || from_editor)
-                && !machine.sub_has_focus()
-                && (from_editor || program_dialog.is_none());
-            // ...or on the window it shows in when open, or on the window
-            // with the menu bar and the emulator's windows.
-            let editor_window = !apart || from_editor;
-            let ui_window = from_editor == ui_editor;
-            // Input in one window, while an emulator window that takes all
-            // input is open in the other, brings the other forward instead.
-            let modal_on = window::modal_window(apart, screens.any(), ui_editor);
-            let from = if from_editor {
-                Which::Editor
-            } else {
-                Which::Main
+            let (event, here) = match events::before::before_screens(event, before) {
+                Ok(Some(go)) => go,
+                Ok(None) => continue,
+                Err(why) => {
+                    renderer_failed = Some(why);
+                    continue 'running;
+                }
             };
-            if let Some(target) = window::blocked_by(&event, modal_on, from) {
-                match (target, editor_gfx.get()) {
-                    (Which::Editor, Some(gfx)) => gfx.canvas.borrow_mut().window_mut().raise(),
-                    _ => canvas.window_mut().raise(),
-                };
-                raised = Some((target, Instant::now()));
-                continue;
-            }
-            if let Event::KeyDown {
-                scancode, repeat, ..
-            } = event
-            {
-                inputs
-                    .typing
-                    .any_key_down(&mut machine.rt, scancode, repeat);
-            }
-            if matches!(event, Event::KeyDown { .. }) {
-                inputs.drop_next_text = screens.any()
-                    || program_dialog.is_some()
-                    || debugger.panel.typing()
-                    || (side_panel.open.is_some() && side_panel.focus);
-            }
-            // Only the main window's pointer reaches the program, and only
-            // the window with the emulator's windows takes pointer input
-            // for them.
-            let pointer = matches!(
-                event,
-                Event::MouseMotion { .. }
-                    | Event::MouseButtonDown { .. }
-                    | Event::MouseButtonUp { .. }
-                    | Event::MouseWheel { .. }
-            );
-            if pointer && screens.any() && !ui_window {
-                continue;
-            }
+            let events::before::Here {
+                from_editor,
+                on_editor,
+                editor_window,
+                ui_window,
+            } = here;
             // The context that each of the emulator's screens gets with the
             // event.
             macro_rules! cx {

@@ -5,6 +5,7 @@
 //! handling.
 
 pub mod actions;
+pub mod before;
 pub mod below;
 
 use std::path::{Path, PathBuf};
