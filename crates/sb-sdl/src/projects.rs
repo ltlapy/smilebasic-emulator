@@ -2842,7 +2842,10 @@ impl ProjectManager {
         };
         fill(fb, field, 0xFF00_0000);
         outline(fb, field, BORDER);
-        let text = format!("{}_", name.text.to_ascii_uppercase());
+        let text = fit(
+            &format!("{}_", name.text.to_ascii_uppercase()),
+            field.w - 2 * PAD,
+        );
         draw_text(fb, font, field.x + PAD, field.y + 4, &text, TEXT);
         if let Some(message) = &name.message {
             let text = fit(message, f.w - 4 * PAD);
