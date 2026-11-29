@@ -92,7 +92,7 @@ use sb_runtime::machine::Machine;
 use sb_runtime::palette::Palette;
 use sb_runtime::runtime::keys;
 use sb_runtime::screen::{Filter, ScreenMode};
-use sb_runtime::settings::{Renderer, Settings};
+use sb_runtime::settings::Settings;
 use sb_runtime::sound::bank::Bank;
 use sb_runtime::sound::synth::Instruments;
 use sb_runtime::sprites::Sprites;
@@ -103,14 +103,12 @@ use sdl3::clipboard::ClipboardUtil;
 use sdl3::event::Event;
 use sdl3::event::WindowEvent;
 use sdl3::gamepad::Button;
-use sdl3::keyboard::{Keycode, Mod, Scancode};
+use sdl3::keyboard::{Keycode, Mod};
 use sdl3::messagebox::{MessageBoxFlag, show_simple_message_box};
 use sdl3::mouse::MouseButton;
 use sdl3::pixels::Color;
 use sdl3::render::FRect;
-use sdl3::sys::events::{
-    SDL_EVENT_RENDER_DEVICE_LOST, SDL_EVENT_RENDER_DEVICE_RESET, SDL_EVENT_RENDER_TARGETS_RESET,
-};
+use sdl3::sys::events::{SDL_EVENT_RENDER_DEVICE_LOST, SDL_EVENT_RENDER_DEVICE_RESET};
 use sdl3::video::{FullscreenType, Window, WindowPos};
 use settings_window::SettingsWindow;
 use simple_ui::Welcome;
@@ -715,158 +713,24 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             break 'running;
         }
         for what in bench.due() {
-            let pushed = match what {
-                "targets" => {
-                    if let Some(gpu) = paths.main.iter_mut().chain(&mut paths.sub).next() {
-                        gpu.scribble();
-                    }
-                    push_render_event(SDL_EVENT_RENDER_TARGETS_RESET);
-                    None
-                }
-                "device" => {
-                    push_render_event(SDL_EVENT_RENDER_DEVICE_RESET);
-                    None
-                }
-                "lost" => {
-                    push_render_event(SDL_EVENT_RENDER_DEVICE_LOST);
-                    None
-                }
-                "fail" => {
-                    renderer_failed = Some("told to fail".to_string());
-                    None
-                }
-                "panic" => panic!("told to panic"),
-                "unsaved" => {
-                    machine.set_slot(0, "?\"UNSAVED\"\n".to_string());
-                    machine.rt.slot_modified[0] = true;
-                    None
-                }
-                "editor-focus" => editor_gfx.get().map(|gfx| Event::Window {
-                    timestamp: 0,
-                    window_id: gfx.id,
-                    win_event: WindowEvent::FocusGained,
-                }),
-                "main-focus" => editor_gfx.get().map(|gfx| Event::Window {
-                    timestamp: 0,
-                    window_id: gfx.id,
-                    win_event: WindowEvent::FocusLost,
-                }),
-                "fullscreen" | "windowed" => {
-                    let _ = canvas.window_mut().set_fullscreen(what == "fullscreen");
-                    None
-                }
-                "tool" => {
-                    let _ = machine.run_tool(0);
-                    None
-                }
-                "substop" => {
-                    machine.stop_sub();
-                    None
-                }
-                "auto" => {
-                    machine.rt.settings.renderer = Renderer::Auto;
-                    None
-                }
-                "cpu" => {
-                    machine.rt.settings.renderer = Renderer::Cpu;
-                    None
-                }
-                _ if what.starts_with("window-size:") => {
-                    let i = what[12..].parse().unwrap_or(1);
-                    if let Some(&(_, halves)) = window::SCALES.get(i) {
-                        let settings = &mut machine.rt.settings;
-                        set_window_scale(canvas.window_mut(), settings, profile_display, halves);
-                    }
-                    None
-                }
-                _ if what.starts_with("refuse:") => {
-                    bench_refusals = what[7..].parse().unwrap_or(0);
-                    None
-                }
-                _ if what.starts_with("usb:") => {
-                    inputs.bench_usb = what[4..].parse().ok();
-                    None
-                }
-                _ if what.starts_with("key:") || what.starts_with("editor-key:") => {
-                    let (from, key) = what.split_once(':').expect("checked");
-                    let (keymod, name) = bench::key_mods(key);
-                    let window_id = match (from, editor_gfx.get()) {
-                        ("editor-key", Some(gfx)) => gfx.id,
-                        _ => canvas.window().id(),
-                    };
-                    Keycode::from_name(name).map(|key| Event::KeyDown {
-                        timestamp: 0,
-                        window_id,
-                        keycode: Some(key),
-                        // Any scancode works, but SDL events need one.
-                        scancode: Some(Scancode::A),
-                        keymod,
-                        repeat: false,
-                        which: controls::BENCH_KEYBOARD,
-                        raw: 0,
-                    })
-                }
-                _ if what.starts_with("pad:") || what.starts_with("padup:") => {
-                    let (timestamp, which) = (0, 0.into());
-                    let (state, name) = what.split_once(':').expect("checked");
-                    Button::from_string(name).map(|button| {
-                        if state == "pad" {
-                            inputs.controls.bench |= controls::button_bit(button);
-                            Event::GamepadButtonDown {
-                                timestamp,
-                                which,
-                                button,
-                            }
-                        } else {
-                            inputs.controls.bench &= !controls::button_bit(button);
-                            Event::GamepadButtonUp {
-                                timestamp,
-                                which,
-                                button,
-                            }
-                        }
-                    })
-                }
-                _ if what.starts_with("sleep:") => {
-                    let time = Duration::from_millis(what[6..].parse().unwrap_or(0));
-                    let ((), held) = standby.hold(lend!(), || std::thread::sleep(time));
-                    standby_frames.add(held);
-                    suspend.pretend(time);
-                    None
-                }
-                _ if bench::pointer_events(what.trim_start_matches("editor-"), 0).is_some() => {
-                    let window_id = match (what.starts_with("editor-"), editor_gfx.get()) {
-                        (true, Some(gfx)) => gfx.id,
-                        _ => canvas.window().id(),
-                    };
-                    let what = what.trim_start_matches("editor-");
-                    for event in bench::pointer_events(what, window_id).into_iter().flatten() {
-                        let _ = sdl.event().and_then(|e| e.push_event(event));
-                    }
-                    None
-                }
-                _ => {
-                    let (editor, size) = match what.strip_prefix("editor-") {
-                        Some(what) => (true, what),
-                        None => (false, what),
-                    };
-                    let size = size.strip_prefix("resize:").and_then(|s| s.split_once(':'));
-                    if let Some((w, h)) = size {
-                        let (w, h) = (w.parse().unwrap_or(640), h.parse().unwrap_or(360));
-                        match editor_gfx.get() {
-                            Some(gfx) if editor => {
-                                let _ = gfx.canvas.borrow_mut().window_mut().set_size(w, h);
-                            }
-                            _ if editor => {}
-                            _ => {
-                                let _ = canvas.window_mut().set_size(w, h);
-                            }
-                        }
-                    }
-                    None
-                }
+            if let Some(ms) = what.strip_prefix("sleep:") {
+                let time = Duration::from_millis(ms.parse().unwrap_or(0));
+                let ((), held) = standby.hold(lend!(), || std::thread::sleep(time));
+                standby_frames.add(held);
+                suspend.pretend(time);
+                continue;
+            }
+            let target = bench::Target {
+                machine: &mut *machine,
+                paths: &mut paths,
+                renderer_failed: &mut renderer_failed,
+                editor_gfx: editor_gfx.get(),
+                canvas: &mut canvas,
+                profile_display,
+                bench_refusals: &mut bench_refusals,
+                inputs: &mut inputs,
             };
-            if let Some(event) = pushed {
+            for event in bench::act(what, target) {
                 let _ = sdl.event().and_then(|e| e.push_event(event));
             }
         }

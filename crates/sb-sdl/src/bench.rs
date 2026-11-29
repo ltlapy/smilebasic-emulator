@@ -104,15 +104,23 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use sb_runtime::machine::{Machine, Missed};
+use sb_runtime::settings::Renderer;
 use sb_runtime::sound::RATE;
 use sb_runtime::sound::output::Stats;
-use sdl3::event::Event;
-use sdl3::keyboard::Mod;
+use sdl3::event::{Event, WindowEvent};
+use sdl3::gamepad::Button;
+use sdl3::keyboard::{Keycode, Mod, Scancode};
 use sdl3::mouse::{MouseButton, MouseState, MouseWheelDirection};
 use sdl3::render::Canvas;
+use sdl3::sys::events::{
+    SDL_EVENT_RENDER_DEVICE_LOST, SDL_EVENT_RENDER_DEVICE_RESET, SDL_EVENT_RENDER_TARGETS_RESET,
+};
 use sdl3::video::Window;
 
+use crate::inputs::Inputs;
+use crate::renderer::{EditorWindow, push_render_event};
 use crate::standby::Kept;
+use crate::{controls, gpu, set_window_scale, window};
 
 /// Bytes given to textures since the iteration began.
 static UPLOADED: AtomicU64 = AtomicU64::new(0);
@@ -214,6 +222,176 @@ pub fn pointer_events(what: &str, window_id: u32) -> Option<Vec<Event>> {
         }
         _ => return None,
     })
+}
+
+/// What an `at=` action acts on: the loop's state that [`act`] reaches.
+pub struct Target<'a> {
+    pub machine: &'a mut Machine,
+    pub paths: &'a mut gpu::Paths,
+    pub renderer_failed: &'a mut Option<String>,
+    pub editor_gfx: Option<&'a EditorWindow>,
+    pub canvas: &'a mut Canvas<Window>,
+    pub profile_display: (u32, u32),
+    pub bench_refusals: &'a mut u32,
+    pub inputs: &'a mut Inputs,
+}
+
+/// Does an `at=` action, and returns the events to push for it. The loop
+/// does `sleep:` itself, because it lends the machine to the standby
+/// thread meanwhile.
+pub fn act(what: &str, target: Target) -> Vec<Event> {
+    let Target {
+        machine,
+        paths,
+        renderer_failed,
+        editor_gfx,
+        canvas,
+        profile_display,
+        bench_refusals,
+        inputs,
+    } = target;
+    let pushed = match what {
+        "targets" => {
+            if let Some(gpu) = paths.main.iter_mut().chain(&mut paths.sub).next() {
+                gpu.scribble();
+            }
+            push_render_event(SDL_EVENT_RENDER_TARGETS_RESET);
+            None
+        }
+        "device" => {
+            push_render_event(SDL_EVENT_RENDER_DEVICE_RESET);
+            None
+        }
+        "lost" => {
+            push_render_event(SDL_EVENT_RENDER_DEVICE_LOST);
+            None
+        }
+        "fail" => {
+            *renderer_failed = Some("told to fail".to_string());
+            None
+        }
+        "panic" => panic!("told to panic"),
+        "unsaved" => {
+            machine.set_slot(0, "?\"UNSAVED\"\n".to_string());
+            machine.rt.slot_modified[0] = true;
+            None
+        }
+        "editor-focus" => editor_gfx.map(|gfx| Event::Window {
+            timestamp: 0,
+            window_id: gfx.id,
+            win_event: WindowEvent::FocusGained,
+        }),
+        "main-focus" => editor_gfx.map(|gfx| Event::Window {
+            timestamp: 0,
+            window_id: gfx.id,
+            win_event: WindowEvent::FocusLost,
+        }),
+        "fullscreen" | "windowed" => {
+            let _ = canvas.window_mut().set_fullscreen(what == "fullscreen");
+            None
+        }
+        "tool" => {
+            let _ = machine.run_tool(0);
+            None
+        }
+        "substop" => {
+            machine.stop_sub();
+            None
+        }
+        "auto" => {
+            machine.rt.settings.renderer = Renderer::Auto;
+            None
+        }
+        "cpu" => {
+            machine.rt.settings.renderer = Renderer::Cpu;
+            None
+        }
+        _ if what.starts_with("window-size:") => {
+            let i = what[12..].parse().unwrap_or(1);
+            if let Some(&(_, halves)) = window::SCALES.get(i) {
+                let settings = &mut machine.rt.settings;
+                set_window_scale(canvas.window_mut(), settings, profile_display, halves);
+            }
+            None
+        }
+        _ if what.starts_with("refuse:") => {
+            *bench_refusals = what[7..].parse().unwrap_or(0);
+            None
+        }
+        _ if what.starts_with("usb:") => {
+            inputs.bench_usb = what[4..].parse().ok();
+            None
+        }
+        _ if what.starts_with("key:") || what.starts_with("editor-key:") => {
+            let (from, key) = what.split_once(':').expect("checked");
+            let (keymod, name) = key_mods(key);
+            let window_id = match (from, editor_gfx) {
+                ("editor-key", Some(gfx)) => gfx.id,
+                _ => canvas.window().id(),
+            };
+            Keycode::from_name(name).map(|key| Event::KeyDown {
+                timestamp: 0,
+                window_id,
+                keycode: Some(key),
+                // Any scancode works, but SDL events need one.
+                scancode: Some(Scancode::A),
+                keymod,
+                repeat: false,
+                which: controls::BENCH_KEYBOARD,
+                raw: 0,
+            })
+        }
+        _ if what.starts_with("pad:") || what.starts_with("padup:") => {
+            let (timestamp, which) = (0, 0.into());
+            let (state, name) = what.split_once(':').expect("checked");
+            Button::from_string(name).map(|button| {
+                if state == "pad" {
+                    inputs.controls.bench |= controls::button_bit(button);
+                    Event::GamepadButtonDown {
+                        timestamp,
+                        which,
+                        button,
+                    }
+                } else {
+                    inputs.controls.bench &= !controls::button_bit(button);
+                    Event::GamepadButtonUp {
+                        timestamp,
+                        which,
+                        button,
+                    }
+                }
+            })
+        }
+        _ if pointer_events(what.trim_start_matches("editor-"), 0).is_some() => {
+            let window_id = match (what.starts_with("editor-"), editor_gfx) {
+                (true, Some(gfx)) => gfx.id,
+                _ => canvas.window().id(),
+            };
+            let what = what.trim_start_matches("editor-");
+            return pointer_events(what, window_id).unwrap_or_default();
+        }
+        _ => {
+            let (editor, size) = match what.strip_prefix("editor-") {
+                Some(what) => (true, what),
+                None => (false, what),
+            };
+            let size = size.strip_prefix("resize:").and_then(|s| s.split_once(':'));
+            if let Some((w, h)) = size {
+                let (w, h) = (w.parse().unwrap_or(640), h.parse().unwrap_or(360));
+                match editor_gfx {
+                    Some(gfx) if editor => {
+                        let _ = gfx.canvas.borrow_mut().window_mut().set_size(w, h);
+                    }
+                    _ if editor => {}
+                    _ => {
+                        let _ = canvas.window_mut().set_size(w, h);
+                    }
+                }
+            }
+            None
+        }
+    };
+    pushed.into_iter().collect()
 }
 
 /// Whether presents are to wait for vsync: not if `SB_UI_BENCH` says so.
