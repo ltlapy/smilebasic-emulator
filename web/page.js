@@ -71,7 +71,7 @@ addEventListener('error', event => {
 });
 
 // What the emulator asks of the page in place of the system's file dialogs
-// (crates/sb-sdl/src/page.rs): choosing files, and downloading what it
+// (crates/sb-sdl/src/web.rs): choosing files, and downloading what it
 // wrote.
 const sbPage = (() => {
   const TEMP = '/tmp/sb-page';
@@ -91,7 +91,7 @@ const sbPage = (() => {
   }
 
   function cancel() {
-    if (asked) Module._sb_page_canceled(asked.id);
+    if (asked) Module._sb_web_canceled(asked.id);
     close();
   }
 
@@ -172,7 +172,7 @@ const sbPage = (() => {
       const { id } = asked;
       const path = await take(files);
       close();
-      Module.ccall('sb_page_picked', null, ['number', 'string'], [id, path]);
+      Module.ccall('sb_web_picked', null, ['number', 'string'], [id, path]);
     } catch (error) {
       status.textContent = error.message;
     }
@@ -244,8 +244,8 @@ const sbPage = (() => {
     const entries = await sbFiles.unzip(await new Blob(chunks).arrayBuffer(), PACKAGE_LIMIT);
     const name = decodeURIComponent(url.pathname.split('/').pop() || 'PROJECT');
     const path = unpack(Module.FS, `${TEMP}/link`, inFolder(entries, name));
-    if (!Module._sb_page_package) throw new Error('This build of the emulator cannot open a project from a link.');
-    Module.ccall('sb_page_package', null, ['string', 'string'], [path, url.href]);
+    if (!Module._sb_web_package) throw new Error('This build of the emulator cannot open a project from a link.');
+    Module.ccall('sb_web_package', null, ['string', 'string'], [path, url.href]);
   }
 
   return { pick, download, openPackage };
@@ -267,7 +267,7 @@ function wireBar() {
   for (const button of document.querySelectorAll('#bar [data-key]')) {
     button.onclick = () => press(button.dataset.key, Number(button.dataset.code));
   }
-  document.getElementById('settings').onclick = () => Module._sb_page_settings();
+  document.getElementById('settings').onclick = () => Module._sb_web_settings();
   const restart = () => location.reload();
   document.getElementById('restart').onclick = () => {
     if (confirm('Restart the emulator? A program that is not saved is lost.')) restart();

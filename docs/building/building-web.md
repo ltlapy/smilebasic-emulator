@@ -71,6 +71,30 @@ it as any controller, and a real one works beside it.
 Add `?touch` to the address to get this page on a PC, or `?desktop` to get the other on a
 touch device.
 
+## Opening a project from a link
+
+Add `?project=` and the address of a `.zip` of a project to the page's address, and the
+page fetches it and asks what to do with it. The `.zip` is what Export in the Projects
+window downloads: the project's folder with SmileBASIC 4's files. Its name becomes the
+project's name.
+
+Nothing runs until you choose:
+
+- **Run** runs it apart from your projects. The program sees only its own folder. What it
+  saves is gone when you exit or close the page, unless you choose **Add to Project
+  library** in the window that shows when the program ends. That window also has
+  **Restart** and **Exit to DIRECT mode** (in the Simple UI, **Exit to game list**).
+- **Import and Run** makes it one of your projects and runs it. Where a project of that
+  name exists, it asks whether to update it, rename the new one, or cancel.
+
+A project's files may hold 50 MiB, 4096 files and 8 levels of folders; the page and the
+emulator each check. The site that holds the `.zip` has to allow other pages to fetch its
+files (CORS). A file on the same site as the page always works. Where a site does not
+allow it, download the file and use Import in the Projects window.
+
+A project that uses SmileBASIC 4's own sprites, fonts or instruments needs the resources
+imported in the browser that opens the link ([importing.md](../using/importing.md)).
+
 ## Files
 
 The emulator's data folder is kept in the browser's IndexedDB, for this site and this

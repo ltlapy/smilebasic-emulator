@@ -41,8 +41,8 @@ LINK_ARGS = (
     # web/files.js keeps the data folder in IndexedDB.
     "-lidbfs.js",
     "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV,addRunDependency,removeRunDependency,ccall",
-    # What web/page.js calls: crates/sb-sdl/src/page.rs.
-    "-sEXPORTED_FUNCTIONS=_main,_sb_page_picked,_sb_page_canceled,_sb_page_settings",
+    # What web/page.js calls: crates/sb-sdl/src/web.rs.
+    "-sEXPORTED_FUNCTIONS=_main,_sb_web_picked,_sb_web_canceled,_sb_web_settings,_sb_web_package",
 )
 
 
