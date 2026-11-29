@@ -61,7 +61,9 @@ const DRAG_START: i32 = 6;
 pub(crate) const ERROR: u32 = 0xFFFF_8080;
 /// The longest name the name box takes, a little over the limit so that
 /// a name that is too long gets an error rather than being cut short.
-const MAX_TYPED: usize = 40;
+const MOST_TYPED: usize = 40;
+/// The rules of a project name, shown in the name box.
+const NAME_RULES: &str = "Letters, digits, _ - and . (up to 32)";
 /// The info area's height.
 const INFO_HEIGHT: u32 = 136;
 /// The info area's height expanded over the files.
@@ -409,13 +411,10 @@ impl Listed {
     pub(crate) fn read(storage: &Storage, project: &str) -> Listed {
         let meta = project_meta(project, |name| storage.read_file_in(project, name).ok());
         let pixels: Box<[u32]> = meta.icon.iter().map(|&p| p as u32).collect();
-        let side = ICON_SIZE as u32;
-        let icon =
-            shown_icon(&pixels).then(|| Picture::scaled(&pixels, (side, side), (side, side)));
         Listed {
             title: String::from_utf16_lossy(&meta.title),
             description: String::from_utf16_lossy(&meta.description),
-            icon,
+            icon: small_icon(&pixels),
         }
     }
 }
@@ -423,6 +422,12 @@ impl Listed {
 /// Whether an icon has any pixel to show.
 fn shown_icon<T: Copy + Into<u64>>(pixels: &[T]) -> bool {
     pixels.len() == ICON_SIZE * ICON_SIZE && pixels.iter().any(|&p| p.into() >> 24 & 0xFF != 0)
+}
+
+/// The icon at its own size, as the project list shows it.
+fn small_icon(pixels: &[u32]) -> Option<Picture> {
+    let side = ICON_SIZE as u32;
+    shown_icon(pixels).then(|| Picture::scaled(pixels, (side, side), (side, side)))
 }
 
 /// The icon as large as the info area shows it.
@@ -445,6 +450,25 @@ fn icon_from(img: &image::Image) -> Vec<i32> {
         }
     }
     icon
+}
+
+/// Adds the characters of `typed` that `keep` accepts to the text of a
+/// name box, up to [`MOST_TYPED`] characters.
+fn type_name(text: &mut String, typed: &str, keep: fn(&char) -> bool) {
+    for c in typed.chars().filter(keep) {
+        if text.chars().count() < MOST_TYPED {
+            text.push(c);
+        }
+    }
+}
+
+/// Draws the field of a name box at `r`: the text in capitals with the
+/// cursor after it, cut to fit.
+fn draw_name_field(fb: &mut Framebuffer, font: &Font, r: Rect, text: &str) {
+    fill(fb, r, 0xFF00_0000);
+    outline(fb, r, BORDER);
+    let shown = fit(&format!("{}_", text.to_ascii_uppercase()), r.w - 2 * PAD);
+    draw_text(fb, font, r.x + PAD, r.y + 4, &shown, TEXT);
 }
 
 /// The parts of the metadata's editor that the keys go to in turn.
@@ -1324,13 +1348,7 @@ impl ProjectManager {
     /// Typed text, for the name box and the metadata's fields.
     pub fn text(&mut self, text: &str) {
         match &mut self.mode {
-            Mode::Name(name) => {
-                for c in text.chars().filter(char::is_ascii_graphic) {
-                    if name.text.chars().count() < MAX_TYPED {
-                        name.text.push(c);
-                    }
-                }
-            }
+            Mode::Name(name) => type_name(&mut name.text, text, char::is_ascii_graphic),
             Mode::Copy(picker, _) => picker.text(text),
             Mode::Browse => {
                 if let Some(edit) = &mut self.edit {
@@ -2825,14 +2843,7 @@ impl ProjectManager {
             Naming::RenameFile(_) => "@ first for a backup's name.",
             _ => "# first for a system project.",
         };
-        draw_text(
-            fb,
-            font,
-            x,
-            line(0),
-            "Letters, digits, _ - and . (up to 32);",
-            TEXT,
-        );
+        draw_text(fb, font, x, line(0), &format!("{NAME_RULES};"), TEXT);
         draw_text(fb, font, x, line(1), hint, TEXT);
         let field = Rect {
             x,
@@ -2840,13 +2851,7 @@ impl ProjectManager {
             w: f.w - 4 * PAD,
             h: LINE,
         };
-        fill(fb, field, 0xFF00_0000);
-        outline(fb, field, BORDER);
-        let text = fit(
-            &format!("{}_", name.text.to_ascii_uppercase()),
-            field.w - 2 * PAD,
-        );
-        draw_text(fb, font, field.x + PAD, field.y + 4, &text, TEXT);
+        draw_name_field(fb, font, field, &name.text);
         if let Some(message) = &name.message {
             let text = fit(message, f.w - 4 * PAD);
             draw_text(fb, font, x, line(3) + PAD, &text, ERROR);
