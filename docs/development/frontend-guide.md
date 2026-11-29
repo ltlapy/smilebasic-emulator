@@ -47,8 +47,9 @@ struct fits.
 | To add or change | Go to |
 |---|---|
 | What a screen does with an event | `events.rs`: one function per screen, given `Ctx` |
+| What a key or a click does that no screen took: in the program, the editor, the debugger's panel, DIRECT mode, on the menu bar | `events::below_screens`, in the place its order gives |
 | What a menu bar item does | `events::menu_action` |
-| A key that does what a menu item does | The key gives the `Action` and calls `menu_action` (`debug_key`, `events::editor_ctrl_action`, the `act!` macro) |
+| A key that does what a menu item does | The key gives the `Action` (`debug_key`, `events::editor_ctrl_action`), `events::below_screens` returns it, and the loop calls `menu_action` |
 | The Simple UI's hotkeys (Select+A, Select+Start, F8) | `events::pause_hotkeys` |
 | The screen a program returns to when it ends, after Projects, the game list or a package ran it, and the wait for A after its error | `home.rs` (`Home::follow`, `Home::waiting_event`) |
 | Whether Select is held | `stick_mouse::Select`, the only place that follows it |
@@ -80,22 +81,28 @@ or texture survives the loss of its renderer.
 
 Two parts of the event handling are still in `frontend()` on purpose.
 
-- **The dispatch.** The arms of the last `match event` decide by key,
-  window and state who gets the event. Their order and their guards are the
-  behavior. An arm is a few lines; keep it short, and put anything longer in a
-  function it calls.
+- **The order of the screens.** The loop offers an event to the screens in
+  three groups, with its own handling between them, and ends with
+  `events::below_screens`. Moving a block moves a priority.
 - **The window's own events.** Renderer resets, focus, raising a window.
   They touch the canvas, the textures and the windows at the same time.
+
+The arms of the `match event` in `events::below_screens` decide by key,
+window and state who gets an event that no screen took. Their order and
+their guards are the behavior. An arm is a few lines; keep it short, and
+put anything longer in a function it calls. What the arms read of the loop
+comes in `Below` and `Where`, worked out once for the event; a new arm that
+needs more adds a field there.
 
 The main frame's texture and its kind are still locals of `frontend()`,
 handed to `upload_frame`. They are replaced together with the renderer,
 and their place among the locals decides when they are dropped (see
 "Drop order" below).
 
-The loop has six local macros (`drawing!`, `lend!`, `stick_role!`, `cx!`,
-`choosers!`, `act!`). Each exists because a function could not borrow what
-it needs. Do not add a seventh: group the state it would capture into a
-struct and pass that.
+The loop has five local macros (`drawing!`, `lend!`, `stick_role!`, `cx!`,
+`choosers!`). Each exists because a function could not borrow what it
+needs. Do not add a sixth: group the state it would capture into a struct
+and pass that.
 
 ## Drop order
 
