@@ -20,7 +20,8 @@ use crate::controls::Controls;
 use crate::editor_layout::{self, Layout};
 use crate::menu::MenuBar;
 use crate::recovery::{self, OwnedCreator, Recovery, RendererWatch};
-use crate::{AnyError, EDITOR_TITLE, TITLE, TextureKind, failure_message, frame_texture, pacing};
+use crate::textures::{TextureKind, frame_texture};
+use crate::{AnyError, EDITOR_TITLE, TITLE, failure_message, pacing};
 
 /// The editor's own window, with its renderer.
 pub struct EditorWindow {
