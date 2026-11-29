@@ -15,9 +15,9 @@ use sb_runtime::sound::bank::Bank;
 use sdl3::clipboard::ClipboardUtil;
 use sdl3::event::Event;
 use sdl3::gamepad::Button;
-use sdl3::keyboard::Keycode;
+use sdl3::keyboard::{Keycode, Mod};
 use sdl3::mouse::MouseButton;
-use sdl3::video::Window;
+use sdl3::video::{FullscreenType, Window};
 
 use crate::colors::ColorWindow;
 use crate::debug_panel::{DebugPanel, Hit, Typed};
@@ -32,9 +32,10 @@ use crate::menu::{Action, MenuBar};
 use crate::package::{self, Input};
 use crate::program_dialog::{KeyResult, ProgramView};
 use crate::projects::{Memory, Outcome, ProjectManager, Transfer};
+use crate::screens::Belongs;
 use crate::settings_window::SettingsWindow;
 use crate::shortcuts::ShortcutsWindow;
-use crate::simple_ui::{self, GameList, MenuSettings, PauseMenu, Welcomed};
+use crate::simple_ui::{self, GameList, MenuSettings, PauseMenu, Welcome, Welcomed};
 use crate::toast::Toasts;
 use crate::web::{self, Pick};
 use crate::window::{self, KeepShape};
@@ -813,6 +814,81 @@ pub fn color_window(
             }
         }
     }
+}
+
+fn ctrl(keymod: Mod) -> bool {
+    keymod.intersects(Mod::LCTRLMOD | Mod::RCTRLMOD)
+}
+
+fn shift(keymod: Mod) -> bool {
+    keymod.intersects(Mod::LSHIFTMOD | Mod::RSHIFTMOD)
+}
+
+/// The keys that change how the main window shows, regardless of what is
+/// shown: Ctrl+Shift+F12 for the Simple UI and Ctrl+Shift+F11 for
+/// fullscreen on the desktop. `closed` is what the Simple UI closes besides
+/// the screens. Returns true when the event was one of them.
+pub fn window_mode_keys(
+    event: &Event,
+    simple_ui: &mut bool,
+    window: &mut Window,
+    screens: &mut Screens,
+    closed: (&mut SidePanel, &mut Debugger, &mut MenuBar),
+    inputs: &mut Inputs,
+    cx: Ctx,
+) -> bool {
+    let Ctx { machine, size, .. } = cx;
+    let (side_panel, debugger, menu) = closed;
+    if let Event::KeyDown {
+        keycode: Some(Keycode::F12),
+        keymod,
+        repeat: false,
+        ..
+    } = *event
+        && ctrl(keymod)
+        && shift(keymod)
+    {
+        *simple_ui = !*simple_ui;
+        machine.rt.settings.simple_ui = *simple_ui;
+        // The Simple UI is fullscreen. The desktop returns to its
+        // earlier state, which the View > Fullscreen setting keeps.
+        if *simple_ui {
+            let desktop = window.fullscreen_state() != FullscreenType::Off;
+            machine.rt.settings.fullscreen = desktop;
+            let _ = window.set_fullscreen(true);
+            // Everything that needs a keyboard or a mouse closes.
+            screens.close_all(Belongs::Desktop);
+            (side_panel.open, debugger.menu) = (None, None);
+            menu.shown = false;
+            menu.leave();
+            if !machine.rt.settings.simple_ui_welcome_shown {
+                screens.welcome = Some(Welcome::new(size));
+            }
+        } else {
+            let _ = window.set_fullscreen(machine.rt.settings.fullscreen);
+            screens.close_all(Belongs::SimpleUi);
+        }
+        inputs.plus_down = None;
+        return true;
+    }
+    // The Simple UI is always fullscreen. Like Ctrl+Shift+F12, the keys
+    // type nothing and start no tool, but KEYBOARD still sees them held, as
+    // it sees every key.
+    if let Event::KeyDown {
+        keycode: Some(Keycode::F11),
+        keymod,
+        repeat,
+        ..
+    } = *event
+        && ctrl(keymod)
+        && shift(keymod)
+    {
+        if !*simple_ui && !repeat {
+            toggle_fullscreen(window, &mut machine.rt.settings);
+        }
+        return true;
+    }
+    false
 }
 
 /// The Simple UI's hotkeys, ahead of every screen. Select+A, or F8, opens

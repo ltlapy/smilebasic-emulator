@@ -98,7 +98,7 @@ use sb_runtime::sound::synth::Instruments;
 use sb_runtime::sprites::Sprites;
 use sb_runtime::storage::Storage;
 use sb_runtime::{Framebuffer, Runtime, resources, sbfile};
-use screens::{Belongs, Group, Kind, Screens};
+use screens::{Group, Kind, Screens};
 use sdl3::clipboard::ClipboardUtil;
 use sdl3::event::Event;
 use sdl3::event::WindowEvent;
@@ -1138,60 +1138,6 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             if pointer && screens.any() && !ui_window {
                 continue;
             }
-            // Ctrl+Shift+F12 turns the Simple UI on or off, regardless of
-            // what is shown.
-            if let Event::KeyDown {
-                keycode: Some(Keycode::F12),
-                keymod,
-                repeat: false,
-                ..
-            } = event
-                && ctrl(keymod)
-                && shift(keymod)
-            {
-                simple_ui = !simple_ui;
-                machine.rt.settings.simple_ui = simple_ui;
-                let window = canvas.window_mut();
-                // The Simple UI is fullscreen. The desktop returns to its
-                // earlier state, which the View > Fullscreen setting keeps.
-                if simple_ui {
-                    let desktop = window.fullscreen_state() != FullscreenType::Off;
-                    machine.rt.settings.fullscreen = desktop;
-                    let _ = window.set_fullscreen(true);
-                    // Everything that needs a keyboard or a mouse closes.
-                    screens.close_all(Belongs::Desktop);
-                    (side_panel.open, debugger.menu) = (None, None);
-                    menu.shown = false;
-                    menu.leave();
-                    if !machine.rt.settings.simple_ui_welcome_shown {
-                        screens.welcome = Some(Welcome::new((display_w, display_h)));
-                    }
-                } else {
-                    let _ = window.set_fullscreen(machine.rt.settings.fullscreen);
-                    screens.close_all(Belongs::SimpleUi);
-                }
-                inputs.plus_down = None;
-                continue;
-            }
-            // Ctrl+Shift+F11 turns fullscreen on or off on the desktop,
-            // regardless of what is shown. The Simple UI is always
-            // fullscreen. Like Ctrl+Shift+F12, the keys type nothing and
-            // start no tool, but KEYBOARD still sees them held, as it sees
-            // every key.
-            if let Event::KeyDown {
-                keycode: Some(Keycode::F11),
-                keymod,
-                repeat,
-                ..
-            } = event
-                && ctrl(keymod)
-                && shift(keymod)
-            {
-                if !simple_ui && !repeat {
-                    toggle_fullscreen(canvas.window_mut(), &mut machine.rt.settings);
-                }
-                continue;
-            }
             // The context that each of the emulator's screens gets with the
             // event.
             macro_rules! cx {
@@ -1203,6 +1149,19 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                         size: (display_w, display_h),
                     }
                 };
+            }
+            let closed = (&mut side_panel, &mut debugger, &mut menu);
+            let window = canvas.window_mut();
+            if events::window_mode_keys(
+                &event,
+                &mut simple_ui,
+                window,
+                &mut screens,
+                closed,
+                &mut inputs,
+                cx!(),
+            ) {
+                continue;
             }
             // Does what an item of the menu bar says, for a click on it or
             // for the key that stands for it.
