@@ -2169,6 +2169,7 @@ fn dim(fb: &mut Framebuffer) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::font::PAGE_SIZE;
     use sb_core::vm::{Status, Vm};
 
     /// The error `line` gives after the setup line, if any.
@@ -2238,5 +2239,88 @@ mod tests {
         for (line, expected) in cases {
             assert_eq!(error_of(line), expected, "{line}");
         }
+    }
+
+    #[test]
+    fn written_on_change_and_by_acls() {
+        let mut rt = Runtime::for_tests(Font::fallback());
+        let original = rt.font.page_image();
+        // The defaults leave SmileBASIC's page unchanged.
+        rt.apply_program_font();
+        assert_eq!(rt.grp.page(FONT_PAGE).to_rows(), original);
+        let (ax, ay) = rt.font.origin('A' as u16, FontSize::Large).unwrap();
+        let (sx, sy) = rt.font.origin('A' as u16, FontSize::Small).unwrap();
+        let cell = |rt: &Runtime, x: u32, y: u32, n: u32| -> Vec<u32> {
+            (0..n * n)
+                .map(|i| {
+                    rt.grp
+                        .pixel(FONT_PAGE, (x + i % n) as i32, (y + i / n) as i32)
+                })
+                .collect()
+        };
+        let original_a = cell(&rt, ax, ay, 16);
+        // The 16-pixel font alone changes when the setting does.
+        rt.settings.program_font = [FontSource::SmileBasic, FontSource::Bundled];
+        rt.apply_program_font();
+        let bundled_a = cell(&rt, ax, ay, 16);
+        assert_ne!(bundled_a, original_a);
+        assert_eq!(
+            cell(&rt, sx, sy, 8),
+            (0..64)
+                .map(|i| { original[((sy + i / 8) * PAGE_SIZE + sx + i % 8) as usize] })
+                .collect::<Vec<_>>()
+        );
+        // A program draws over it; ACLS puts the chosen glyph back.
+        let mut page = rt.grp.page(FONT_PAGE).to_rows();
+        page[(ay * PAGE_SIZE + ax) as usize] = 0xFFFF_0000;
+        rt.grp.set_page(FONT_PAGE, Page::from_rows(page));
+        assert_ne!(cell(&rt, ax, ay, 16), bundled_a);
+        rt.acls(false, false, false, false);
+        assert_eq!(cell(&rt, ax, ay, 16), bundled_a);
+        // Back to SmileBASIC's font: the glyph is SmileBASIC's again.
+        rt.settings.program_font = [FontSource::SmileBasic; 2];
+        rt.apply_program_font();
+        assert_eq!(cell(&rt, ax, ay, 16), original_a);
+        rt.acls(false, false, false, false);
+        assert_eq!(rt.grp.page(FONT_PAGE).to_rows(), original);
+    }
+
+    #[test]
+    fn the_bundled_set_redraws_the_fallback_font() {
+        use crate::font::extra_glyphs::BundledSet;
+        let mut rt = Runtime::for_tests(Font::fallback());
+        let outline = rt.font.page_image();
+        // A program draws on the 8-pixel half, which no set changes.
+        let (sx, sy) = rt.font.origin('A' as u16, FontSize::Small).unwrap();
+        let mut page = rt.grp.page(FONT_PAGE).to_rows();
+        page[(sy * PAGE_SIZE + sx) as usize] = 0xFFFF_0000;
+        rt.grp.set_page(FONT_PAGE, Page::from_rows(page));
+        // The same set changes nothing.
+        rt.apply_bundled_glyphs();
+        assert_eq!(rt.font.page_image(), outline);
+        rt.settings.bundled_glyphs16 = BundledSet::Pixel;
+        rt.apply_bundled_glyphs();
+        assert_eq!(rt.extra_glyphs.bundled_set(), BundledSet::Pixel);
+        let dot = rt.font.page_image();
+        assert_ne!(dot, outline);
+        assert_eq!(dot, Font::fallback_with(BundledSet::Pixel).page_image());
+        // The 16-pixel glyphs change on GRP5; the program's pixel stays.
+        let (ax, ay) = rt.font.origin('あ' as u16, FontSize::Large).unwrap();
+        let cell = |page: &[u32]| -> Vec<u32> {
+            (0..256)
+                .map(|i| page[((ay + i / 16) * PAGE_SIZE + ax + i % 16) as usize])
+                .collect()
+        };
+        assert_eq!(cell(&rt.grp.page(FONT_PAGE).to_rows()), cell(&dot));
+        assert_ne!(cell(&dot), cell(&outline));
+        assert_eq!(rt.grp.pixel(FONT_PAGE, sx as i32, sy as i32), 0xFFFF_0000);
+        // The bundled program font takes the set too.
+        rt.settings.program_font = [FontSource::SmileBasic, FontSource::Bundled];
+        rt.apply_program_font();
+        let patched = cell(&rt.grp.page(FONT_PAGE).to_rows());
+        rt.settings.bundled_glyphs16 = BundledSet::Antialiased;
+        rt.apply_bundled_glyphs();
+        assert_ne!(cell(&rt.grp.page(FONT_PAGE).to_rows()), patched);
+        assert_eq!(rt.font.page_image(), outline);
     }
 }
