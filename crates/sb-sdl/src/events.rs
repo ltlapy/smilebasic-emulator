@@ -25,6 +25,7 @@ use crate::dialog::{Answer, Dialog};
 use crate::file_dialogs::FilePicker;
 use crate::inputs::Inputs;
 use crate::menu::{Action, MenuBar};
+use crate::page::{self, Pick};
 use crate::program_dialog::{KeyResult, ProgramView};
 use crate::projects::{Memory, Outcome, ProjectManager, Transfer};
 use crate::settings_window::SettingsWindow;
@@ -346,6 +347,31 @@ pub fn manager(
             }
             screens.manager = None;
         }
+        Outcome::ChooseFile(transfer, _) if page::IN_PAGE => {
+            let send = choosers.folder.clone();
+            page::pick(
+                Pick::File(".png,.jpg,.jpeg"),
+                "Choose an image",
+                move |path| {
+                    let _ = send.send((path, transfer));
+                },
+            );
+        }
+        Outcome::ChooseFolder(transfer @ Transfer::Export(_)) if page::IN_PAGE => {
+            // The project goes into a folder that the page then downloads.
+            match page::outbox() {
+                Ok(folder) => {
+                    let _ = choosers.folder.send((folder, transfer));
+                }
+                Err(e) => toasts.push(format!("Could not export: {e}")),
+            }
+        }
+        Outcome::ChooseFolder(transfer) if page::IN_PAGE => {
+            let send = choosers.folder.clone();
+            page::pick(Pick::Folder, "Import a project", move |path| {
+                let _ = send.send((path, transfer));
+            });
+        }
         Outcome::ChooseFile(transfer, start) => {
             let send = choosers.folder.clone();
             let filters = [
@@ -662,6 +688,20 @@ pub fn color_window(
     match outcome {
         colors::Outcome::Stay => {}
         colors::Outcome::Close => screens.color_window = None,
+        colors::Outcome::Import if page::IN_PAGE => {
+            let send = choosers.colors.clone();
+            page::pick(Pick::File(".txt"), "Import editor colors", move |path| {
+                let _ = send.send((path, false));
+            });
+        }
+        colors::Outcome::Export if page::IN_PAGE => match page::outbox() {
+            Ok(folder) => {
+                let _ = choosers
+                    .colors
+                    .send((folder.join("editor-colors.txt"), true));
+            }
+            Err(e) => toasts.push(format!("Could not export: {e}")),
+        },
         colors::Outcome::Import | colors::Outcome::Export => {
             let save = outcome == colors::Outcome::Export;
             let send = choosers.colors.clone();

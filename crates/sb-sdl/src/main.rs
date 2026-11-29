@@ -26,6 +26,7 @@ mod menu;
 mod overlays;
 mod pacing;
 mod pad_repeat;
+mod page;
 mod placement;
 mod pointer;
 mod popup;
@@ -69,6 +70,7 @@ use keyhint::KeyHint;
 use layer::Layer;
 use menu::{Action, Click, Context, MenuBar};
 use overlays::Overlays;
+use page::Pick;
 use placement::{Mapping, display_rect, from_corner, screen_place, windows_rect};
 use popup::Popup;
 use program_dialog::ProgramView;
@@ -2200,7 +2202,16 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         if let Ok((path, transfer)) = folder_choice.try_recv()
             && let Some(open) = &mut screens.manager
         {
-            open.folder_chosen(transfer, path, &machine.rt.storage);
+            // In a page, an export went into a folder for the page to
+            // download.
+            let exported = match &transfer {
+                Transfer::Export(name) if page::IN_PAGE => Some(format!("{name}.zip")),
+                _ => None,
+            };
+            open.folder_chosen(transfer, path.clone(), &machine.rt.storage);
+            if let Some(name) = exported {
+                page::download(&path, &name);
+            }
         }
         if let Ok((path, save)) = colors_choice.try_recv() {
             let palette = &mut machine.rt.settings.editor_colors;
@@ -2209,6 +2220,12 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             } else {
                 load_colors(palette, &path)
             });
+            if save && page::IN_PAGE {
+                page::download(&path, "editor-colors.txt");
+            }
+        }
+        if page::IN_PAGE && page::settings_asked() {
+            screens.settings_window = Some(SettingsWindow::new((display_w, display_h)));
         }
         machine.set_changes(&debugger.panel.change_watches());
         bench.lap(Stage::Events);
@@ -3499,6 +3516,11 @@ enum Asking {
 
 /// Asks for a SoundFont file; the choice comes through `send`.
 fn choose_sound_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, toasts: &mut Toasts) {
+    if page::IN_PAGE {
+        return page::pick(Pick::KeptFile(".sf2"), "Choose a SoundFont", move |path| {
+            let _ = send.send(path);
+        });
+    }
     let filters = [sdl3::dialog::DialogFileFilter {
         name: "SoundFont",
         pattern: "sf2",
@@ -3522,6 +3544,15 @@ fn choose_sound_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, to
 /// Asks for a font file for the editor's extra characters; the choice
 /// comes through `send`.
 fn choose_extra_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, toasts: &mut Toasts) {
+    if page::IN_PAGE {
+        return page::pick(
+            Pick::KeptFile(".bdf,.ttf,.otf"),
+            "Choose a font",
+            move |path| {
+                let _ = send.send(path);
+            },
+        );
+    }
     let filters = [sdl3::dialog::DialogFileFilter {
         name: "Fonts",
         pattern: "bdf;ttf;otf",
