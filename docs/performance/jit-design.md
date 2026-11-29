@@ -26,7 +26,12 @@ Three findings limit what it is worth in its current form:
 
 - **Coverage.** GAME, VREAL, VARRAY and VDEF gain nothing: their loops read
   array elements, call builtins or DEFs, which the prototype does not
-  compile. Array elements (stage 3) are what games loop over.
+  compile. Array elements (stage 3) are what games loop over. The first
+  half of stage 3 now reads and writes them through helpers
+  ([Array elements through helpers](#array-elements-through-helpers)):
+  VARRAY's x86-64 count falls by 59% and GARRAY's by 21%, but GAME's by
+  3.7% of a frame that includes drawing, short of stage 3's 10% rule,
+  which waits for the second half and the device.
 - **Compile time.** Cranelift takes about 1 ms per entry on the Cortex-A35,
   6.4 ms for a loop of six. Compiling every loop at load cannot ship;
   compiling only hot loops (stage 2) must come first.
@@ -121,16 +126,28 @@ The prototype compiles:
   the related entries with or without a constant, `VarsStore`, the `Unless*`
   jumps, `VarsJump`, `VarsJumpTrue`;
 - `ForNext` when its TO and STEP are separate from the counter (`apart`) and
-  integers or integer constants.
+  integers or integer constants;
+- `ForCheck`, the test of a FOR whose TO or STEP is an expression
+  (`FOR I=0 TO N-1`), on integers and reals;
+- array elements of one or two indexes: the chain steps `Index1`, `Index2`,
+  `StoreIndex1` and `StoreIndex2`, and the entry `Index1Store`, as calls of
+  helpers (below).
+
+INC is fused as `+` on numbers since stage 3 (`Op::Append` in `fuse.rs`),
+in all builds, so it runs natively too.
 
 With the feature, the fuser weighs a chain's step at 5 instead of 6 tenths
 of an entry, so that a statement of two operators becomes a chain rather
 than two stack entries (`X#=X#+U#*T#`). Every form is the same program;
 `tests/fused.rs` checks this for both weights.
 
-Next, in order of the time loops spend on them: array elements (`Index1`,
-`Index2`, `StoreIndex*`), pure builtins, real FOR loops, then calls (see the
-plan).
+Next, in order of the time loops spend on them: array elements read in
+place rather than through a call (the second half of stage 3), pure
+builtins, `&&` and `||`, real FOR loops whose NEXT is `ForNext`, then
+calls (see the plan). The array entries that work on the stack
+(`Index1`, `Index2`, `Index1Vars`, `Index1Nested`, `StoreIndex1/2`,
+`StoreIndex1Vars`, `StoreIndex1Nested`) and elements of three or four
+indexes stay with the interpreter.
 
 ### Entering and leaving
 
@@ -140,12 +157,15 @@ pub struct Ctx {
     pub tables: [*mut u8; 2], // globals and constants; the running DEF's variables
     pub pc: u64,              // out: where it stopped
     pub left: u64,            // in and out: the budget
+    pub out: Number,          // a helper's result: a tag and payload bits
 }
 extern "C" fn(*mut Ctx) -> u32 // EXIT or FAIL
 ```
 
 The function loads both table pointers and the budget once, keeps them in
-registers, and stores `pc` and `left` back when it returns.
+registers, and stores `pc` and `left` back when it returns. A helper call
+(`Step::Call`) passes the `Ctx` pointer first; the helper writes its
+result to `out`.
 
 ### Values and guards
 
@@ -174,7 +194,12 @@ and errors. Native code fails on:
 - a real operand of `DIV`, `MOD`, `NOT` or a bit operator, which the
   interpreter truncates or checks;
 - a write over a string or an array, which must be dropped;
-- in `ForNext`, anything but integers, and a counter that overflows.
+- in `ForNext`, anything but integers, and a counter that overflows;
+- an array element that a helper declines (below).
+
+`ForCheck` fails only where `vm::for_continues` does: on a value that is
+not a number. Integer, real and mixed counters, limits and steps, -0 and
+NaN run natively.
 
 An integer `+ - *` that overflows does not fail: it gives the real that
 `ops::binary_numbers` gives, inline.
@@ -254,8 +279,8 @@ The prototype ends a region at any call. The full version:
 - **GOSUB and RETURN**: as now, in `run_fused`.
 - **Pure builtins** (`ABS`, `SQR`, `SIN`, `MIN` and the others
   `builtins::is_pure_call` names): native code calls `extern "C"`
-  wrappers that take their arguments in a buffer, run the same Rust
-  function `step` runs, and report failure as a status. Calling the same
+  wrappers through `Step::Call`, the same as for array elements, which
+  run the same Rust function `step` runs and report failure as a status. Calling the same
   Rust functions keeps their results the same to the bit; Cranelift's own
   `sqrt` would match, but no other function of the C library or `libm` is
   required to.
@@ -280,6 +305,9 @@ Native code is outside Rust's checks and outside Miri. Its memory accesses
 are bounded by construction: every address it computes is a table pointer
 from `Ctx` plus a constant offset that `sb-jit`'s one address function
 emits, and that function records the highest index per table (`need`).
+The only other memory it touches is `Ctx` itself. Array elements are
+read and written by helpers, in Rust, with the interpreter's own bounds
+checks.
 
 | Invariant | Established by |
 |---|---|
@@ -395,7 +423,8 @@ those of the default build.
 - **A crate and a feature.** `crates/sb-jit` (Cranelift, executable memory,
   cache maintenance; it has no knowledge of SmileBASIC) and
   `crates/sb-core/src/jit.rs` (which loops, the lowering of entries and
-  steps, the call, the operator tests). The `jit` feature of `sb-core` is
+  steps, the call, the operator tests) with `jit/helpers.rs` (the
+  functions native code calls for array elements). The `jit` feature of `sb-core` is
   forwarded by `sb-runtime`, `sb-check` and `sb-sdl`, like `unchecked-vars`,
   and `tools/build_handheld.py --jit` builds and tests it.
 - **Changes elsewhere, all behind `cfg(feature = "jit")`:** `Value` gets
@@ -404,8 +433,11 @@ those of the default build.
   the chain weighting a lower step cost (`fuse.rs`, which also makes
   `TEMPS` visible to the crate); `Vars` a `native_tables` method
   (`vars.rs`); `vm.rs` two calls of `jit::attach` after `fuse::check` and
-  one arm of `run_fused`'s match. A default build compiles the same code
+  one arm of `run_fused`'s match, and `for_continues` and the four element
+  functions visible to the crate. A default build compiles the same code
   as before, with no new `unsafe` and no new dependency in its binary.
+  The one change to every build is INC fused as `+` (stage 3), which cuts
+  a default build's instructions for `INC C` by 64%.
 - **What every later change must also touch.** An operator's rules in
   `ops.rs`: its lowering in `sb-jit`, or a failure there; the operator
   tests catch a mismatch. A new `FastOp` kind: nothing, because `jit::lower`
@@ -413,7 +445,9 @@ those of the default build.
   arm in `jit::lower_micro`, whose match has no wildcard. A
   change to how `run_fused` charges the budget or where it stops: the same
   in `sb-jit`'s entry blocks. `Value`'s variants: their order, which the
-  layout test checks.
+  layout test checks. A change to the element rules in `vm.rs`
+  (`element1`, `element2`, `set_element1`, `set_element2`) needs nothing:
+  the helpers call them; the element tests compare both ways.
 - **Build time and size.** Cranelift 0.137 adds about 150 s of CPU to a
   clean build (x86-64 `release`: 106 s without it, 248 to 260 s with it;
   0.124 added about 115 s), 1.8 MB to an aarch64 `smilebasic-check`
@@ -635,6 +669,240 @@ frames are `e8e5f6dc467db861` and `a6e1ed07824b1ad8` in the default
 build and with either version, on x86-64 and with 0.137 on aarch64 under
 qemu. The device has not run 0.137.
 
+## Array elements through helpers
+
+The first half of stage 3 has three parts. INC is fused as `+`, in all
+builds. `ForCheck` has a native form. Array elements are reads and writes
+through helpers.
+
+### What made the change
+
+Arrays alone gained nothing in games. The loops that touch arrays are
+`FOR I=0 TO N-1` loops, whose test (`ForCheck`) runs every iteration and
+had no native form, so their regions never came back to their heads. In
+GAME's face loop, `INC C` (`Op::Append`, which had no fused form) also
+ended the region, 557 times a frame. A census of the units that programs
+execute, made before this work and not repeated here, gave the share in
+loops native code could take, without and with arrays and `ForCheck`:
+TPERF's GAME 0 and 77%, GARRAY 0 and 100%, and two games outside this
+repository 0 and 97%, 0 and 36%.
+
+### INC
+
+INC compiles to `Op::Append`, which appends a string in place, so that a
+DEF's parameter that grows grows the caller's string. On numbers it is
+`ops::binary(Add)`. The fuser now takes it as `+` in chains and in the
+entries `Binary`, `Swapped`, `SwappedStore`, `Under` and `UnderStore`.
+An entry or a step does its work only on numbers, so a string leaves it
+to `code`, which appends it. `tests/fused.rs` has INC on integers, reals,
+overflow, NaN, -0, elements and strings, and checks that INC on numbers
+leaves nothing to `code`; `tests/fuse_random.rs` makes INC statements of
+every kind of target.
+
+### `ForCheck`
+
+`sb-jit`'s jump condition `Cond::Within { value, limit, step }` is
+`value <= limit` when `step` is 0 or more, `value >= limit` otherwise, on
+integers and reals: a real step is 0 or more by `>=`, so -0 counts up and
+a NaN down. It fails on anything but numbers, which is exactly where
+`vm::for_continues` fails. A test runs it on every triple of the 29
+operator values as counter, TO and STEP, with STEP from a place and
+carried as a constant.
+
+### Helpers
+
+`Step::Call` calls an `extern "C"` function at an address that is a
+constant in the code, with a pointer to `Ctx` and up to four arguments:
+
+- `Arg::Address(place)`, a pointer to a place, from the address function,
+  so that it counts in `need`;
+- `Arg::Number(operand)`, a number as a `u32` tag and a `u64` payload (the
+  integer sign-extended, or the real's bits), read from a place, a hidden
+  value or a constant, and checked to be a number before the call.
+
+Native code never writes a `Value` in scratch memory for a helper to read.
+The helper returns a status, and any status but `HELPER_OK` fails the
+region at the last commit. A result comes back in `Ctx::out`, a tag and
+payload bits; native code compares the tag in full with the integer and
+real tags before it stores the number. A destination that holds a string
+or an array fails before the call, so a helper that did its work is the
+last thing its call does.
+
+`jit::helpers` has four helpers: `base[i]`, `base[i,j]`, `base[i]=v` and
+`base[i,j]=v`. Each takes the array's place and runs `vm.rs`'s
+`element1`, `element2`, `set_element1` or `set_element2`, the functions
+the fused interpreter runs. The rules for kinds, flat indexes, shapes,
+ranges, real indexes truncated toward zero, and `stored_int` for a real
+stored into an integer array stay in `vm.rs`. A helper that declines
+makes the region fail, and `step` raises the interpreter's error. Each
+helper's body runs in `catch_unwind`; a panic is kept and `helpers::run`
+raises it again once native code has returned.
+
+The lowering: `Micro::Index1`, `Micro::Index2`, `Micro::StoreIndex1`,
+`Micro::StoreIndex2` and `FastOp::Index1Store` become calls when the
+array is in a variable (never a hidden place or a constant). The stack
+forms and elements of three or four indexes stay with the interpreter.
+
+What a helper declines, so that the region fails: a string array, a base
+that is a string, a number or no value, an index out of range, two
+indexes on an array of another shape, a real index outside the 32-bit
+range or a NaN, a real too large for an integer array, a NaN stored into
+one, a string stored into any array. A real stored into an integer array
+(GAME's `DEPTH%[C]=-SZ#[A]`) succeeds, so GAME's regions do not reach the
+failure cap: in TPERF's GAME scene alone, 400 frames, 4 regions of 24
+entries make no failure.
+
+`Native::enter` is out of line now. Inlined into `run_fused` with the
+helpers in the binary, it made the interpreter count 1 to 2% more with
+native code off: x86-64, `SB_JIT=0`, VINT's loop 479.5 to 489.8, VARRAY's
+1210.3 to 1226.1. Out of line, 484.0 and 1214.5.
+
+### Tests
+
+- `jit.rs` compares native reads of `base[i]` and `base[i,j]` (indexes from
+  places and carried as constants) and writes of `base[i]=v` and
+  `base[i,j]=v` with the interpreter's functions, on 11 bases (integer,
+  real and string arrays of one to three dimensions, an empty array, a
+  string, numbers, an omitted value), over the 29 operator values as
+  indexes and as stored values: the same bits, or a failure exactly where
+  the interpreter's function declines, with nothing written.
+- `jit/helpers.rs` checks each helper against its function, and a helper
+  whose array is mutably borrowed elsewhere: it returns `PANICKED` and
+  keeps the panic. Through native code, the panic comes out of
+  `helpers::run`.
+- `sb-jit` tests the call step with dummy helpers: `Ctx`'s offsets,
+  arguments of each kind, results to a place and to a hidden value, and
+  the failures.
+- `NATIVE_LOOPS` in `tests/fused.rs` has VARRAY's and GARRAY's loops,
+  GAME's face loop, elements indexed by elements, a DEF's array argument,
+  a function's local array, and loops in which a helper declines on one
+  iteration; `tests/jit_native.rs` runs five array loops at the top level
+  and in a DEF on its arguments, each entered once.
+- `tests/jit_random.rs` makes half of its programs with array elements:
+  integer, real and string arrays of one to three dimensions, flat and
+  with too many indexes, indexes at and past the edges and not numbers,
+  reals, NaN and strings stored into each kind, a variable that names one
+  array and then another or none, two variables naming one array, arrays
+  in a DEF's arguments, a function's local array, PUSH, POP, RESIZE, FILL
+  and reassignment on one iteration, INC of elements, elements indexed
+  by elements, and statements with elements before and after a `Commit`.
+  `common::state` hashes every element of every array. In the default run
+  of 300, native code runs in 84 of the 139 that compile with arrays.
+  A long run, `SB_JIT_PROGRAMS=36000` in a `release` build (20 minutes on
+  one x86-64 core), passed: 35,638 programs compiled, native code ran in
+  24,704, and in 11,359 of the 17,844 with arrays.
+
+### Numbers
+
+x86-64, `release`, `perf stat -e instructions:u`, the method of
+[benchmarking.md](benchmarking.md). Before is the branch with stage 2;
+after has all of the above. Instructions per iteration (3200 against 6400
+iterations in a DEF; the FOR loops of 64 iterations per outer iteration,
+50 against 100):
+
+| Loop | Default | Jit, `SB_JIT=0` | Jit |
+|---|---|---|---|
+| Empty FOR | 157.6 to 158.7 | 166.0 to 164.6 | 37.8 to 37.1 |
+| VINT's | 472.8 to 473.5 | 479.7 to 483.9 | 94.1 to 92.4 |
+| VARRAY's | 1204.6 to 1205.2 | 1210.4 to 1214.8 | 1208.9 to 484.1 |
+| `J=I AND 255:M%[J]=M%[J]+1:C%[J]=M%[(J+1) AND 255]` | 719.2 to 718.6 | 734.2 to 738.8 | 734.0 to 435.7 |
+| `INC C` | 620.6 to 227.5 | 654.6 to 242.2 | 654.8 to 63.4 |
+| `J=I AND 255:INC M%[J]` | 1020.3 to 711.4 | 1081.0 to 746.9 | 1081.3 to 747.7 |
+| `FOR K=0 TO N-1:NEXT`, per 64 | 21874.5 to 21919.2 | 23196.5 to 23451.9 | 23173.0 to 7963.8 |
+| `FOR K=0 TO N-1:M%[K]=M%[K]+C%[K]:NEXT`, per 64 | 41548.5 to 41529.2 | 43157.7 to 43829.7 | 43123.5 to 25948.6 |
+| 64 sprites' positions with `\|\|` in their tests, per 64 | 114580.8 to 114617.0 | 118580.4 to 119616.8 | 118624.4 to 118112.1 |
+
+TPERF's scenes alone, millions of instructions per frame over frames 3 to
+83, drawing included:
+
+| Scene | Default | Jit, `SB_JIT=0` | Jit |
+|---|---|---|---|
+| VINT | 8.603 to 8.602 | 8.711 to 8.801 | 1.871 to 1.870 |
+| VARRAY | 12.139 to 12.138 | 12.189 to 12.229 | 12.219 to 5.032 |
+| GARRAY | 14.025 to 14.025 | 14.255 to 14.365 | 14.295 to 11.227 |
+| GAME | 27.644 to 27.420 | 27.832 to 27.576 | 27.882 to 26.844 |
+| SPMOVE | 77.858 to 77.858 | 78.148 to 78.086 | 78.225 to 78.085 |
+
+TPERF's checksums at 400 and 3600 frames stay `e8e5f6dc467db861` and
+`a6e1ed07824b1ad8` in the default build and in the jit build with native
+code on and off.
+
+VARRAY's loop natively takes 484 instructions for four element accesses
+and its operators; VINT's loop, two statements on variables, takes 92.
+That puts a helper call at about 95 instructions (an estimate from these
+two counts): the call, the `RefCell` borrow, the matches on the value and
+the array's kind, the bounds check, and the result through `Ctx::out`.
+GAME gains 3.7% of a frame that is mostly drawing on x86-64. The FORs with a computed TO count 1.1 to 1.6%
+more with `SB_JIT=0` than before; that is the jit build's interpreter and
+where LLVM puts `run_fused`'s code, not traced further.
+
+Compiling: TPERF's GAME scene compiles 4 regions of 24 entries, 15,261
+bytes of x86-64, in 4.6 ms; VARRAY 3 regions of 8 entries in 1.7 ms.
+
+aarch64, the `dist` build cross-built by `tools/build_handheld.py --jit`,
+counted under qemu's Cortex-A35 model, instructions per iteration (3200
+against 6400; the FOR per 64 iterations, 50 against 100):
+
+| Loop | Jit, `SB_JIT=0` | Jit |
+|---|---|---|
+| Empty FOR | not run | 43.4 to 43.5 |
+| VINT's | 465.8 to 460.5 | 108.1 to 110.9 |
+| VARRAY's | 1215.1 to 1187.9 | 1215.1 to 443.2 |
+| `J=I AND 255:M%[J]=M%[J]+1:C%[J]=M%[(J+1) AND 255]` | 715.2 to 703.0 | 715.0 to 408.2 |
+| `FOR K=0 TO N-1:M%[K]=M%[K]+C%[K]:NEXT`, per 64 | not run | 41461.7 to 24862.4 |
+
+Two runs of one binary differed by up to 6 instructions per iteration on
+the short loops under qemu (an earlier run gave 37.3 and 101.4 for the
+first two rows before), so moves of that size are noise there.
+`tools/build_handheld.py --jit --test` passes under qemu (35 test
+binaries, 1,317 tests), and TPERF's checksums at 400 and 3600 frames are
+the same with native code on and off. The aarch64 `smilebasic-check`
+grows from 8,055,664 to 8,071,808 bytes (`dist`, not stripped).
+
+Not measured: device times, aarch64 counts of the default build and of
+TPERF's scenes, the `unchecked-vars` build, Miri with the feature on.
+
+### For the second half: inline access
+
+The second half reads and writes elements in native code through views
+of the arrays a call uses. What this half found that bears on it:
+
+- Within one call of native code no array can be resized, replaced or
+  dropped. PUSH, POP, RESIZE, FILL, SORT and COPY are calls, which end a
+  region. A write over a place that holds an array fails, and a move of
+  anything but a number fails, so a variable names the same array, or no
+  array, for the whole call. Between calls anything can change, so a view
+  is valid for one call only.
+- Two places can name one array (`W2=W`, a DEF's argument). Views of the
+  same array share its data, so a write through one must be visible to a
+  read through the other: no element may be kept in a register across a
+  write to an array of the same kind.
+- The rules to keep: one index on any array is flat; two indexes need
+  exactly two dimensions; an index is a number, a real truncated toward
+  zero when it is above -2147483649 and below 2147483648, and a negative
+  one is out of range; a real stored into an integer array must be within
+  -2147483648 to 2147483647 (`stored_int`), and a NaN goes to `step`,
+  which stores 0; an integer stored into a real array is converted; string
+  arrays stay with the interpreter. The element tests above check any new
+  form against the same functions.
+- An array is `Rc<RefCell<Array>>`, its dimensions a `Vec<usize>` and its
+  data an enum of `Vec`s. Native code cannot read that layout. A view
+  that Rust fills before the call (data pointer, length, kind, the two
+  dimensions) avoids fixing `Array`'s layout, and needs the region to name
+  its base places, which the lowering knows. A borrow of the `RefCell`
+  held elsewhere must still fail; it cannot happen within `run_fused`.
+- Setting up views costs per call, per array. GAME's regions run many
+  iterations per call, but a function like `LD` in `tests/jit_random.rs`
+  enters a loop of four iterations on each call: a view per call may cost
+  more there than the helpers do.
+- The checks that stay per access: the index's kind and range against the
+  view's length, 2 or 3 instructions each, the `need` argument extended to
+  the view.
+- What else ends game loops now: `&&` and `||` (`LogicalAnd` and
+  `LogicalOr`, which have no native form: the sprite loop above), pure
+  builtins (stage 4), and the stack forms of elements, which the fuser
+  picks where a chain cannot take a statement, such as `INC M%[J]`.
+
 ## Rules for work on native code
 
 These bind every change under the `jit` feature.
@@ -732,7 +1000,9 @@ about 10% counts only where the instruction counts move with it.
    the fuzzer. Exit: VINT and the scalar loops as measured here; no
    scene slower by more than the noise with instruction counts behind it;
    start-up under 5 ms for TPERF on the device.
-3. **Array elements.** `Index1`, `Index2` and `StoreIndex*`, through a
+3. **Array elements.** First half done: elements through helpers, INC and
+   `ForCheck` ([Array elements through helpers](#array-elements-through-helpers)).
+   `Index1`, `Index2` and `StoreIndex*`, through a
    fixed layout for an array's header (dimensions, element type, data
    pointer and length) or through `extern "C"` helpers for the first
    version. VARRAY, GARRAY, SPMOVE and the sprite loops spend most of their
