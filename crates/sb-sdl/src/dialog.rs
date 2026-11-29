@@ -27,6 +27,10 @@ pub(crate) enum Arrange {
     /// Every button as wide as the widest, in one row. Left and Right move
     /// the focus, the same as in a program's DIALOG.
     Row,
+    /// Each button as wide as its label, in one row if the row fits the
+    /// window, and else one above the other across its width. Up and Down
+    /// move the focus as well as Left and Right.
+    RowOrColumn,
 }
 
 /// A key or a controller's button that chose.
@@ -52,10 +56,60 @@ impl<S: AsRef<str>> Buttons<'_, S> {
         widest.unwrap_or(0) + 4 * PAD
     }
 
+    fn width(&self, i: usize) -> u32 {
+        match self.arrange {
+            Arrange::Row => self.widest(),
+            Arrange::RowOrColumn => text_width(self.labels[i].as_ref()) + 4 * PAD,
+        }
+    }
+
+    /// Whether the buttons go in one row in a window whose inside, within
+    /// its padding, is `inner` wide.
+    fn in_row(&self, inner: u32) -> bool {
+        let n = self.labels.len();
+        match self.arrange {
+            Arrange::Row => true,
+            Arrange::RowOrColumn => {
+                let row = (0..n).map(|i| self.width(i)).sum::<u32>();
+                row + PAD * n.saturating_sub(1) as u32 <= inner
+            }
+        }
+    }
+
+    /// The height of the buttons in a window whose inside, within its
+    /// padding, is `inner` wide.
+    pub(crate) fn height(&self, inner: u32) -> u32 {
+        match self.in_row(inner) {
+            true => LINE,
+            false => (self.labels.len() as u32 * (LINE + PAD / 2)).saturating_sub(PAD / 2),
+        }
+    }
+
     /// The place of button `i` in the window `frame`.
     pub(crate) fn place(&self, frame: Rect, i: usize) -> Rect {
-        match self.arrange {
-            Arrange::Row => button_rect(frame, self.widest(), self.labels.len(), i),
+        let n = self.labels.len();
+        if self.arrange == Arrange::Row {
+            return button_rect(frame, self.widest(), n, i);
+        }
+        let inner = frame.w.saturating_sub(4 * PAD).max(CHAR);
+        let bottom = frame.y + frame.h - 2 * PAD;
+        match self.in_row(inner) {
+            true => {
+                let from_right = (i..n).map(|j| self.width(j)).sum::<u32>();
+                let from_right = from_right + (n - 1 - i) as u32 * PAD;
+                Rect {
+                    x: frame.x + frame.w - 2 * PAD - from_right,
+                    y: bottom - LINE,
+                    w: self.width(i),
+                    h: LINE,
+                }
+            }
+            false => Rect {
+                x: frame.x + 2 * PAD,
+                y: bottom - self.height(inner) + i as u32 * (LINE + PAD / 2),
+                w: inner,
+                h: LINE,
+            },
         }
     }
 
@@ -67,6 +121,11 @@ impl<S: AsRef<str>> Buttons<'_, S> {
     /// Takes a key: Left and Right move the focus and stop at the ends, Tab
     /// wraps around, Enter and Space choose and Esc cancels.
     pub(crate) fn key(&self, focus: &mut usize, key: Keycode) -> Option<Press> {
+        let key = match (self.arrange, key) {
+            (Arrange::RowOrColumn, Keycode::Up) => Keycode::Left,
+            (Arrange::RowOrColumn, Keycode::Down) => Keycode::Right,
+            _ => key,
+        };
         if let Some(moved) = moved_focus(*focus, self.labels.len(), key) {
             *focus = moved;
             return None;
@@ -85,6 +144,8 @@ impl<S: AsRef<str>> Buttons<'_, S> {
         match button {
             Button::DPadLeft => self.key(focus, Keycode::Left),
             Button::DPadRight => self.key(focus, Keycode::Right),
+            Button::DPadUp => self.key(focus, Keycode::Up),
+            Button::DPadDown => self.key(focus, Keycode::Down),
             Button::East => Some(Press::Chose(*focus)),
             Button::South => Some(Press::Cancel),
             _ => None,

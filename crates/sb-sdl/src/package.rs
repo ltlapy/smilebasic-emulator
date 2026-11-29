@@ -26,13 +26,12 @@ use sb_runtime::transfer;
 use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Keycode;
 
+use crate::dialog::{Arrange, Buttons, Press};
 use crate::preview::{Picture, size_text};
-use crate::program_dialog::{centered, draw_buttons, draw_window, wrap};
+use crate::program_dialog::{centered, draw_window, wrap};
 use crate::project_ui::{NAME_RULES, big_icon, draw_name_field, small_icon, type_name};
 use crate::projects::{ERROR, FOLDER, fit};
-use crate::ui::{
-    BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, image, outline, text_width,
-};
+use crate::ui::{BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, image, outline};
 
 /// The most that a package's files may take together.
 pub const MOST_BYTES: u64 = 50 * 1024 * 1024;
@@ -393,6 +392,11 @@ impl Package {
         }
     }
 
+    fn labels(&self) -> Vec<&'static str> {
+        let buttons = self.buttons().into_iter();
+        buttons.map(|b| b.label(self.simple_ui)).collect()
+    }
+
     fn title(&self) -> &'static str {
         match self.stage {
             Stage::Unsaved(_) => "Unsaved programs",
@@ -458,17 +462,8 @@ impl Package {
         let (sw, sh) = self.size;
         let w = WIDTH.min(sw);
         let inner = w.saturating_sub(4 * PAD).max(CHAR);
-        let labels: Vec<&str> = (self.buttons().iter())
-            .map(|b| b.label(self.simple_ui))
-            .collect();
-        let widths: Vec<u32> = labels.iter().map(|l| text_width(l) + 4 * PAD).collect();
-        let row = widths.iter().sum::<u32>() + PAD * widths.len().saturating_sub(1) as u32;
-        // Buttons that do not fit in a row go one above the other.
-        let in_row = row <= inner;
-        let buttons_h = match in_row {
-            true => LINE,
-            false => (widths.len() as u32 * (LINE + PAD / 2)).saturating_sub(PAD / 2),
-        };
+        let labels = self.labels();
+        let buttons_h = shared_buttons(&labels).height(inner);
         let header = self.has_header();
         let side = match sw >= 480 && sh >= 360 {
             true => 2 * ICON_SIZE as u32,
@@ -517,32 +512,9 @@ impl Package {
             w: inner,
             h: LINE,
         });
-        let bottom = frame.y + frame.h - 2 * PAD;
-        let buttons = match in_row {
-            true => {
-                let mut x = frame.x + frame.w - 2 * PAD - row;
-                (widths.iter())
-                    .map(|&bw| {
-                        let r = Rect {
-                            x,
-                            y: bottom - LINE,
-                            w: bw,
-                            h: LINE,
-                        };
-                        x += bw + PAD;
-                        r
-                    })
-                    .collect()
-            }
-            false => (0..widths.len() as u32)
-                .map(|i| Rect {
-                    x: frame.x + 2 * PAD,
-                    y: bottom - buttons_h + i * (LINE + PAD / 2),
-                    w: inner,
-                    h: LINE,
-                })
-                .collect(),
-        };
+        let buttons = (0..labels.len())
+            .map(|i| shared_buttons(&labels).place(frame, i))
+            .collect();
         Layout {
             frame,
             icon,
@@ -559,13 +531,15 @@ impl Package {
             return Outcome::Stay;
         }
         let buttons = self.buttons();
-        let n = buttons.len();
-        let chosen = match input {
+        let labels = self.labels();
+        let press = match input {
             Input::Move(at) => {
                 self.hover = self.layout().buttons.iter().position(|r| r.contains(at));
                 None
             }
-            Input::Click(at) => self.layout().buttons.iter().position(|r| r.contains(at)),
+            Input::Click(at) => (self.layout().buttons.iter())
+                .position(|r| r.contains(at))
+                .map(Press::Chose),
             Input::Text(text) => {
                 // Unlike in Projects, a space or a letter outside ASCII is
                 // typed, and the check of the name refuses it.
@@ -580,32 +554,17 @@ impl Package {
                 }
                 None
             }
-            Input::Key(Keycode::Left | Keycode::Up) | Input::Pad(Pad::DPadLeft | Pad::DPadUp) => {
-                self.focus = self.focus.saturating_sub(1);
-                None
-            }
-            Input::Key(Keycode::Right | Keycode::Down)
-            | Input::Pad(Pad::DPadRight | Pad::DPadDown) => {
-                self.focus = (self.focus + 1).min(n.saturating_sub(1));
-                None
-            }
-            Input::Key(Keycode::Tab) => {
-                self.focus = (self.focus + 1) % n.max(1);
-                None
-            }
-            Input::Key(Keycode::Return | Keycode::KpEnter) | Input::Pad(Pad::East) => {
-                Some(self.focus)
-            }
             // In the name box, a space is typed, and the name refuses it.
-            Input::Key(Keycode::Space) if !matches!(self.stage, Stage::Naming { .. }) => {
-                Some(self.focus)
-            }
+            Input::Key(Keycode::Space) if matches!(self.stage, Stage::Naming { .. }) => None,
+            Input::Key(key) => shared_buttons(&labels).key(&mut self.focus, key),
+            Input::Pad(button) => shared_buttons(&labels).pad(&mut self.focus, button),
+        };
+        let chosen = match press {
+            Some(Press::Chose(i)) => Some(i),
             // B and Esc cancel, but nothing leaves the window after the end
             // without a choice of its buttons.
-            Input::Key(Keycode::Escape) | Input::Pad(Pad::South) => {
-                buttons.iter().position(|&b| b == Choice::Cancel)
-            }
-            _ => None,
+            Some(Press::Cancel) => buttons.iter().position(|&b| b == Choice::Cancel),
+            None => None,
         };
         match chosen.and_then(|i| buttons.get(i)) {
             Some(&choice) => self.choose(choice, machine),
@@ -909,14 +868,21 @@ impl Package {
         if let (Some(r), Stage::Naming { text, .. }) = (layout.field, &self.stage) {
             draw_name_field(fb, font, r, text);
         }
-        let labels = self.buttons().into_iter().map(|b| b.label(self.simple_ui));
-        draw_buttons(fb, font, labels.zip(layout.buttons), self.focus, self.hover);
+        shared_buttons(&self.labels()).draw(fb, font, f, self.focus, self.hover);
     }
 }
 
 impl Drop for Package {
     fn drop(&mut self) {
         self.remove_root();
+    }
+}
+
+/// The buttons of the package's windows, by their labels.
+fn shared_buttons<'a>(labels: &'a [&'a str]) -> Buttons<'a, &'a str> {
+    Buttons {
+        labels,
+        arrange: Arrange::RowOrColumn,
     }
 }
 
