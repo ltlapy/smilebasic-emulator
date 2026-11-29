@@ -5,6 +5,26 @@ window's code and state are, where new code goes, and how to check a change to
 it. [working-notes.md](working-notes.md) has what holds for the whole
 repository; this adds what is specific to the frontend.
 
+## The source tree
+
+`crates/sb-sdl/src` has `main.rs` (start-up, `frontend()` and the helpers
+the loop alone uses), `bench.rs` (`SB_UI_BENCH`), `audio.rs` (the sound
+device and the SoundFont), `console.rs` (the console of a Windows build),
+`web.rs` (the bridge to the browser's page), and six folders:
+
+| Folder | What it holds |
+|---|---|
+| `frontend/` | The loop's bookkeeping: the screens and their order (`screens.rs`), what they do with an event (`events.rs`, `events/`), where a program returns (`home.rs`), running frames (`frames.rs`), pacing, the standby thread, placement, the windows' sizes, the clipboard, and the drawing of each window's UI (`draw.rs`) |
+| `input/` | What programs read of controllers, keys and the mouse (`controls.rs`, `controls/typing.rs`), what the frontend keeps of them (`inputs.rs`), what keys stand for (`keys.rs`), the pad's repeat and the right-stick mouse |
+| `render/` | Renderers and their recovery, the frame textures, the GPU path (`gpu.rs`, `gpu/`), the layers drawn over the screens and the drawn cursor |
+| `ui/` | Drawing at display resolution (`ui.rs` itself) and what the windows share: dialogs and buttons, the menu bar, the right-click menu, the text field, the notices |
+| `windows/` | The emulator's own windows: Projects (`projects.rs`, `projects/`) and its viewers, the package window, the Simple UI (`simple_ui.rs`, `simple_ui/`), the file dialogs, settings, shortcuts, colors, and a program's DIALOG |
+| `editor/` | The editor's layout, the help and the index beside it (`side_panel.rs`), the debugger and its panel (`debug_panel.rs`, `debug_panel/`) |
+
+A folder is a module: `frontend.rs` beside `frontend/` lists its files.
+Paths name the folder (`crate::render::gpu::Paths`); nothing is re-exported
+to shorten them.
+
 ## The loop
 
 `frontend()` in `main.rs` is the window's loop. Each iteration does this,
@@ -32,44 +52,49 @@ struct fits.
 
 | Struct | Module | Holds |
 |---|---|---|
-| `Screens` | `screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
-| `Home` | `home.rs` | Where Projects and the game list were left, and the program to restart, for the return to them when a program ends |
-| `Inputs` | `inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
-| `Debugger` | `debugger.rs` | The debugger's panel, its menu, the stop it last showed |
-| `SidePanel` | `main.rs` | The help or the index beside the editor |
-| `Overlays` | `overlays.rs` | The layers drawn over the screens, and the drawn cursor |
-| `Held` | `textures.rs` | Textures kept in addition to the main frame texture, and what the frame textures hold |
-| `gpu::Paths` | `gpu.rs` | The GPU paths for the main screens and for a subprogram's screen |
-| `Pacer` | `pacing.rs` | The frame clock, the cost of a drawing, the skipped drawings |
+| `Screens` | `frontend/screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
+| `Home` | `frontend/home.rs` | Where Projects and the game list were left, and the program to restart, for the return to them when a program ends |
+| `Inputs` | `input/inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
+| `Debugger` | `editor/debugger.rs` | The debugger's panel, its menu, the stop it last showed |
+| `SidePanel` | `editor/side_panel.rs` | The help or the index beside the editor |
+| `Overlays` | `render/overlays.rs` | The layers drawn over the screens, and the drawn cursor |
+| `Held` | `render/textures.rs` | Textures kept in addition to the main frame texture, and what the frame textures hold |
+| `gpu::Paths` | `render/gpu.rs` | The GPU paths for the main screens and for a subprogram's screen |
+| `Pacer` | `frontend/pacing.rs` | The frame clock, the cost of a drawing, the skipped drawings |
 
 ## Where code goes
 
 | To add or change | Go to |
 |---|---|
-| What a screen does with an event | `events.rs`: one function per screen, given `Ctx` |
-| What a key or a click does that no screen took: in the program, the editor, the debugger's panel, DIRECT mode, on the menu bar | `events::below_screens`, in the place its order gives |
-| What a menu bar item does | `events::menu_action` |
-| A key that does what a menu item does | The key gives the `Action` (`debug_key`, `events::editor_ctrl_action`), `events::below_screens` returns it, and the loop calls `menu_action` |
+| What a screen does with an event | `frontend/events.rs`: one function per screen, given `Ctx` |
+| What an event does to the windows and the renderer before any screen gets it: renderer resets, focus, closing a window, raising a blocked one | `events::before::before_screens` (`frontend/events/before.rs`) |
+| What a key or a click does that no screen took: in the program, the editor, the debugger's panel, DIRECT mode, on the menu bar | `events::below::below_screens` (`frontend/events/below.rs`), in the place its order gives |
+| What a menu bar item does | `events::actions::menu_action` (`frontend/events/actions.rs`) |
+| A key that does what a menu item does | The key gives the `Action` (`debug_key`, `events::below::editor_ctrl_action`), `below_screens` returns it, and the loop calls `menu_action` |
 | The Simple UI's hotkeys (Select+A, Select+Start, F8) | `events::pause_hotkeys` |
-| The screen a program returns to when it ends, after Projects, the game list or a package ran it, and the wait for A after its error | `home.rs` (`Home::follow`, `Home::waiting_event`) |
-| Whether Select is held | `stick_mouse::Select`, the only place that follows it |
+| The screen a program returns to when it ends, after Projects, the game list or a package ran it, and the wait for A after its error | `frontend/home.rs` (`Home::follow`, `Home::waiting_event`) |
+| Running the program's frames in an iteration, and the guard against a panic in one | `frontend/frames.rs` (`run_frames`, `FrameGuard`) |
+| Whether Select is held | `stick_mouse::Select` (`input/stick_mouse.rs`), the only place that follows it |
+| What a key stands for: a slot, a line command, an INKEY$ code | `input/keys.rs` |
 | Ctrl+Shift+F12 (the Simple UI) and Ctrl+Shift+F11 (fullscreen) | `events::window_mode_keys` |
-| The debugger's keys and commands, and the right-click menus on the editor and the panel | `debugger.rs` (`debug_key`, `debug_action`, `panel_menu`, `editor_menu`, `choose`) |
+| The debugger's keys and commands, and the right-click menus on the editor and the panel | `editor/debugger.rs` (`debug_key`, `debug_action`, `panel_menu`, `editor_menu`, `choose`) |
 | What the debugger's panel shows of the stopped program | `debugger::debug_view` |
-| Uploading the frame to the main window's texture | `upload_frame` in `textures.rs` |
-| Drawing a subprogram's screen | `draw_sub_screen` in `textures.rs` |
-| Making a renderer, the wait while none can start, the editor's own window | `renderer.rs` (`make_canvas`, `new_renderer`, `EditorWindow`) |
-| A bench action, `at=ITERATION:WHAT` | `bench::act`; `sleep:` stays in the loop, which lends the machine meanwhile |
-| What a dialog and a program's DIALOG lay out and draw the same way | The functions at the end of `program_dialog.rs` (`draw_window`, `button_rect`, ...) |
-| What the UI looks like on a frame | `draw::Ui::draw` |
+| Uploading the frame to the main window's texture | `upload_frame` in `render/textures.rs` |
+| Drawing a subprogram's screen | `draw_sub_screen` in `render/textures.rs` |
+| Making a renderer, the wait while none can start, the editor's own window | `render/renderer.rs` (`make_canvas`, `new_renderer`, `EditorWindow`) |
+| A bench action, `at=ITERATION:WHAT` | `bench::act`; `sleep:` stays in the loop, which lends the machine meanwhile. What the bench opens once set up is `bench::open` |
+| The buttons of a dialog, a window or a program's DIALOG | `dialog::Buttons` in `ui/dialog.rs` |
+| What a dialog and a program's DIALOG lay out and draw the same way | The functions at the end of `windows/program_dialog.rs` (`draw_window`, `draw_lines`, `wrap_lines`, ...) |
+| Text cut to a width | `ui::fit` |
+| What the UI looks like on a frame | `draw::Ui::draw` (`frontend/draw.rs`) |
 | Copying layers to a window | `Overlays::copy_main`, `copy_editor` |
-| Where something goes in a window, or which pixel the pointer is over | `placement.rs` |
-| When to draw, how long a frame may run | `pacing.rs` |
-| The window's size, shape, which window takes input | `window.rs` |
-| A notice in the bottom right corner | `corner.rs` |
+| Where something goes in a window, or which pixel the pointer is over | `frontend/placement.rs` |
+| When to draw, how long a frame may run | `frontend/pacing.rs` |
+| The window's size, shape, which window takes input | `frontend/window.rs` |
+| A notice in the bottom right corner | `ui/corner.rs` |
 
 A new screen needs a field in `Screens`, a variant of `screens::Kind`, a
-handler in `events.rs`, and its drawing in `draw::Ui::draw`. The variant's
+handler in `frontend/events.rs`, and its drawing in `draw::Ui::draw`. The variant's
 place in `Kind::ORDER` and its `Group` say when it gets an event; the
 compiler then asks for its answers in `Screens::is_open`, `Kind::dims`,
 `Kind::pauses`, `Kind::belongs`, `Screens::set_size` and the loop's
@@ -79,15 +104,19 @@ or texture survives the loss of its renderer.
 
 ## What stays in the loop, and why
 
-Two parts of the event handling are still in `frontend()` on purpose.
+The loop keeps the order of the event handling, and the state that lives
+on the renderer.
 
-- **The order of the screens.** The loop offers an event to the screens in
-  three groups, with its own handling between them, and ends with
-  `events::below_screens`. Moving a block moves a priority.
-- **The window's own events.** Renderer resets, focus, raising a window.
-  They touch the canvas, the textures and the windows at the same time.
+- **The order of the screens.** The loop first lets
+  `events::before::before_screens` act on an event, then offers it to the
+  screens in three groups, with its own handling between them, and ends
+  with `events::below::below_screens`. Moving a block moves a priority.
+- **The window's own events.** Renderer resets, focus and raising a window
+  touch the canvas, the textures and the windows at the same time.
+  `before_screens` gets them lent in `Before`; the canvas, the main frame
+  texture and the windows stay locals of the loop.
 
-The arms of the `match event` in `events::below_screens` decide by key,
+The arms of the `match event` in `events::below::below_screens` decide by key,
 window and state who gets an event that no screen took. Their order and
 their guards are the behavior. An arm is a few lines; keep it short, and
 put anything longer in a function it calls. What the arms read of the loop
@@ -175,7 +204,7 @@ Notes on scenes:
   idle screen.
 - Beside `PERF`, the projects `RUNS` and `STOPS` have a `MAIN.PRG` that
   ends after 40 frames, by `END` and by an error, for the scenes of
-  `home.rs`. `@PKG@` in a scene stands for a copy of the folder `PKG`,
+  `frontend/home.rs`. `@PKG@` in a scene stands for a copy of the folder `PKG`,
   for `package=`.
 - A scene meant for a running program needs one that waits in a `VSYNC`
   loop and shows a still picture. `BUTTON()` without an argument is an

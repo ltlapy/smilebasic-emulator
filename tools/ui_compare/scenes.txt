@@ -155,7 +155,7 @@ ends: package, Restart, Exit|package=@PKG@,at=80:key:Tab,at=90:key:Return,at=150
 ends: package, simple ui, end window|package=@PKG@,at=60:pad:a,at=65:padup:a,at=80:key:Tab,at=90:key:Return|--simple-ui
 ends: package, simple ui, pause, Return to Game list|package=@PKG@,at=60:pad:a,at=65:padup:a,at=80:key:Tab,at=90:key:Return,at=100:key:F8,at=110:key:Down,at=115:key:Down,at=120:key:Return|--simple-ui
 # The keys and clicks that reach the program, the editor and DIRECT mode
-# when none of the emulator's screens takes them (events::below_screens),
+# when none of the emulator's screens takes them (events::below::below_screens),
 # and the bench's own actions.
 keys: Pause stops a program, then typing|run=PERF/TRUN,at=100:key:Pause,at=120:key:A|
 keys: F8 pauses a program, its keys dropped|run=PERF/TRUN,at=100:key:F8,at=110:key:A,at=120:key:Return|
