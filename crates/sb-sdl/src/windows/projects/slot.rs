@@ -5,7 +5,8 @@ use sb_runtime::font::Font;
 use sb_runtime::runtime::SLOTS;
 use sb_runtime::storage::Storage;
 
-use super::{Mode, Open, Outcome, ProjectManager, fit};
+use super::{Mode, Open, Outcome, ProjectManager};
+use crate::ui::fit;
 use crate::ui::{LINE, PAD, Rect, TEXT, button, draw_text, text_width, window};
 
 impl ProjectManager {

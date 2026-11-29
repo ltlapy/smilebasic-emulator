@@ -7,9 +7,9 @@ use sb_runtime::env::ICON_SIZE;
 use sb_runtime::font::Font;
 use sb_runtime::image;
 
+use crate::ui::fit;
 use crate::ui::{BORDER, PAD, Rect, TEXT, draw_text, fill, outline};
 use crate::windows::preview::Picture;
-use crate::windows::projects::fit;
 
 /// The longest name the name box takes, a little over the limit so that
 /// a name that is too long gets an error rather than being cut short.

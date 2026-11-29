@@ -8,8 +8,9 @@ use sb_runtime::font::Font;
 
 use super::{
     BIG_ICON_GAP, Button, CURRENT_BAR, CURRENT_TINT, DATE_TO_MINUTE, DIM_BORDER, DIM_TEXT, ERROR,
-    FOLDER, Focus, Info, Mode, PANEL, PROJECT_TOOLBAR, ProjectManager, ROW, WELL, fit, usable,
+    FOLDER, Focus, Info, Mode, PANEL, PROJECT_TOOLBAR, ProjectManager, ROW, WELL, usable,
 };
+use crate::ui::fit;
 use crate::ui::{
     BORDER, DISABLED, HIGHLIGHT, LINE, Mark, PAD, Rect, TEXT, draw_text, fill, image, mark,
     mark_button, outline, text_width, window,

@@ -7,7 +7,8 @@ use sb_runtime::storage::Storage;
 use sb_runtime::transfer;
 use std::path::PathBuf;
 
-use super::{ERROR, Mode, Outcome, ProjectManager, Source, fit};
+use super::{ERROR, Mode, Outcome, ProjectManager, Source};
+use crate::ui::fit;
 use crate::ui::{LINE, PAD, Rect, TEXT, button, draw_text, text_width, window};
 use crate::windows::project_ui::{NAME_RULES, draw_name_field};
 

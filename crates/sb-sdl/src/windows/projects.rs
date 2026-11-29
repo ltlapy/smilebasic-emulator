@@ -28,10 +28,7 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use crate::ui::dialog::Dialog;
-use crate::ui::{
-    BORDER, CHAR, GO, GO_HOVERED, HIGHLIGHT, LINE, Mark, PAD, char_width, mark_button_width,
-    text_width,
-};
+use crate::ui::{BORDER, CHAR, GO, GO_HOVERED, HIGHLIGHT, LINE, Mark, PAD, mark_button_width};
 use crate::windows::file_dialogs::FilePicker;
 use crate::windows::file_view::Viewer;
 use crate::windows::preview::{self, Content, Picture};
@@ -495,23 +492,6 @@ pub struct ProjectManager {
 /// Whether a folder's name can be used unchanged as a project name.
 pub(crate) fn usable(name: &str) -> bool {
     name.is_empty() || check_project_name(name).is_ok_and(|n| n == name)
-}
-
-/// `text` cut to `width` pixels, with `~` where it was cut.
-pub(crate) fn fit(text: &str, width: u32) -> String {
-    if text_width(text) <= width {
-        return text.to_string();
-    }
-    let room = width.saturating_sub(text_width("~"));
-    let mut used = 0;
-    let mut cut: String = (text.chars())
-        .take_while(|&c| {
-            used += char_width(c);
-            used <= room
-        })
-        .collect();
-    cut.push('~');
-    cut
 }
 
 impl ProjectManager {

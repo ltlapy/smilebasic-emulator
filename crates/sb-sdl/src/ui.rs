@@ -206,6 +206,23 @@ pub fn char_width(c: char) -> u32 {
         .sum()
 }
 
+/// `text` cut to `width` pixels, with `~` where it was cut.
+pub fn fit(text: &str, width: u32) -> String {
+    if text_width(text) <= width {
+        return text.to_string();
+    }
+    let room = width.saturating_sub(text_width("~"));
+    let mut used = 0;
+    let mut cut: String = (text.chars())
+        .take_while(|&c| {
+            used += char_width(c);
+            used <= room
+        })
+        .collect();
+    cut.push('~');
+    cut
+}
+
 pub fn fill(fb: &mut Framebuffer, r: Rect, color: u32) {
     if dry(fb, r, ("fill", r, color)) {
         if let (1..=0xFE, Some(r)) = (color >> 24, r.within((fb.width(), fb.height()))) {

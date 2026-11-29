@@ -1,6 +1,6 @@
 use super::menu::popup_item;
 use super::*;
-use crate::ui::BACKGROUND;
+use crate::ui::{BACKGROUND, text_width};
 use crate::windows::project_ui::BIG_ICON;
 use sb_runtime::Framebuffer;
 use sb_runtime::env::{ICON_SIZE, Meta, TITLE_CHARS};

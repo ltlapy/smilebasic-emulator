@@ -336,7 +336,7 @@ pub(crate) fn draw_buttons<'a>(
 pub(crate) fn fitted(text: &str, width: u32) -> std::borrow::Cow<'_, str> {
     match text_width(text) <= width {
         true => text.into(),
-        false => crate::windows::projects::fit(text, width).into(),
+        false => crate::ui::fit(text, width).into(),
     }
 }
 
@@ -349,7 +349,7 @@ pub(crate) fn wrap_lines(lines: &[String], width: u32, max: usize) -> Vec<String
         && let Some(last) = shown.last_mut()
     {
         last.push('~');
-        *last = crate::windows::projects::fit(last, width);
+        *last = crate::ui::fit(last, width);
     }
     shown
 }

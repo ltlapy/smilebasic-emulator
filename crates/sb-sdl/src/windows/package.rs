@@ -27,11 +27,12 @@ use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Keycode;
 
 use crate::ui::dialog::{Arrange, Buttons, Press};
+use crate::ui::fit;
 use crate::ui::{BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, image, outline};
 use crate::windows::preview::{Picture, size_text};
 use crate::windows::program_dialog::{centered, draw_window, wrap};
 use crate::windows::project_ui::{NAME_RULES, big_icon, draw_name_field, small_icon, type_name};
-use crate::windows::projects::{ERROR, FOLDER, fit};
+use crate::windows::projects::{ERROR, FOLDER};
 
 /// The most that a package's files may take together.
 pub const MOST_BYTES: u64 = 50 * 1024 * 1024;
