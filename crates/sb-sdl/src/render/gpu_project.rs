@@ -38,11 +38,11 @@ impl Plane {
     /// `sample` of those pixels per layer pixel. None if the matrix shows nothing
     /// on the CPU either.
     pub fn new(m: &[f64; 16], sample: u32, place: &Affine, frame: (u32, u32)) -> Option<Plane> {
-        if !compose::can_project(m) || place.inverse().is_none() {
+        if !compose::project::can_project(m) || place.inverse().is_none() {
             return None;
         }
         let s = f64::from(sample);
-        let rows = compose::clip_rows(m).map(|[x, y, one]| {
+        let rows = compose::project::clip_rows(m).map(|[x, y, one]| {
             [
                 (x * place.a + y * place.c) / s,
                 (x * place.b + y * place.d) / s,
@@ -268,7 +268,8 @@ fn cut_by(from: &Corners, plane: [f64; 3], to: &mut Corners) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sb_runtime::graphics::compose::{Mixed, Placement, project_image};
+    use sb_runtime::graphics::compose::project::project_image;
+    use sb_runtime::graphics::compose::{Mixed, Placement};
     use sb_runtime::graphics::framebuffer::Framebuffer;
 
     const FRAME: (u32, u32) = (320, 180);

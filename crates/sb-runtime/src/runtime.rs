@@ -1138,7 +1138,7 @@ impl Runtime {
         let frame = self.mode.frame();
         let mut projected = [(0.0, 0.0); 4];
         for (to, (x, y)) in projected.iter_mut().zip(corners) {
-            *to = compose::project_point(p, (x / sample, y / sample), frame)?;
+            *to = compose::project::project_point(p, (x / sample, y / sample), frame)?;
         }
         Some(projected)
     }

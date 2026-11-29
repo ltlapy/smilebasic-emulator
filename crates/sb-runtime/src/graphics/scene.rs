@@ -389,7 +389,7 @@ fn text_placements(
             extent = Some((x0.min(a), y0.min(b), x1.max(c), y1.max(d)));
         }
         let Some(extent) = extent else { continue };
-        let shown = compose::source_bounds(m, sample, frame, s.clip.as_ref());
+        let shown = compose::project::source_bounds(m, sample, frame, s.clip.as_ref());
         flats[layer] = flat_area(frame, extent, shown);
         let (x, y) = flats[layer].0;
         let shift = Affine {
@@ -408,7 +408,7 @@ type FlatArea = ((i32, i32), (u32, u32));
 /// The area of the flat frame that holds text screens covering `extent`,
 /// which may be beyond the screen, as its top left frame pixel and its
 /// size. The flat frame keeps only what `shown` (from
-/// [`compose::source_bounds`]) says can show, and reaches at most a
+/// [`compose::project::source_bounds`]) says can show, and reaches at most a
 /// screen past each edge, so that its memory stays bounded.
 fn flat_area(
     (fw, fh): (u32, u32),

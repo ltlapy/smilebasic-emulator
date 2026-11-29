@@ -71,16 +71,32 @@ pub fn draw_in(
                 // The usual image, not turned or flipped, wholly on its page.
                 if let Some((page, u, v)) = source.plain() {
                     let (fb, m, sample, place) = (self.fb, self.m, self.sample, self.place);
-                    return compose::project_image(fb, m, sample, place, bw, bh, |x, y| {
-                        let p = page[page::at(u + x as usize, v + y as usize)];
-                        (p >> 24 != 0).then(|| paint(p))
-                    });
+                    return compose::project::project_image(
+                        fb,
+                        m,
+                        sample,
+                        place,
+                        bw,
+                        bh,
+                        |x, y| {
+                            let p = page[page::at(u + x as usize, v + y as usize)];
+                            (p >> 24 != 0).then(|| paint(p))
+                        },
+                    );
                 }
-                compose::project_image(self.fb, self.m, self.sample, self.place, bw, bh, |x, y| {
-                    let (x, y) = source.page_xy(x, y);
-                    let p = source.pixel(x, y);
-                    (p >> 24 != 0).then(|| paint(p))
-                });
+                compose::project::project_image(
+                    self.fb,
+                    self.m,
+                    self.sample,
+                    self.place,
+                    bw,
+                    bh,
+                    |x, y| {
+                        let (x, y) = source.page_xy(x, y);
+                        let p = source.pixel(x, y);
+                        (p >> 24 != 0).then(|| paint(p))
+                    },
+                );
             }
         }
         return tint.with(

@@ -259,7 +259,9 @@ fn items_and_filter(
                 match item {
                     Item::Sprite(s) => {
                         if flat_drawn {
-                            compose::project(target, flat, origin, &p.matrix, sample, clip);
+                            compose::project::project(
+                                target, flat, origin, &p.matrix, sample, clip,
+                            );
                             flat_drawn = false;
                         }
                         sprite::draw_in(s, grp, target, clip, Some((&p.matrix, sample)), room);
@@ -275,7 +277,7 @@ fn items_and_filter(
                 }
             }
             if flat_drawn {
-                compose::project(target, flat, origin, &p.matrix, sample, clip);
+                compose::project::project(target, flat, origin, &p.matrix, sample, clip);
             }
         }
     }
