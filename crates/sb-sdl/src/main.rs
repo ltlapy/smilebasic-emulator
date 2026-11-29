@@ -504,7 +504,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
     let (window_w, window_h) = window::start_size(wanted, usable);
     let mut builder = video.window(TITLE, window_w, window_h);
     builder.position_centered().resizable().high_pixel_density();
-    if simple_ui || machine.rt.settings.fullscreen {
+    // A page goes fullscreen from its own button: SDL would do it at the
+    // first key or touch after this, and for the canvas alone, without the
+    // page's touch controller.
+    if (simple_ui || machine.rt.settings.fullscreen) && !page::IN_PAGE {
         builder.fullscreen();
     }
     let window = builder.build()?;
