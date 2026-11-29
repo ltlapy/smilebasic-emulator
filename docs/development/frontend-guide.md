@@ -35,10 +35,10 @@ struct fits.
 | `Screens` | `screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
 | `Home` | `home.rs` | Where Projects and the game list were left, and the program to restart, for the return to them when a program ends |
 | `Inputs` | `inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
-| `Debugger` | `main.rs` | The debugger's panel, its menu, the stop it last showed |
+| `Debugger` | `debugger.rs` | The debugger's panel, its menu, the stop it last showed |
 | `SidePanel` | `main.rs` | The help or the index beside the editor |
 | `Overlays` | `overlays.rs` | The layers drawn over the screens, and the drawn cursor |
-| `Held` | `main.rs` | Textures kept in addition to the main frame texture, and what the frame textures hold |
+| `Held` | `textures.rs` | Textures kept in addition to the main frame texture, and what the frame textures hold |
 | `gpu::Paths` | `gpu.rs` | The GPU paths for the main screens and for a subprogram's screen |
 | `Pacer` | `pacing.rs` | The frame clock, the cost of a drawing, the skipped drawings |
 
@@ -52,8 +52,13 @@ struct fits.
 | The Simple UI's hotkeys (Select+A, Select+Start, F8) | `events::pause_hotkeys` |
 | The screen a program returns to when it ends, after Projects, the game list or a package ran it, and the wait for A after its error | `home.rs` (`Home::follow`, `Home::waiting_event`) |
 | Whether Select is held | `stick_mouse::Select`, the only place that follows it |
-| Uploading the frame to the main window's texture | `upload_frame` in `main.rs` |
-| Drawing a subprogram's screen | `draw_sub_screen` in `main.rs` |
+| Ctrl+Shift+F12 (the Simple UI) and Ctrl+Shift+F11 (fullscreen) | `events::window_mode_keys` |
+| The debugger's keys and commands, and the right-click menus on the editor and the panel | `debugger.rs` (`debug_key`, `debug_action`, `panel_menu`, `editor_menu`, `choose`) |
+| What the debugger's panel shows of the stopped program | `debugger::debug_view` |
+| Uploading the frame to the main window's texture | `upload_frame` in `textures.rs` |
+| Drawing a subprogram's screen | `draw_sub_screen` in `textures.rs` |
+| Making a renderer, the wait while none can start, the editor's own window | `renderer.rs` (`make_canvas`, `new_renderer`, `EditorWindow`) |
+| A bench action, `at=ITERATION:WHAT` | `bench::act`; `sleep:` stays in the loop, which lends the machine meanwhile |
 | What a dialog and a program's DIALOG lay out and draw the same way | The functions at the end of `program_dialog.rs` (`draw_window`, `button_rect`, ...) |
 | What the UI looks like on a frame | `draw::Ui::draw` |
 | Copying layers to a window | `Overlays::copy_main`, `copy_editor` |

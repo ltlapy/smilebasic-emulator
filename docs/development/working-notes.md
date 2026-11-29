@@ -208,12 +208,15 @@ In the commit or the hand-over, say what you checked and what you did not.
 
 - The window's loop is `frontend()` in `main.rs`. Its state lives in a
   handful of structs and its work in modules by concern; new code goes
-  there, not into the loop.
+  there, not into the loop. `events.rs` has what the screens do with an
+  event, `debugger.rs` the debugger's keys and menus, `renderer.rs` the
+  making of renderers and the editor's window, `textures.rs` the frame
+  textures; the guide's table "Where code goes" has the rest.
 - The order in which the emulator's screens get an event, and the order of
   the loop's steps, are behavior. Moving a block changes them.
   `screens::Kind` holds the screens' order.
 - A key that a program can read (Esc among them) is never bound to quitting
   or to another action of the emulator.
 - The sdl3 crate refuses to push the renderer's reset events. The frontend
-  pushes them itself (`push_render_event`); before that fix the wake from a
-  suspend asked for a reset that never arrived.
+  pushes them itself (`renderer::push_render_event`); before that fix the
+  wake from a suspend asked for a reset that never arrived.
