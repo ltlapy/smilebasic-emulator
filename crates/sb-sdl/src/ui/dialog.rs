@@ -8,10 +8,8 @@ use sb_runtime::font::Font;
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
 
-use crate::ui::{BORDER, CHAR, LINE, PAD, Rect, TEXT, draw_text, fill, text_width};
-use crate::windows::program_dialog::{
-    button_rect, centered, draw_buttons, draw_lines, draw_window, line_y, moved_focus, wrap_lines,
-};
+use crate::ui::{BORDER, CHAR, LINE, PAD, Rect, TEXT, draw_text, fill, focus_face, text_width};
+use crate::windows::program_dialog::{centered, draw_lines, draw_window, line_y, wrap_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -165,6 +163,48 @@ impl<S: AsRef<str>> Buttons<'_, S> {
         let labels = self.labels.iter().map(AsRef::as_ref);
         let places = (0..self.labels.len()).map(|i| self.place(frame, i));
         draw_buttons(fb, font, labels.zip(places), focus, hover);
+    }
+}
+
+/// Button `i` of `n`, each `w` wide: they sit along the bottom of the
+/// window `f`, right-aligned.
+fn button_rect(f: Rect, w: u32, n: usize, i: usize) -> Rect {
+    let right = f.x + f.w - 2 * PAD;
+    let from_right = (n - i) as u32;
+    Rect {
+        x: right - from_right * w - (from_right - 1) * PAD,
+        y: f.y + f.h - 2 * PAD - LINE,
+        w,
+        h: LINE,
+    }
+}
+
+/// Returns the button that `key` moves the focus to from button `focus` of
+/// `n`, if it moves it. Left and Right stop at the ends, the same as the
+/// D-pad does in a DIALOG of SmileBASIC 4, and Tab wraps from the last to
+/// the first.
+pub(crate) fn moved_focus(focus: usize, n: usize, key: Keycode) -> Option<usize> {
+    match key {
+        Keycode::Left if n > 1 => Some(focus.saturating_sub(1)),
+        Keycode::Right if n > 1 => Some((focus + 1).min(n - 1)),
+        Keycode::Tab if n > 1 => Some((focus + 1) % n),
+        _ => None,
+    }
+}
+
+/// The buttons, each a label and its place; `focus` is the one Enter
+/// chooses and `hover` the one under the mouse.
+fn draw_buttons<'a>(
+    fb: &mut Framebuffer,
+    font: &Font,
+    buttons: impl Iterator<Item = (&'a str, Rect)>,
+    focus: usize,
+    hover: Option<usize>,
+) {
+    for (i, (label, r)) in buttons.enumerate() {
+        focus_face(fb, r, i == focus, hover == Some(i));
+        let x = r.x + (r.w - text_width(label)) / 2;
+        draw_text(fb, font, x, r.y + 4, label, TEXT);
     }
 }
 

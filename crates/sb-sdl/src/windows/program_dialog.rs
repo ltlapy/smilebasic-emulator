@@ -8,9 +8,10 @@ use sb_runtime::dialog::{DialogAnswer, DialogKind, ProgramDialog, name_char};
 use sb_runtime::font::Font;
 use sdl3::keyboard::Keycode;
 
+use crate::ui::dialog::{Arrange, Buttons, moved_focus};
 use crate::ui::{
     BACKGROUND, BORDER, CHAR, HIGHLIGHT, LINE, PAD, Rect, TEXT, char_width, draw_text, fill,
-    focus_face, text_width,
+    text_width,
 };
 
 /// The narrowest the window gets, so that short messages still look like
@@ -111,14 +112,18 @@ impl ProgramView {
         }
     }
 
-    fn button_width(&self) -> u32 {
-        let label = self.labels().iter().map(|l| text_width(l)).max();
-        label.unwrap_or(0) + 4 * PAD
+    /// The buttons along the bottom, right-aligned, each as wide as the
+    /// widest.
+    fn buttons(&self) -> Buttons<'_, &'static str> {
+        Buttons {
+            labels: self.labels(),
+            arrange: Arrange::Row,
+        }
     }
 
     fn buttons_width(&self) -> u32 {
         let n = self.labels().len() as u32;
-        (n * self.button_width() + n.saturating_sub(1) * PAD).max(1)
+        (n * self.buttons().widest() + n.saturating_sub(1) * PAD).max(1)
     }
 
     /// The width of a name's field: the most it needs, or the inside of the
@@ -150,11 +155,6 @@ impl ProgramView {
         centered(self.size, w, h)
     }
 
-    /// Buttons sit along the bottom, right-aligned.
-    fn button(&self, i: usize) -> Rect {
-        button_rect(self.frame(), self.button_width(), self.labels().len(), i)
-    }
-
     fn choose(&self, i: usize) -> DialogAnswer {
         match self.dialog.kind {
             DialogKind::Name { .. } if i == 1 => DialogAnswer::Name(Some(self.name.clone())),
@@ -171,13 +171,11 @@ impl ProgramView {
     /// The mouse shows which button a click chooses. It does not move the
     /// focus, which A and Enter choose.
     pub fn mouse_move(&mut self, at: (i32, i32)) {
-        self.hover = (0..self.labels().len()).find(|&i| self.button(i).contains(at));
+        self.hover = self.buttons().at(self.frame(), at);
     }
 
     pub fn click(&mut self, at: (i32, i32)) -> Option<DialogAnswer> {
-        (0..self.labels().len())
-            .find(|&i| self.button(i).contains(at))
-            .map(|i| self.choose(i))
+        self.buttons().at(self.frame(), at).map(|i| self.choose(i))
     }
 
     /// Left, Right and Tab move between the buttons, and Tab wraps from the
@@ -243,8 +241,7 @@ impl ProgramView {
             }
             _ => draw_lines(fb, font, f, &self.lines),
         }
-        let buttons = (self.labels().iter().enumerate()).map(|(i, l)| (*l, self.button(i)));
-        draw_buttons(fb, font, buttons, self.focus, self.hover);
+        self.buttons().draw(fb, font, f, self.focus, self.hover);
     }
 }
 
@@ -258,32 +255,6 @@ pub(crate) fn centered(size: (u32, u32), w: u32, h: u32) -> Rect {
         y: size.1.saturating_sub(h) / 2,
         w,
         h,
-    }
-}
-
-/// Button `i` of `n`, each `w` wide: they sit along the bottom of the
-/// window `f`, right-aligned.
-pub(crate) fn button_rect(f: Rect, w: u32, n: usize, i: usize) -> Rect {
-    let right = f.x + f.w - 2 * PAD;
-    let from_right = (n - i) as u32;
-    Rect {
-        x: right - from_right * w - (from_right - 1) * PAD,
-        y: f.y + f.h - 2 * PAD - LINE,
-        w,
-        h: LINE,
-    }
-}
-
-/// Returns the button that `key` moves the focus to from button `focus` of
-/// `n`, if it moves it. Left and Right stop at the ends, the same as the
-/// D-pad does in a DIALOG of SmileBASIC 4, and Tab wraps from the last to
-/// the first.
-pub(crate) fn moved_focus(focus: usize, n: usize, key: Keycode) -> Option<usize> {
-    match key {
-        Keycode::Left if n > 1 => Some(focus.saturating_sub(1)),
-        Keycode::Right if n > 1 => Some((focus + 1).min(n - 1)),
-        Keycode::Tab if n > 1 => Some((focus + 1) % n),
-        _ => None,
     }
 }
 
@@ -312,22 +283,6 @@ pub(crate) fn draw_lines(fb: &mut Framebuffer, font: &Font, f: Rect, lines: &[St
     for (i, line) in lines.iter().enumerate() {
         let y = line_y(f, i as u32) + (LINE - CHAR) / 2;
         draw_text(fb, font, f.x + 2 * PAD, y, line, TEXT);
-    }
-}
-
-/// The buttons, each a label and its place; `focus` is the one Enter
-/// chooses and `hover` the one under the mouse.
-pub(crate) fn draw_buttons<'a>(
-    fb: &mut Framebuffer,
-    font: &Font,
-    buttons: impl Iterator<Item = (&'a str, Rect)>,
-    focus: usize,
-    hover: Option<usize>,
-) {
-    for (i, (label, r)) in buttons.enumerate() {
-        focus_face(fb, r, i == focus, hover == Some(i));
-        let x = r.x + (r.w - text_width(label)) / 2;
-        draw_text(fb, font, x, r.y + 4, label, TEXT);
     }
 }
 
@@ -392,6 +347,11 @@ fn fitting_chars(chars: &[char], max: u32) -> usize {
 mod tests {
     use super::*;
 
+    /// The place of button `i`.
+    fn button(v: &ProgramView, i: usize) -> Rect {
+        v.buttons().place(v.frame(), i)
+    }
+
     fn dialog(kind: DialogKind) -> ProgramDialog {
         ProgramDialog {
             caption: "DIALOG".to_string(),
@@ -448,7 +408,7 @@ mod tests {
             let f = v.frame();
             assert!(f.x + f.w <= size.0 && f.y + f.h <= size.1, "{f:?}");
             for i in 0..v.labels().len() {
-                let b = v.button(i);
+                let b = button(&v, i);
                 assert!(b.x >= f.x + PAD && b.y + b.h <= f.y + f.h, "{b:?}");
             }
             assert!(f.x + 2 * PAD + v.field_width() <= f.x + f.w);
@@ -465,7 +425,7 @@ mod tests {
     #[test]
     fn choices_answer_by_index() {
         let mut v = ProgramView::new(&dialog(DialogKind::Choice(vec!["No", "Yes"])), (1280, 720));
-        let (no, yes) = (v.button(0), v.button(1));
+        let (no, yes) = (button(&v, 0), button(&v, 1));
         assert!(no.x + no.w < yes.x);
         assert_eq!(v.click(no.center()), Some(DialogAnswer::Choice(0)));
         assert_eq!(
@@ -523,7 +483,7 @@ mod tests {
     fn the_mouse_hovers_without_moving_the_focus() {
         let kind = DialogKind::Choice(vec!["No", "Yes"]);
         let mut v = ProgramView::new(&dialog(kind), (1280, 720));
-        v.mouse_move(v.button(0).center());
+        v.mouse_move(button(&v, 0).center());
         assert_eq!((v.hover, v.focus()), (Some(0), 1));
         v.mouse_move((0, 0));
         assert_eq!(v.hover, None);
@@ -544,7 +504,7 @@ mod tests {
             KeyResult::Answer(DialogAnswer::Name(Some("ABC".to_string())))
         );
         assert_eq!(
-            v.click(v.button(0).center()),
+            v.click(button(&v, 0).center()),
             Some(DialogAnswer::Name(None))
         );
     }
