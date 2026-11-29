@@ -73,6 +73,7 @@ pub fn compile(region: &Region, layout: &Layout) -> Result<Code, String> {
             func,
             need,
             views,
+            view_places,
             points,
         } = build(region, layout, isa)?;
         let mut ctx = cranelift_codegen::Context::for_function(func);
@@ -88,6 +89,7 @@ pub fn compile(region: &Region, layout: &Layout) -> Result<Code, String> {
             mem,
             need,
             views,
+            view_places,
             points,
         })
     })
@@ -189,6 +191,7 @@ struct Built {
     func: ir::Function,
     need: [usize; 2],
     views: usize,
+    view_places: Vec<Place>,
     points: Vec<(u32, u8)>,
 }
 
@@ -209,6 +212,7 @@ const CTX_OUT_BITS: i32 = (offset_of!(Ctx, out) + offset_of!(Number, bits)) as i
 const CTX_VIEWS: i32 = offset_of!(Ctx, views) as i32;
 const CTX_ENTRY: i32 = offset_of!(Ctx, entry) as i32;
 const CTX_DEPTH: i32 = offset_of!(Ctx, depth) as i32;
+const CTX_FILLS: i32 = offset_of!(Ctx, fills) as i32;
 
 /// The offsets of the tag and the payload of stack value `k` in the `Ctx`.
 /// `k` is below [`MOST_STACK`], which the callers check.
@@ -408,11 +412,18 @@ fn build(region: &Region, layout: &Layout, isa: &OwnedTargetIsa) -> Result<Built
     }
     g.b.seal_all_blocks();
     let (need, views) = (g.need, g.views.len());
+    let mut view_places = vec![Place { table: 0, index: 0 }; views];
+    for (&place, &slot) in &g.views {
+        if let Some(at) = view_places.get_mut(slot as usize) {
+            *at = place;
+        }
+    }
     g.b.finalize(isa.frontend_config());
     Ok(Built {
         func,
         need,
         views,
+        view_places,
         points,
     })
 }
@@ -1211,6 +1222,11 @@ impl Gen<'_, '_> {
         let filled = self.b.ins().load(types::I64, FLAGS, at.view, VIEW_FILLED);
         let done = self.b.ins().icmp_imm_s(IntCC::NotEqual, filled, 0);
         self.fail_if(done);
+        // Counted before the view is touched: a call that leaves the
+        // count at 0 has left every view as it found it.
+        let fills = self.b.ins().load(types::I32, FLAGS, self.ctx, CTX_FILLS);
+        let fills = self.b.ins().iadd_imm_s(fills, 1);
+        self.b.ins().store(FLAGS, fills, self.ctx, CTX_FILLS);
         let one = self.b.ins().iconst(types::I64, 1);
         self.b.ins().store(FLAGS, one, at.view, VIEW_FILLED);
         let ptr = types::I64;

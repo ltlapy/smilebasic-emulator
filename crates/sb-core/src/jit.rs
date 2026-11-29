@@ -98,6 +98,9 @@ const EARN_UNITS: u64 = 24;
 /// counts it, so a region that fills its views again after every call of
 /// a host command, for a few instructions of the program, is given up.
 const VIEW_UNITS: u64 = 10;
+/// The same for a view [`Native::enter`] fills before a call (an
+/// estimate: 25 instructions).
+const PREFILL_UNITS: u64 = 3;
 
 /// The number of times a loop's head runs before its loop is compiled.
 /// Compiling costs about a millisecond per entry on a handheld
@@ -213,9 +216,29 @@ struct Region {
     /// Whether it failed too often or earned too little, and is left to
     /// the interpreter.
     given_up: Cell<bool>,
-    /// The views of a call, [`j::Code::views`] of them, emptied before
-    /// each call.
-    views: RefCell<Box<[j::View]>>,
+    scratch: RefCell<Scratch>,
+}
+
+/// What a region's calls of native code work in, kept from call to call
+/// so that a call sets up only what changes.
+struct Scratch {
+    ctx: j::Ctx,
+    /// The views of a call, [`j::Code::views`] of them, empty when a
+    /// call starts.
+    views: Box<[j::View]>,
+    /// Whether a view may hold something: the last call filled one, or
+    /// they have not been emptied yet.
+    used: bool,
+}
+
+impl Scratch {
+    fn new(views: Box<[j::View]>) -> Scratch {
+        Scratch {
+            ctx: j::Ctx::new([std::ptr::null_mut(); 2], 0, 0, std::ptr::null_mut()),
+            views,
+            used: true,
+        }
+    }
 }
 
 /// Where [`FastOp::Native`] stands: a loop's head, or a resume point, an
@@ -241,6 +264,9 @@ struct Head {
     /// A live resume point's entry point in its loop's code, and the depth
     /// of the stack there ([`j::Code::point`]).
     point: Cell<(u32, u8)>,
+    /// The views that calls from here have filled, by their numbers:
+    /// [`Native::enter`] fills them before the next call from here.
+    prefill: Cell<u64>,
     /// Runs left before the loop is compiled; 0 once it has been, or has
     /// failed to.
     countdown: Cell<u32>,
@@ -436,51 +462,65 @@ impl Native {
             true => {
                 let (start, depth) = h.point.get();
                 let depth = usize::from(depth);
-                let taken = stack
-                    .len()
-                    .checked_sub(depth)
-                    .and_then(|at| stack.get(at..));
-                let numbers = |v: &[Value]| {
-                    v.iter()
-                        .all(|v| matches!(v, Value::Int(_) | Value::Real(_)))
-                };
-                if above(stack) != depth || depth > j::MOST_STACK || !taken.is_some_and(numbers) {
+                let mut numbers = depth <= j::MOST_STACK && depth <= stack.len();
+                if depth > 0 && numbers {
+                    numbers = above(stack) == depth;
+                    for v in stack.iter().rev().take(depth) {
+                        numbers &= matches!(v, Value::Int(_) | Value::Real(_));
+                    }
+                }
+                if !numbers {
                     return Entered::Interpret(&h.original);
                 }
                 (start, depth)
             }
         };
+        let Some(mut scratch) = empty_views(region) else {
+            return Entered::Interpret(&h.original);
+        };
+        let Scratch { ctx, views, used } = &mut *scratch;
+        // The views that calls from here used before are filled now, as
+        // the viewer would fill them at their first use, without its
+        // call from native code. Before the tables' pointers are taken:
+        // this reads the tables through `vars`.
+        let prefill = h.prefill.get();
+        let mut rest = prefill;
+        while rest != 0 {
+            let k = rest.trailing_zeros() as usize;
+            rest &= rest - 1;
+            let place = region.code.view_places().get(k);
+            let value = place.and_then(|p| vars.place(usize::from(p.table), p.index as usize));
+            if let (Some(view), Some(value)) = (views.get_mut(k), value) {
+                *view = j::View {
+                    filled: 1,
+                    ..helpers::describe(value)
+                };
+                *used = true;
+            }
+        }
         let [(globals, globals_len), (locals, locals_len)] = vars.native_tables();
         let need = region.code.need();
         if globals_len < need[0] || locals_len < need[1] {
             return Entered::Interpret(&h.original);
         }
-        let Some(mut views) = empty_views(region) else {
-            return Entered::Interpret(&h.original);
-        };
-        let mut ctx = j::Ctx::new(
-            [globals.cast(), locals.cast()],
-            pc as u64,
-            left,
-            views.as_mut_ptr(),
-        );
-        ctx.entry = start;
-        ctx.depth = depth as u32;
-        if depth > 0 {
-            let from = stack.len() - depth;
-            for (to, value) in ctx.stack.iter_mut().zip(stack.drain(from..)) {
-                *to = match value {
-                    Value::Int(n) => j::Number {
-                        tag: u32::from(INT_TAG),
-                        bits: n as i64 as u64,
-                    },
-                    Value::Real(x) => j::Number {
-                        tag: u32::from(REAL_TAG),
-                        bits: x.to_bits(),
-                    },
-                    _ => unreachable!("checked above to be numbers"),
-                };
-            }
+        ctx.tables = [globals.cast(), locals.cast()];
+        (ctx.pc, ctx.left) = (pc as u64, left);
+        ctx.views = views.as_mut_ptr();
+        (ctx.entry, ctx.depth, ctx.fills) = (start, depth as u32, 0);
+        // From the top down: the values are numbers, checked above, which
+        // need no dropping.
+        for to in ctx.stack.iter_mut().take(depth).rev() {
+            *to = match stack.pop() {
+                Some(Value::Int(n)) => j::Number {
+                    tag: u32::from(INT_TAG),
+                    bits: n as i64 as u64,
+                },
+                Some(Value::Real(x)) => j::Number {
+                    tag: u32::from(REAL_TAG),
+                    bits: x.to_bits(),
+                },
+                _ => unreachable!("checked above to be numbers"),
+            };
         }
         // SAFETY: the tables are the ones `vars` holds the only borrows of
         // for the duration of this call, and each has at least the places
@@ -488,8 +528,9 @@ impl Native {
         // `layout()` says, which the tests below check. The entry point is
         // one `Code::point` gave for this code, and the first `depth`
         // stack values are numbers, made just above. The views are as
-        // many as the code uses, empty, and borrowed here alone
-        // (`empty_views`). The viewer, `helpers::view`, fills a view from
+        // many as the code uses, each empty or filled just above by
+        // `helpers::describe` from the place it stands for, and borrowed
+        // here alone with the `Ctx` (`empty_views`). The viewer, `helpers::view`, fills a view from
         // the array's own `Vec`, which nothing can resize or drop during
         // the call: no entry with a native form touches an array but
         // through its elements, and a write over a place that holds one
@@ -497,29 +538,35 @@ impl Native {
         // helpers of `helpers`, which `lower_micro` and `shape` call with
         // the arguments each takes, and which catch panics, so nothing
         // unwinds through it.
-        let status = unsafe { helpers::run(&region.code, &mut ctx) };
-        drop(views);
-        if ctx.depth > 0 {
-            hand_over(&ctx, stack);
+        let status = unsafe { helpers::run(&region.code, ctx) };
+        // Native code counts a fill before it touches a view, so a call
+        // that counted none and did not fail has left them all empty.
+        *used |= ctx.fills > 0 || status != j::EXIT;
+        if ctx.fills > 0 {
+            let filled = views.iter().take(64).enumerate();
+            let filled = filled.filter(|(_, v)| v.filled != 0);
+            h.prefill
+                .set(filled.fold(prefill, |mask, (k, _)| mask | 1 << k));
         }
-        let (to, rest) = (ctx.pc as usize, ctx.left);
+        if ctx.depth > 0 {
+            hand_over(ctx, stack);
+        }
+        let (to, rest, fills) = (ctx.pc as usize, ctx.left, u64::from(ctx.fills));
+        drop(scratch);
         let runs = region.runs.get() + 1;
         let ran = left.saturating_sub(rest);
-        let units = region.units.get() + ran.saturating_sub(u64::from(ctx.fills) * VIEW_UNITS);
-        let failures = region.failures.get() + u64::from(status != j::EXIT);
+        // Most calls fill no view: no count of bits for them.
+        let views_cost = match (fills, prefill) {
+            (0, 0) => 0,
+            _ => fills * VIEW_UNITS + u64::from(prefill.count_ones()) * PREFILL_UNITS,
+        };
+        let units = region.units.get() + ran.saturating_sub(views_cost);
         region.runs.set(runs);
         region.units.set(units);
-        region.failures.set(failures);
-        if status != j::EXIT {
-            count_failure();
-        }
-        let failing = failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs;
-        // Looked at every [`EARN_AFTER`] calls: often enough, and no
-        // multiplication on the others.
-        let idle = runs.is_multiple_of(EARN_AFTER) && units < runs * table.earn;
-        if failing || idle {
-            give_up(region);
-            wake(table, h.of, false);
+        // The rules that give a region up are looked at when a call fails
+        // and every [`EARN_AFTER`] calls, not on each.
+        if status != j::EXIT || runs.is_multiple_of(EARN_AFTER) {
+            settle_up(table, h.of, region, status != j::EXIT);
         }
         match status {
             // Native code that ran nothing would be entered again
@@ -536,27 +583,34 @@ impl Native {
 /// Pushes the stack values native code left in `ctx`, bottom first: the
 /// numbers the interpreter's entries would have left on the stack up to
 /// the point where native code stopped.
+#[inline(always)]
 fn hand_over(ctx: &j::Ctx, stack: &mut Vec<Value>) {
-    let left = ctx.stack.iter().take(ctx.depth as usize);
-    stack.extend(left.map(|n| match n.tag {
-        t if t == u32::from(INT_TAG) => Value::Int(n.bits as i32),
-        t if t == u32::from(REAL_TAG) => Value::Real(f64::from_bits(n.bits)),
+    stack.reserve(ctx.depth as usize);
+    for n in ctx.stack.iter().take(ctx.depth as usize) {
         // Native code writes stack values with one of the two tags only
         // (sb_jit's `write_stack`); no program can make it write another.
-        tag => unreachable!("native code left a stack value with tag {tag}"),
-    }));
+        assert!(n.tag == u32::from(INT_TAG) || n.tag == u32::from(REAL_TAG));
+        stack.push(match n.tag == u32::from(INT_TAG) {
+            true => Value::Int(n.bits as i32),
+            false => Value::Real(f64::from_bits(n.bits)),
+        });
+    }
 }
 
-/// The views of a call of `region`, each emptied: `None` if they are
-/// borrowed already or fewer than its code uses, which leaves the region to
-/// the interpreter.
-fn empty_views(region: &Region) -> Option<std::cell::RefMut<'_, Box<[j::View]>>> {
-    let mut views = region.views.try_borrow_mut().ok()?;
-    if views.len() < region.code.views() {
+/// What a call of `region` works in, with every view empty: `None` if it
+/// is borrowed already or holds fewer views than the code uses, which
+/// leaves the region to the interpreter. The views are written again only
+/// if one may have been filled since they were last emptied.
+fn empty_views(region: &Region) -> Option<std::cell::RefMut<'_, Scratch>> {
+    let mut scratch = region.scratch.try_borrow_mut().ok()?;
+    if scratch.views.len() < region.code.views() {
         return None;
     }
-    views.fill(j::View::EMPTY);
-    Some(views)
+    if scratch.used {
+        scratch.views.fill(j::View::EMPTY);
+        scratch.used = false;
+    }
+    Some(scratch)
 }
 
 /// Sets whether the records of loop `number` are live: its head's and its
@@ -581,12 +635,26 @@ fn wake(table: &Table, number: u32, live: bool) {
     }
 }
 
-/// Counts a failure of a region in [`Stats`].
+/// Counts a call of loop `number`'s `region` that failed, if it did, and
+/// gives the region up if it now fails too often or has earned too
+/// little.
 #[cold]
-fn count_failure() {
-    let mut stats = stats();
-    stats.failures += 1;
-    STATS.with(|s| s.set(stats));
+#[inline(never)]
+fn settle_up(table: &Table, number: u32, region: &Region, failed: bool) {
+    let (runs, units) = (region.runs.get(), region.units.get());
+    let failures = region.failures.get() + u64::from(failed);
+    region.failures.set(failures);
+    if failed {
+        let mut stats = stats();
+        stats.failures += 1;
+        STATS.with(|s| s.set(stats));
+    }
+    let failing = failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs;
+    let idle = runs.is_multiple_of(EARN_AFTER) && units < runs * table.earn;
+    if failing || idle {
+        give_up(region);
+        wake(table, number, false);
+    }
 }
 
 /// Leaves `region` to the interpreter from now on, and counts it in
@@ -644,7 +712,7 @@ fn make<'a>(program: &Compiled, table: &Table, head: u32, h: &'a Head) -> Option
         failures: Cell::new(0),
         units: Cell::new(0),
         given_up: Cell::new(false),
-        views: RefCell::new(views),
+        scratch: RefCell::new(Scratch::new(views)),
     };
     // Only this call sets it, after `countdown` went to 0.
     h.code.set(region).ok()?;
@@ -742,6 +810,7 @@ pub(crate) fn attach(program: &mut Compiled) {
             natively: false,
             live: Cell::new(true),
             point: Cell::new((0, 0)),
+            prefill: Cell::new(0),
             countdown: Cell::new(hot),
             code: OnceCell::new(),
         });
@@ -795,6 +864,7 @@ pub(crate) fn attach(program: &mut Compiled) {
                 natively: false,
                 live: Cell::new(false),
                 point: Cell::new((0, 0)),
+                prefill: Cell::new(0),
                 countdown: Cell::new(0),
                 code: OnceCell::new(),
             });
@@ -2477,14 +2547,14 @@ mod tests {
             failures: Cell::new(0),
             units: Cell::new(0),
             given_up: Cell::new(false),
-            views: RefCell::new(views.into_boxed_slice()),
+            scratch: RefCell::new(Scratch::new(views.into_boxed_slice())),
         };
         assert!(empty_views(&region(Vec::new())).is_none());
         let r = region(vec![dirty; 2]);
-        let views = empty_views(&r).expect("enough views");
-        assert!(views.iter().all(|v| *v == j::View::EMPTY));
+        let scratch = empty_views(&r).expect("enough views");
+        assert!(scratch.views.iter().all(|v| *v == j::View::EMPTY));
         assert!(empty_views(&r).is_none(), "borrowed");
-        drop(views);
+        drop(scratch);
         assert!(empty_views(&r).is_some());
     }
 

@@ -75,6 +75,12 @@ mod checked {
             self.tables[var.table()].get(index..index.checked_add(n)?)
         }
 
+        /// The value in place `index` of table `table`, if there is one.
+        #[cfg(feature = "jit")]
+        pub(crate) fn place(&self, table: usize, index: usize) -> Option<&Value> {
+            self.tables.get(table)?.get(index)
+        }
+
         /// The start and length of both tables, for native code, which may
         /// use them while this borrow lasts.
         #[cfg(feature = "jit")]
@@ -197,6 +203,17 @@ mod unchecked {
             // SAFETY: `index..end` is within the table, checked just above,
             // and the pointer comes from a slice this view borrows for `'a`.
             Some(unsafe { std::slice::from_raw_parts(self.tables[table].add(index), n) })
+        }
+
+        /// The value in place `index` of table `table`, if there is one.
+        #[cfg(feature = "jit")]
+        pub(crate) fn place(&self, table: usize, index: usize) -> Option<&Value> {
+            if index >= *self.lens.get(table)? {
+                return None;
+            }
+            // SAFETY: `index` is within the table, checked just above, and
+            // the pointer comes from a slice this view borrows for `'a`.
+            Some(unsafe { &*self.tables[table].add(index) })
         }
 
         /// The start and length of both tables, for native code, which may

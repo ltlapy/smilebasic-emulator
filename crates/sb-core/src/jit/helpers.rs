@@ -79,17 +79,15 @@ fn guarded(body: impl FnOnce() -> bool) -> u32 {
 /// columns when it has two dimensions. Anything but an integer or real
 /// array, and an array borrowed elsewhere, gets a view every access misses,
 /// so that the interpreter does the work and raises the error.
-pub(super) extern "C" fn view(ctx: *mut j::Ctx, place: *const Value, view: *mut j::View) -> u32 {
+pub(super) extern "C" fn view(_ctx: *mut j::Ctx, place: *const Value, view: *mut j::View) -> u32 {
     guarded(|| {
-        // SAFETY: native code passes its own `Ctx`, which nothing else
-        // uses while the helper runs, the address of a place of the tables,
+        // SAFETY: native code passes the address of a place of the tables,
         // which `j::Code::need` bounds and `Native::enter` checked against
         // their lengths, and a view of the call's buffer, which `enter`
         // made at least `j::Code::views` long. The tables are borrowed for
         // the call by `run_fused`'s view, native code writes nothing while
         // the helper runs, and the view is used by nothing else.
-        let (ctx, place, view) = unsafe { (&mut *ctx, &*place, &mut *view) };
-        ctx.fills += 1;
+        let (place, view) = unsafe { (&*place, &mut *view) };
         *view = j::View {
             filled: view.filled,
             ..describe(place)
@@ -103,7 +101,7 @@ pub(super) extern "C" fn view(ctx: *mut j::Ctx, place: *const Value, view: *mut 
 /// `Vec` is neither resized nor dropped: within one call of native code,
 /// nothing can do either (docs/performance/jit-design.md, "Memory
 /// safety").
-fn describe(value: &Value) -> j::View {
+pub(super) fn describe(value: &Value) -> j::View {
     let Value::Array(a) = value else {
         return j::View::EMPTY;
     };

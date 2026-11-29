@@ -350,8 +350,9 @@ pub struct Ctx {
     pub entry: u32,
     pub depth: u32,
     pub stack: [Number; MOST_STACK],
-    /// For the caller's viewer to count the views it fills in a call. The
-    /// code does not touch it.
+    /// The code adds 1 each time it is about to fill a view, before it
+    /// writes to the view or calls the viewer. While it is 0, every view
+    /// is as it was when the call started.
     pub fills: u32,
 }
 
@@ -394,6 +395,8 @@ pub struct Code {
     mem: exec::Mem,
     need: [usize; 2],
     views: usize,
+    /// The place whose array each view describes, in the views' order.
+    view_places: Vec<Place>,
     /// The address and depth of each entry point, in order.
     points: Vec<(u32, u8)>,
 }
@@ -408,6 +411,12 @@ impl Code {
     /// Returns the number of [`View`]s the code uses.
     pub fn views(&self) -> usize {
         self.views
+    }
+
+    /// Returns the place whose array each of the [`Code::views`] views
+    /// describes, in their order in [`Ctx::views`].
+    pub fn view_places(&self) -> &[Place] {
+        &self.view_places
     }
 
     /// Returns the entry point at address `pc`, if the code has one, and
@@ -436,9 +445,11 @@ impl Code {
     /// call passes, returns a `u32`, does not unwind, and is safe to call
     /// with them: it may read and write `ctx` and the places it is given.
     ///
-    /// `ctx.views` must point to at least `views()` [`View`]s, each equal
-    /// to [`View::EMPTY`], valid to read and write and used by nothing but
-    /// the code and the viewer until this returns.
+    /// `ctx.views` must point to at least `views()` [`View`]s, valid to
+    /// read and write and used by nothing but the code and the viewer
+    /// until this returns. Each must equal [`View::EMPTY`], or be what the
+    /// viewer would make of the place [`Code::view_places`] names for it,
+    /// with `filled` set: valid as the viewer's views must be.
     /// `ctx.stack` must hold a number, with the tag of an integer or a
     /// real, in each of the first `depth` places that [`Code::point`]
     /// gives for `ctx.entry`.
