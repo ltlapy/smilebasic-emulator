@@ -18,6 +18,7 @@ mod gpu_golden;
 mod gpu_project;
 mod grp_view;
 mod help;
+mod home;
 mod index;
 mod inputs;
 mod keyhint;
@@ -67,6 +68,7 @@ use events::Taken;
 use file_dialogs::{FilePicker, SaveDialog};
 use grp_view::PageTexture;
 use help::HelpViewer;
+use home::Home;
 use index::IndexPanel;
 use inputs::Inputs;
 use keyhint::KeyHint;
@@ -568,13 +570,13 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         let notice = Dialog::notice("Recovered programs", lines, (display_w, display_h));
         screens.dialog = Some((notice, Asking::Notice));
     }
-    // Where the manager was when Run left it, for the return to it.
-    let mut home_memory = Memory::default();
+    let mut home = Home {
+        projects: Memory::default(),
+        list: simple_ui::Memory::default(),
+        ran: restart,
+    };
     screens.welcome = (simple_ui && !machine.rt.settings.simple_ui_welcome_shown)
         .then(|| Welcome::new((display_w, display_h)));
-    // Where the list was left, and the program it ran last, for Restart.
-    let mut list_memory = simple_ui::Memory::default();
-    let mut ran_from_list = restart;
     // The debugger's panel below the editor, and the help or the index
     // beside it.
     let mut debugger = Debugger::default();
@@ -924,7 +926,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         // anything below takes the end.
         if let Some(open) = &mut screens.package {
             let outcome = open.follow(machine, (display_w, display_h), simple_ui);
-            events::package_outcome(outcome, &mut screens, &mut ran_from_list, &mut toasts);
+            events::package_outcome(outcome, &mut screens, &mut home.ran, &mut toasts);
         }
         // The program that Projects ran has ended: back to Projects. If the
         // manager was opened some other way, a wait for a button ends.
@@ -938,7 +940,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             screens.manager = Some(ProjectManager::reopen(
                 &machine.rt.storage,
                 size,
-                &home_memory,
+                &home.projects,
             ));
         }
         // The Simple UI rests in the game list, never in DIRECT mode or
@@ -954,7 +956,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 && !screens.package_isolated()
             {
                 let size = (display_w, display_h);
-                screens.game_list = Some(GameList::new(&machine.rt.storage, size, &list_memory));
+                screens.game_list = Some(GameList::new(&machine.rt.storage, size, &home.list));
             }
         }
         // The editor shows in its own window while it is open, if that
@@ -1410,7 +1412,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 &event,
                 &mut inputs,
                 &mut screens,
-                (simple_ui, ran_from_list.is_some()),
+                (simple_ui, home.ran.is_some()),
                 cx!(),
             ) {
                 continue;
@@ -1419,7 +1421,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             // `screens::Kind`, offered in three groups.
             match screens.taking(Group::First) {
                 Some(Kind::PauseMenu) => {
-                    let (memory, ran) = (&list_memory, &ran_from_list);
+                    let (memory, ran) = (&home.list, &home.ran);
                     events::pause_menu(event, &mut screens, memory, ran, cx!());
                     continue;
                 }
@@ -1457,11 +1459,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                             }
                             let (storage, size) = (&machine.rt.storage, (display_w, display_h));
                             if simple_ui {
-                                screens.game_list =
-                                    Some(GameList::new(storage, size, &list_memory));
+                                screens.game_list = Some(GameList::new(storage, size, &home.list));
                             } else {
                                 screens.manager =
-                                    Some(ProjectManager::reopen(storage, size, &home_memory));
+                                    Some(ProjectManager::reopen(storage, size, &home.projects));
                             }
                         }
                         continue;
@@ -1523,7 +1524,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             }
             match screens.taking(Group::OverProgram) {
                 Some(Kind::Dialog) => {
-                    let list = &mut ran_from_list;
+                    let list = &mut home.ran;
                     if events::dialog(&event, &mut screens, list, cx!(), to_display) == Taken::Quit
                     {
                         break 'running;
@@ -1535,7 +1536,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                     continue;
                 }
                 Some(Kind::Package) => {
-                    let ran = &mut ran_from_list;
+                    let ran = &mut home.ran;
                     events::package(&event, &mut screens, ran, cx!(), to_display);
                     continue;
                 }
@@ -1590,14 +1591,14 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             }
             match screens.taking(Group::Last) {
                 Some(Kind::GameList) => {
-                    let (memory, ran) = (&mut list_memory, &mut ran_from_list);
+                    let (memory, ran) = (&mut home.list, &mut home.ran);
                     events::game_list(&event, &mut screens, memory, ran, cx!());
                     // Nothing else goes past it, because typing would reach
                     // DIRECT mode under it.
                     continue;
                 }
                 Some(Kind::Manager) => {
-                    let memory = &mut home_memory;
+                    let memory = &mut home.projects;
                     events::manager(&event, &mut screens, memory, choosers!(), cx!(), to_display);
                     continue;
                 }
