@@ -292,8 +292,8 @@ pub fn menu_scale(display: FRect, display_w: u32, out: (u32, u32)) -> f32 {
 }
 
 /// The main window's editor, laid out the same as in the editor's own
-/// window (see [`crate::editor::editor_layout`]). Its frame, the area, fills the
-/// window from its top left corner, and each of its pixels is a square of
+/// window (see [`crate::editor::editor_layout`]). Its frame, the area, fills
+/// the window from its top left corner, and each of its pixels is a square of
 /// `zoom` by `zoom` window pixels, where `zoom` is a whole number, so the
 /// dot fonts stay sharp.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

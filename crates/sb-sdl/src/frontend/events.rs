@@ -1,8 +1,9 @@
 //! The handling of an event by each of the emulator's own screens. The
-//! frontend's loop gives an event to the screen that is open, in the
-//! order of [`crate::frontend::screens::Kind`]: the pause menu first, then a dialog,
-//! and so on down to the program. A screen that takes the event ends its
-//! handling.
+//! frontend's loop gives an event to the screen that is open, in the order
+//! of [`crate::frontend::screens::Kind`]: the pause menu first, then a
+//! dialog, and so on down to the program. A screen that takes the event
+//! ends its handling. [`before`] has what an event does before the screens
+//! get it, and [`below`] what one that none of them took does.
 
 pub mod actions;
 pub mod before;

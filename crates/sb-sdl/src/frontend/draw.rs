@@ -178,8 +178,9 @@ impl Ui<'_> {
 }
 
 /// Shows where the focus has just moved: a yellow line on the edge of the
-/// rectangle that `place` gives (see [`crate::frontend::placement::border_place`]),
-/// one pixel outside and two inside, then a dark band two pixels wide.
+/// rectangle that `place` gives (see
+/// [`crate::frontend::placement::border_place`]), one pixel outside and two
+/// inside, then a dark band two pixels wide.
 /// Both are drawn at `alpha`, so that they fade out together.
 pub fn focus_border(
     canvas: &mut Canvas<Window>,
