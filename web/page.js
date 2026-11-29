@@ -332,7 +332,17 @@ async function load() {
       got += value.length;
       if (total) progress.value = got / total;
     }
-    Module.wasmBinary = await new Blob(chunks).arrayBuffer();
+    // The page compiles the file itself to let go of it afterwards: Emscripten
+    // keeps a file it is handed for as long as the page lives.
+    let file = await new Blob(chunks.splice(0)).arrayBuffer();
+    Module.instantiateWasm = (imports, started) => {
+      WebAssembly.instantiate(file, imports).then(
+        made => started(made.instance, made.module),
+        error => stopped('The emulator could not be started: ' + error.message),
+      );
+      file = null;
+      return {};
+    };
     progress.removeAttribute('value');
     const script = document.createElement('script');
     script.src = 'smilebasic.js';

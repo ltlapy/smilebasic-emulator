@@ -25,10 +25,12 @@ PAGE = ("index.html", "files.js", "pad.js", "page.js")
 BUILT = ("smilebasic.js", "smilebasic.wasm")
 
 LINK_ARGS = (
-    # The bundled fonts alone are larger than Emscripten's 16 MiB.
-    "-sINITIAL_MEMORY=256MB",
+    # What the emulator holds once DIRECT mode shows, so that it starts without growing. A
+    # program that fills the graphic pages and its own memory takes it to about 330 MiB.
+    "-sINITIAL_MEMORY=192MB",
     "-sALLOW_MEMORY_GROWTH=1",
-    "-sMAXIMUM_MEMORY=4GB",
+    # A phone's browser closes a page that takes much more.
+    "-sMAXIMUM_MEMORY=1GB",
     # The parser needs the 1 MiB that Windows gives a main thread; Emscripten gives 64 KiB.
     "-sSTACK_SIZE=1MB",
     "-sMAX_WEBGL_VERSION=2",
@@ -40,7 +42,8 @@ LINK_ARGS = (
     "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$Browser",
     # web/files.js keeps the data folder in IndexedDB.
     "-lidbfs.js",
-    "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV,addRunDependency,removeRunDependency,ccall",
+    # HEAPU8 is there to measure the memory: Module.HEAPU8.length.
+    "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV,HEAPU8,addRunDependency,removeRunDependency,ccall",
     # What web/page.js calls: crates/sb-sdl/src/web.rs.
     "-sEXPORTED_FUNCTIONS=_main,_sb_web_picked,_sb_web_canceled,_sb_web_settings,_sb_web_package",
 )
