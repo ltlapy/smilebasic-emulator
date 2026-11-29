@@ -175,8 +175,8 @@ pub(crate) const CARRIED_STICK: f64 = 0.3;
 pub const BENCH_KEYBOARD: u32 = u32::MAX;
 
 /// The presses or releases of an event for the program, for
-/// [`sb_runtime::commands::input::Input::tap`]: a key, and the controller button it
-/// presses; or a controller's button.
+/// [`sb_runtime::commands::input::Input::tap`]: a key, and the controller
+/// button it presses; or a controller's button.
 pub type Taps = [Option<(Tap, bool)>; 2];
 
 /// ZL and ZR's triggers, and their bits in BUTTON's value.
@@ -415,10 +415,11 @@ impl Controls {
     }
 
     /// The presses and releases of `event` for the program, which
-    /// [`sb_runtime::commands::input::Input::tap`] keeps for the next frame in case
-    /// what is held then misses them. Called after [`Controls::event`], for
-    /// events the system gave. `keys_press_buttons` means the keyboard
-    /// presses controller 1's buttons too.
+    /// [`sb_runtime::commands::input::Input::tap`] keeps for the next frame
+    /// in case what is held then misses them. Called after
+    /// [`Controls::event`], for events the system gave.
+    /// `keys_press_buttons` means the keyboard presses controller 1's
+    /// buttons too.
     pub fn taps(&mut self, event: &Event, keys_press_buttons: bool) -> Taps {
         let (Event::GamepadButtonDown { which, .. }
         | Event::GamepadButtonUp { which, .. }

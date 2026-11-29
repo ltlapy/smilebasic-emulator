@@ -2,8 +2,8 @@
 //! the `GDEFFONT` page holds the glyph images.
 //!
 //! Both files come from the user's own copy of SmileBASIC 4 (see
-//! [`crate::storage::resources`]); nothing from them is part of this repository.
-//! Without them, [`Font::fallback`] draws the 8-pixel font with
+//! [`crate::storage::resources`]); nothing from them is part of this
+//! repository. Without them, [`Font::fallback`] draws the 8-pixel font with
 //! GalmuriMono7 and the 16-pixel one with the set of bundled 16-pixel
 //! glyphs the settings pick ([`BundledSet`]): by default M PLUS 1p Bold,
 //! the face SmileBASIC 4's own 16-pixel font is drawn from, then Noto Sans

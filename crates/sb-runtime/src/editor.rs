@@ -3,8 +3,8 @@
 //! name at the bottom, and long lines either scrolled or wrapped. Text is
 //! selected with Shift and the cursor keys or by dragging the mouse.
 //!
-//! The code is colored by [`crate::editor::syntax`] in the settings' palette, in
-//! the 8- or 16-pixel font at one of three sizes.
+//! The code is colored by [`crate::editor::syntax`] in the settings'
+//! palette, in the 8- or 16-pixel font at one of three sizes.
 
 pub mod complete;
 mod draw;
