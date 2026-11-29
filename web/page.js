@@ -297,6 +297,19 @@ function wireBar() {
   };
   if (touch) {
     document.body.classList.add('touch');
+    // Safari zooms on two taps and opens a menu on a long press whatever the
+    // style sheet says, outside the form fields.
+    document.addEventListener('contextmenu', event => event.preventDefault());
+    document.addEventListener('dblclick', event => event.preventDefault());
+    for (const type of ['gesturestart', 'gesturechange']) {
+      document.addEventListener(type, event => event.preventDefault());
+    }
+    let lifted = 0;
+    document.addEventListener('touchend', event => {
+      if (event.target.closest('button, input')) return;
+      if (event.timeStamp - lifted < 350) event.preventDefault();
+      lifted = event.timeStamp;
+    }, { passive: false });
     sbPad.wire(document.getElementById('pad'));
     document.getElementById('pad-menu').onclick = () => document.body.classList.toggle('menu');
   }
