@@ -8,14 +8,13 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{ArrayData, Value};
 
+use crate::args::{checking, give, illegal, no_form, one, opt_int, put_ints, put_reals};
 use crate::graphics::anim::{self, Anim, MAX_KEYS, Mode, Target, Track};
 use crate::graphics::collision::{Body, Collision, Search};
 use crate::graphics::sprites::{
     DEFS, Key, MAX_ENTRIES, MAX_KEY, SPRITES, Sprite, SpriteDef, Vars, WithDefs, entry_bytes,
 };
-use crate::runtime::{
-    Runtime, checking, command::Command, give, illegal, no_form, one, opt_int, put_ints, put_reals,
-};
+use crate::runtime::{Runtime, command::Command};
 use sb_core::memory;
 
 fn int(v: &Value) -> Result<i32> {

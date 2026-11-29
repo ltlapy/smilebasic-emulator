@@ -11,9 +11,10 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Array, ElemType, Value};
 
+use crate::args::no_form;
 use crate::commands::input::{in_range, ints, out_of_range, reals};
 use crate::graphics::sprites::SPRITES;
-use crate::runtime::{Runtime, command::Command, no_form};
+use crate::runtime::{Runtime, command::Command};
 
 /// The number of frames that each of VIBRATE's patterns 1 to 62 lasts,
 /// measured on SmileBASIC 4.4.9 (TTEST24) as the frames until

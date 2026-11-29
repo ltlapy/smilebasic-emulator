@@ -8,9 +8,10 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Value, new_str};
 
+use crate::args::{checking, give, many, no_form, one, put_ints};
 use crate::font::FontSize;
 use crate::graphics::text::USER_CHARS;
-use crate::runtime::{Runtime, checking, command::Command, give, many, no_form, one, put_ints};
+use crate::runtime::{Runtime, command::Command};
 use crate::speed::Meter;
 
 /// RND's series 0 to 7.

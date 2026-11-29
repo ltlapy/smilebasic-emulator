@@ -8,11 +8,12 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
+use crate::args::{checking, no_form, screen_id, with_screen};
 use crate::commands::grp::{array_colors, numeric_array, store_ints};
 use crate::commands::sp::{VarsOf, anim_id, var_value, with_var_key};
 use crate::graphics::anim::{Anim, Mode, Target, Track};
 use crate::graphics::text::{Cell, CellRect, TextScreen};
-use crate::runtime::{Runtime, checking, command::Command, no_form, screen_id, with_screen};
+use crate::runtime::{Runtime, command::Command};
 
 fn int(v: &Value) -> Result<i32> {
     v.to_int()

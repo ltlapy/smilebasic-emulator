@@ -4,7 +4,7 @@
 
 use sb_core::error::{Error, ErrorKind};
 
-use super::no_form;
+use crate::args::no_form;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {

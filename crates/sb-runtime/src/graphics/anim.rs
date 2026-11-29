@@ -4,7 +4,7 @@
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
-use crate::runtime::checking;
+use crate::args::checking;
 
 /// The maximum number of keyframes in one animation.
 pub const MAX_KEYS: usize = 32;

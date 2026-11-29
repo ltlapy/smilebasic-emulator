@@ -7,10 +7,9 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Value, new_str};
 
+use crate::args::{checking, give, no_form, one, opt_int, put_ints, put_reals};
 use crate::keys::{self, codes};
-use crate::runtime::{
-    Runtime, checking, command::Command, give, no_form, one, opt_int, put_ints, put_reals,
-};
+use crate::runtime::{Runtime, command::Command};
 
 /// Controllers 1 to 4; controller 0 combines them.
 pub const PADS: usize = 4;

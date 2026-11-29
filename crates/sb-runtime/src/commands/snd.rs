@@ -11,7 +11,8 @@ use sb_core::bytecode::{Literal, Want};
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Array, ArrayRef, ElemType, Value};
 
-use crate::runtime::{Runtime, checking, command::Command, illegal, no_form};
+use crate::args::{checking, illegal, no_form};
+use crate::runtime::{Runtime, command::Command};
 use crate::sound::beep::{BeepSound, HANDLES};
 use crate::sound::mml::{self, Song};
 use crate::sound::pcm::{FULL, Source};

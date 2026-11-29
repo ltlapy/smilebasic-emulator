@@ -2,6 +2,7 @@
 //! the virtual file system. Frontends only consume the finished frame and
 //! audio buffers.
 
+mod args;
 pub mod commands;
 pub mod editor;
 pub mod error_lines;

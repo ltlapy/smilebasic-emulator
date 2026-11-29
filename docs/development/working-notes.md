@@ -168,8 +168,9 @@ debugger, the parsing of DIRECT mode's commands and the sub interpreter's
 side), `sub.rs` (the sub interpreter), `settings.rs`, `speed.rs` (the
 console's speed; `speed/consoles.rs` holds the costs measured on each),
 `keys.rs` (the codes of keys that are not characters, as INKEY$ returns
-them and as they wait in the key buffers) and `error_lines.rs`, and these
-folders. A folder is a module: `graphics.rs`
+them and as they wait in the key buffers), `args.rs` (what all commands
+use to check their arguments and give their values) and `error_lines.rs`,
+and these folders. A folder is a module: `graphics.rs`
 beside `graphics/` lists its files.
 
 | Folder | What it holds |

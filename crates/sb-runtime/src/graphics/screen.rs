@@ -7,14 +7,13 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
+use crate::args::{checking, no_form, opt_int, screen_id, with_screen};
 use crate::graphics::Clip;
 use crate::graphics::compose::{Affine, Compose, LAYERS};
 use crate::graphics::filter::Filter as LayerFilter;
 use crate::graphics::sprites::single;
 use crate::graphics::text::CONSOLE;
-use crate::runtime::{
-    Runtime, checking, command::Command, no_form, opt_int, screen_id, with_screen,
-};
+use crate::runtime::{Runtime, command::Command};
 
 /// XSCREEN: the screen's resolution and how it is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -13,10 +13,11 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Array, ArrayData, Value, new_str};
 
+use crate::args::{checking, no_form, opt_int};
 use crate::commands::files::str_arg;
 use crate::commands::input::in_range;
 use crate::graphics::image::{self, Image};
-use crate::runtime::{Request, Runtime, checking, command::Command, no_form, opt_int};
+use crate::runtime::{Request, Runtime, command::Command};
 use crate::storage;
 use crate::storage::confirm::{Ask, FileAction, project_label};
 use crate::storage::sbfile;

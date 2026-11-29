@@ -23,8 +23,9 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
+use crate::args::{checking, no_form, opt_int, slot_arg};
 use crate::editor::LineShift;
-use crate::runtime::{Runtime, checking, command::Command, no_form, opt_int, slot_arg};
+use crate::runtime::{Runtime, command::Command};
 
 /// The slot PRGEDIT chose and its current line, from 0.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

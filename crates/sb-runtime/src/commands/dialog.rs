@@ -7,8 +7,9 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
+use crate::args::{checking, illegal, opt_int};
 use crate::commands::input::{A, ANY_ID, B, Input, LANY_ID, LEFT, RANY_ID, RIGHT};
-use crate::runtime::{Runtime, checking, command::Command, illegal, opt_int};
+use crate::runtime::{Runtime, command::Command};
 use crate::storage;
 
 const TEXT_CHARS: usize = 256;

@@ -6,10 +6,11 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{ArrayData, ArrayRef, Value};
 
+use crate::args::{checking, illegal, many, no_form, one, opt_int};
 use crate::font::FontSize;
 use crate::graphics::text::CONSOLE;
 use crate::graphics::{Blend, Clip, GRP_SIZE, PAGES};
-use crate::runtime::{Runtime, checking, command::Command, illegal, many, no_form, one, opt_int};
+use crate::runtime::{Runtime, command::Command};
 
 /// The first `N` arguments as integers, in order; the first that is not
 /// one fails. They come in an array because a list of a few numbers would
