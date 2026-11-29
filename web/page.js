@@ -2,11 +2,17 @@
 // buttons, and says so when the emulator has stopped.
 'use strict';
 
-// Add ?software to the address to draw with SDL's software renderer.
-const software = new URLSearchParams(location.search).has('software');
+// Add ?software to the address to draw with SDL's software renderer, and
+// ?touch or ?desktop to choose the page for a touch screen or not, whatever
+// the device is.
+const query = new URLSearchParams(location.search);
+const software = query.has('software');
+const touch = query.has('touch') || (!query.has('desktop') && matchMedia('(pointer: coarse)').matches);
 
 var Module = {
   canvas: document.getElementById('canvas'),
+  // The Simple UI needs no keyboard or mouse.
+  arguments: touch ? ['--simple-ui'] : [],
   preRun: [
     module => { if (software) module.ENV.SDL_RENDER_DRIVER = 'software'; },
     module => sbFiles.mount(module),
@@ -193,10 +199,23 @@ function wireBar() {
     if (confirm('Restart the emulator? A program that is not saved is lost.')) restart();
   };
   document.getElementById('cover-restart').onclick = restart;
-  document.getElementById('fullscreen').onclick = () => {
+  const fullscreen = document.getElementById('fullscreen');
+  // The whole page on a touch screen, to keep the controller.
+  const whole = touch ? document.documentElement : Module.canvas;
+  fullscreen.hidden = !whole.requestFullscreen;
+  fullscreen.onclick = () => {
     if (document.fullscreenElement) document.exitFullscreen();
-    else Module.canvas.requestFullscreen();
+    else whole.requestFullscreen();
   };
+  document.getElementById('pause-menu').onclick = () => {
+    press('F8', 119);
+    document.body.classList.remove('menu');
+  };
+  if (touch) {
+    document.body.classList.add('touch');
+    sbPad.wire(document.getElementById('pad'));
+    document.getElementById('pad-menu').onclick = () => document.body.classList.toggle('menu');
+  }
   // SDL sizes the canvas's pixels when the window's size changes, and a
   // canvas that goes fullscreen or fills the window changes size without
   // that.
@@ -213,7 +232,7 @@ function wireBar() {
     localStorage.setItem('sb-fill', on ? '1' : '');
     setFill(on);
   };
-  setFill(localStorage.getItem('sb-fill') === '1');
+  setFill(!touch && localStorage.getItem('sb-fill') === '1');
   // The bar stays up while the Files panel hangs from it.
   const panel = document.getElementById('files-panel');
   new MutationObserver(() => {
@@ -250,6 +269,7 @@ async function load() {
   }
 }
 
+if (touch) sbPad.install();
 wireBar();
 Module.canvas.focus();
 load();

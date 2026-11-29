@@ -1,11 +1,11 @@
 <!doctype html>
 <html lang="en">
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no, viewport-fit=cover">
 <title>SmileBASIC emulator</title>
 <style>
   /* Gray around the screen, to tell it from the page. */
-  html, body { margin: 0; height: 100%; background: #555; overflow: hidden; }
+  html, body { margin: 0; height: 100%; background: #555; overflow: hidden; overscroll-behavior: none; }
   body {
     display: flex; flex-direction: column; height: 100dvh;
     font: 14px/1.4 system-ui, sans-serif; color: #eee;
@@ -42,6 +42,57 @@
     transform: translateY(calc(100% - 6px)); opacity: 0; transition: transform 0.15s, opacity 0.15s;
   }
   body.fill #bar:hover, body.fill #bar.held { transform: none; opacity: 1; }
+  /* On a touch screen: the screen fills the window, or its top when the
+     window is upright, with a controller drawn over or under it. The bar
+     shows when the menu button asks. */
+  body.touch { background: #000; }
+  body.touch canvas { width: 100% !important; height: 100% !important; aspect-ratio: auto; }
+  body.touch #bar { position: fixed; left: 0; right: 0; bottom: 0; z-index: 4; display: none; }
+  body.touch.menu #bar { display: flex; }
+  body.touch #bar [data-key], body.touch #settings, body.touch #fill, #pause-menu { display: none; }
+  body.touch #pause-menu { display: inline-block; }
+  #pad { display: none; }
+  body.touch #pad {
+    display: block; position: fixed; inset: 0; z-index: 3; pointer-events: none;
+    --u: min(12.5vmin, 56px); color: #fff; font-weight: 600;
+    user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  }
+  #pad > * { position: absolute; pointer-events: auto; touch-action: none; }
+  #pad .key, #pad-face > *, #pad-stick, #pad-cross {
+    display: flex; align-items: center; justify-content: center;
+    background: #fff3; border: 1px solid #fff6; box-sizing: border-box;
+  }
+  #pad .key { top: calc(var(--u) * 0.3); width: calc(var(--u) * 1.5); height: calc(var(--u) * 0.9); border-radius: calc(var(--u) * 0.3); }
+  #pad .down, #pad-face > .down { background: #fff9; }
+  #pad-cross {
+    left: calc(var(--u) * 0.5); bottom: calc(var(--u) * 0.4); width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6);
+    border-radius: 50%; background:
+      linear-gradient(#fff6, #fff6) center / 34% 100% no-repeat,
+      linear-gradient(#fff6, #fff6) center / 100% 34% no-repeat, #fff2;
+  }
+  #pad-stick {
+    left: calc(var(--u) * 0.7); bottom: calc(var(--u) * 3.15); width: calc(var(--u) * 2.2); height: calc(var(--u) * 2.2);
+    border-radius: 50%;
+  }
+  #pad-stick > div { width: 50%; height: 50%; border-radius: 50%; background: #fff8; pointer-events: none; }
+  #pad-face { right: calc(var(--u) * 0.5); bottom: calc(var(--u) * 0.5); width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.2); pointer-events: none; }
+  #pad-face > * { position: absolute; width: 36%; height: 36%; border-radius: 50%; pointer-events: auto; touch-action: none; }
+  #pad-face > [data-button=X] { left: 32%; top: 0; }
+  #pad-face > [data-button=B] { left: 32%; bottom: 0; }
+  #pad-face > [data-button=Y] { left: 0; top: 32%; }
+  #pad-face > [data-button=A] { right: 0; top: 32%; }
+  /* ZL - menu + ZR in the top row, L and R under ZL and ZR. */
+  #pad [data-button=ZL], #pad [data-button=L] { left: calc(var(--u) * 0.5); }
+  #pad [data-button=ZR], #pad [data-button=R] { right: calc(var(--u) * 0.5); }
+  #pad [data-button=L], #pad [data-button=R] { top: calc(var(--u) * 1.4); }
+  #pad [data-button='-'], #pad [data-button='+'], #pad #pad-menu { width: var(--u); }
+  #pad [data-button='-'] { left: calc(50% - var(--u) * 1.65); }
+  #pad #pad-menu { left: calc(50% - var(--u) * 0.5); }
+  #pad [data-button='+'] { left: calc(50% + var(--u) * 0.65); }
+  @media (orientation: portrait) {
+    body.touch #stage { flex: none; height: calc(100vw * 9 / 16); }
+    body.touch #pad { top: calc(100vw * 9 / 16); }
+  }
   #files-panel {
     display: none; position: fixed; bottom: 38px; right: 8px; z-index: 2;
     padding: 10px; width: 260px; background: #222; border: 1px solid #666; border-radius: 4px;
@@ -89,7 +140,25 @@
     </div>
   </div>
 </div>
+<div id="pad">
+  <div class="key" data-button="ZL">ZL</div>
+  <div class="key" data-button="-">&minus;</div>
+  <div class="key" id="pad-menu">&#9776;</div>
+  <div class="key" data-button="+">+</div>
+  <div class="key" data-button="ZR">ZR</div>
+  <div class="key" data-button="L">L</div>
+  <div class="key" data-button="R">R</div>
+  <div id="pad-stick"><div></div></div>
+  <div id="pad-cross"></div>
+  <div id="pad-face">
+    <div data-button="X">X</div>
+    <div data-button="Y">Y</div>
+    <div data-button="A">A</div>
+    <div data-button="B">B</div>
+  </div>
+</div>
 <div id="bar">
+  <button type="button" id="pause-menu">Pause menu</button>
   <button type="button" data-key="F5" data-code="116" title="F5">Run</button>
   <button type="button" data-key="Pause" data-code="19" title="Pause">Stop</button>
   <button type="button" data-key="F12" data-code="123" title="F12">Projects</button>
@@ -110,5 +179,6 @@
     adds its files and restarts the emulator.</p>
 </div>
 <script src="files.js"></script>
+<script src="pad.js"></script>
 <script src="page.js"></script>
 </html>

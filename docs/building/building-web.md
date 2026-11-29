@@ -3,8 +3,8 @@
 This builds `smilebasic` as WebAssembly with Emscripten. The result is a folder of five
 files that any web server can serve, and that runs in a desktop or phone browser.
 
-The build is new. Drawing, the keyboard, DIRECT mode and the files below are checked in
-Chromium; sound, gamepads, touch and phone browsers are not yet.
+The build is new. Drawing, the keyboard, DIRECT mode, the files and the touch controller
+below are checked in Chromium on a PC; sound, gamepads and phones themselves are not yet.
 
 ## Install
 
@@ -50,6 +50,23 @@ uses no threads.
   blocked ([frame-thread.md](../development/frame-thread.md)) do not run. The JIT is off.
 - **Add `?software` to the address** to draw with SDL's software renderer in place of
   WebGL.
+
+## Touch screens
+
+On a device whose pointer is a finger, the page starts the emulator with the Simple UI,
+which needs no keyboard, and draws a controller: a stick, the + Control Pad, A B X Y, L, R,
+ZL, ZR, + and -. The page adds it to the browser's list of gamepads, so the emulator reads
+it as any controller, and a real one works beside it.
+
+- Held sideways, the screen fills the window and the controller lies over its sides. Held
+  upright, the screen is at the top and the controller under it.
+- The button between - and + shows the bar, which then has Pause menu (F8) in place of the
+  desktop's buttons. Fullscreen takes the whole page there, to keep the controller.
+- There is no keyboard on the screen yet: a program that asks for typed text needs a
+  connected keyboard.
+
+Add `?touch` to the address to get this page on a PC, or `?desktop` to get the other on a
+touch device.
 
 ## Files
 
