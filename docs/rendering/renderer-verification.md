@@ -124,7 +124,7 @@ Ties at a multiple of 90 degrees, for a sample point exactly between texels:
 | On a composed layer the cursor has no coverage, so it adds | `LineCursor::composed` | C: TEST56 part 1, `E0F0FF` |
 | Only DIRECT mode's line selects (`LineEdit::selects`), drawn inverted in the console's color, staying after Enter | `LineEdit::draw`, `finish` | C that INPUT does not: TEST56. U: the look, and LINPUT's |
 | Text animations: as for sprites | `impl Animated for TextScreen` | C: pitfalls; TEST47 (R7) |
-| TBLEND 1 is additive, as for sprites | `graphics/screen.rs` | C: manual (TBLEND); arithmetic as R1 |
+| TBLEND 1 is additive, as for sprites | `commands/screen.rs` | C: manual (TBLEND); arithmetic as R1 |
 
 ### Priorities and Z order
 
@@ -140,14 +140,14 @@ Ties at a multiple of 90 degrees, for a sample point exactly between texels:
 | Rule | Where | Status |
 |---|---|---|
 | `LCLIP` corners inclusive | `Clip` | C: pitfalls; TEST50 part 2 at XSCREEN sample 2: grows to whole fine pixels, `[2a, 2b+1]` |
-| `LMATRIX layer,hx,hy` moves the layer by minus the home point | `graphics/screen.rs` | C: pitfalls |
-| The 2D LMATRIX form: `Affine::place(pos, home, rot, scale)` like a sprite: scale, then turn clockwise, x and y outside; after the element's own placement | `graphics/screen.rs` | C (R11): pitfalls; TEST53 part 1 |
+| `LMATRIX layer,hx,hy` moves the layer by minus the home point | `commands/screen.rs` | C: pitfalls |
+| The 2D LMATRIX form: `Affine::place(pos, home, rot, scale)` like a sprite: scale, then turn clockwise, x and y outside; after the element's own placement | `commands/screen.rs` | C (R11): pitfalls; TEST53 part 1 |
 | 4x4 LMATRIX: `(x,y,0,1)` to clip space, X right, Y up, column-major, perspective divide | `compose::homography` | C: pitfalls; TTEST26, TTEST27 |
 | Sprites and text screens on a 4x4 layer show whole, also off-screen parts | `project_image`, `scene::flat_area` | C: pitfalls; TTEST36 (text bounded: [differences.md](../using/differences.md)) |
 | 4x4: a sprite's Z is not used; shown where W > 0 and Z/W is from -1 to 1 | `compose::project`, `project_image` | C (R12): pitfalls; TEST53 part 2 |
 | 4x4: sampled without smoothing | `compose::project` | C (R12): pitfalls; TEST53 part 2 |
 | LCLIP on a 4x4 layer is in frame pixels, after projection, inclusive, Y from the top | `project(..., clip)` | C (R13): pitfalls; TEST53 part 3 |
-| Errors for a bad 16-element array | `graphics/screen.rs` | U, not rendering (skip) |
+| Errors for a bad 16-element array | `commands/screen.rs` | U, not rendering (skip) |
 
 ### Filters
 

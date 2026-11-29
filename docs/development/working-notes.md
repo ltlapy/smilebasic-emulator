@@ -162,7 +162,8 @@ In the commit or the hand-over, say what you checked and what you did not.
 ### sb-runtime
 
 `crates/sb-runtime/src` has `runtime.rs` (the `Host` that programs run
-against; `runtime/` holds the command table and the editors' frame),
+against; `runtime/` holds the command table, the editors' frame and the
+asking of the questions before file operations),
 `machine.rs` (DIRECT mode, the slots and the frame; `machine/` holds the
 debugger, the parsing of DIRECT mode's commands and the sub interpreter's
 side), `sub.rs` (the sub interpreter), `settings.rs`, `speed.rs` (the

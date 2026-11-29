@@ -2,6 +2,7 @@
 //! and sound.
 
 pub(crate) mod command;
+mod confirm;
 mod editors;
 
 use std::cell::Cell;
