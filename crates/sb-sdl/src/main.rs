@@ -1371,6 +1371,18 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             paused,
         );
         let (run_began, ran) = (frames.began, frames.took);
+        // A program's console may be laid out so that the error printed on
+        // it runs off the screen. The emulator shows it too: for as long as
+        // it waits for a press, or long enough to read.
+        while let Some((error, _)) = machine.take_program_error() {
+            match machine.home_waiting() {
+                true => toasts.hold(error.to_string()),
+                false => toasts.push_long(error.to_string()),
+            }
+        }
+        if !machine.home_waiting() {
+            toasts.release();
+        }
         {
             let shown = !pacing::hidden(canvas.window()) && !bench.occluded();
             let iteration = frames.iteration(machine, !paused && shown);

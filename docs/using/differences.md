@@ -714,6 +714,10 @@ For a subprogram's screen, see `FADE` under
 - Error messages add detail in parentheses, such as which argument was out of
   range. It comes after SmileBASIC 4's own naming of the command, as in
   `Wrong number of arguments in 1:28(LOADV) (TXT in the command form)`.
+- An error that stops a program also shows in a notice at the bottom of the
+  window, since a program may lay its console out so that the message runs off
+  the screen. The notice stays for a few seconds, or, where the emulator waits
+  for a press before it returns to Projects or the game list, until that press.
 - File > Settings > General > "Japanese explanation under errors" prints the
   Japanese line SmileBASIC 4's Japanese edition shows under each error message,
   in the English edition too.

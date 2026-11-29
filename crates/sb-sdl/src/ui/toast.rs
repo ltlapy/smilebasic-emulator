@@ -13,6 +13,8 @@ use crate::windows::program_dialog::wrap;
 
 /// About 2.5 seconds at 60 frames per second.
 const SHOW_FRAMES: u32 = 150;
+/// About 8 seconds: for a notice that takes reading, such as an error.
+const LONG_FRAMES: u32 = 480;
 const MAX_SHOWN: usize = 6;
 /// Notices kept beyond those shown, for the "+N more" count.
 const KEPT: usize = 256;
@@ -39,15 +41,35 @@ impl Toast {
 pub struct Toasts {
     /// Oldest first.
     items: VecDeque<Toast>,
+    /// A notice that stays, under the others, until it is released.
+    held: Option<String>,
 }
 
 impl Toasts {
     pub fn push(&mut self, text: String) {
+        self.push_for(text, SHOW_FRAMES);
+    }
+
+    /// A notice that stays long enough to read a few lines.
+    pub fn push_long(&mut self, text: String) {
+        self.push_for(text, LONG_FRAMES);
+    }
+
+    /// Shows `text` until [`Toasts::release`], in place of one held before.
+    pub fn hold(&mut self, text: String) {
+        self.held = Some(text);
+    }
+
+    pub fn release(&mut self) {
+        self.held = None;
+    }
+
+    fn push_for(&mut self, text: String, frames: u32) {
         if let Some(last) = self.items.back_mut()
             && last.text == text
         {
             last.count += 1;
-            last.frames_left = SHOW_FRAMES;
+            last.frames_left = frames;
             return;
         }
         if self.items.len() == KEPT {
@@ -56,7 +78,7 @@ impl Toasts {
         self.items.push_back(Toast {
             text,
             count: 1,
-            frames_left: SHOW_FRAMES,
+            frames_left: frames,
         });
     }
 
@@ -70,7 +92,7 @@ impl Toasts {
 
     #[cfg(test)]
     pub fn visible(&self) -> bool {
-        !self.items.is_empty()
+        !self.items.is_empty() || self.held.is_some()
     }
 
     /// The lines to show, top to bottom.
@@ -81,6 +103,7 @@ impl Toasts {
             lines.push(format!("+{hidden} more"));
         }
         lines.extend(self.items.iter().skip(hidden).map(Toast::label));
+        lines.extend(self.held.clone());
         lines
     }
 
@@ -148,6 +171,25 @@ mod tests {
         assert!(t.visible());
         t.tick();
         assert!(!t.visible());
+    }
+
+    #[test]
+    fn a_held_notice_stays_under_the_others_until_released() {
+        let mut t = Toasts::default();
+        t.hold("Out of range in 0:1(GPSET:1)".into());
+        t.push("Saving A".into());
+        assert_eq!(t.lines(), ["Saving A", "Out of range in 0:1(GPSET:1)"]);
+        for _ in 0..LONG_FRAMES {
+            t.tick();
+        }
+        assert_eq!(t.lines(), ["Out of range in 0:1(GPSET:1)"]);
+        t.release();
+        assert!(!t.visible());
+        t.push_long("Stack overflow".into());
+        for _ in 0..LONG_FRAMES - 1 {
+            t.tick();
+        }
+        assert!(t.visible());
     }
 
     /// The Simple UI can be 320x240: a long notice wraps, and none
