@@ -20,8 +20,8 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 
 use crate::{
-    BinOp, Body, Code, Cond, Ctx, Dest, Entry, Layout, Operand, Place, Region, SUPPORTED, Step,
-    UnOp, exec,
+    Arg, BinOp, Body, Code, Cond, Ctx, Dest, Entry, HELPER_OK, Layout, Number, Operand, Place,
+    Region, SUPPORTED, Step, UnOp, exec,
 };
 
 thread_local! {
@@ -124,6 +124,9 @@ enum Known {
 struct Gen<'f, 'c> {
     b: FunctionBuilder<'f>,
     layout: &'c Layout,
+    /// The pointer to the [`Ctx`], and the calling convention of helpers.
+    ctx: Value,
+    call_conv: CallConv,
     tables: [Value; 2],
     left: Variable,
     blocks: HashMap<u32, Block>,
@@ -156,6 +159,8 @@ const CTX_TABLES: [i32; 2] = [
 ];
 const CTX_PC: i32 = offset_of!(Ctx, pc) as i32;
 const CTX_LEFT: i32 = offset_of!(Ctx, left) as i32;
+const CTX_OUT_TAG: i32 = (offset_of!(Ctx, out) + offset_of!(Number, tag)) as i32;
+const CTX_OUT_BITS: i32 = (offset_of!(Ctx, out) + offset_of!(Number, bits)) as i32;
 
 fn build(
     region: &Region,
@@ -169,7 +174,8 @@ fn build(
     if ptr != types::I64 {
         return Err("64-bit targets only".into());
     }
-    let mut sig = Signature::new(CallConv::triple_default(isa.triple()));
+    let call_conv = CallConv::triple_default(isa.triple());
+    let mut sig = Signature::new(call_conv);
     sig.params.push(AbiParam::new(ptr));
     sig.returns.push(AbiParam::new(types::I32));
     let mut func = ir::Function::with_name_signature(UserFuncName::default(), sig);
@@ -206,6 +212,8 @@ fn build(
     let mut g = Gen {
         b,
         layout,
+        ctx,
+        call_conv,
         tables,
         left,
         blocks,
@@ -358,6 +366,12 @@ impl Gen<'_, '_> {
             .ok_or("place too far")?;
         self.need[table] = self.need[table].max(index + 1);
         Ok((self.tables[table], offset))
+    }
+
+    /// The address of a place as a pointer, from [`Gen::place`].
+    fn address(&mut self, p: Place) -> Result<Value, String> {
+        let (base, at) = self.place(p)?;
+        Ok(self.b.ins().iadd_imm_s(base, i64::from(at)))
     }
 
     fn read(&mut self, op: Operand) -> Result<Val, String> {
@@ -810,8 +824,107 @@ impl Gen<'_, '_> {
                 self.b.switch_to_block(on);
             }
             Step::Commit { to, charged } => self.restart = Restart { pc: to, charged },
+            Step::Call { helper, args, to } => self.call(helper, &args, to)?,
         }
         Ok(())
+    }
+
+    /// A number's tag as an `i32` and its payload as an `i64`, the form of
+    /// [`Arg::Number`]. Only for a value checked by [`Gen::expect_number`].
+    fn number_words(&mut self, v: Val) -> (Value, Value) {
+        let l = *self.layout;
+        match v {
+            Val::Int(x) => (
+                self.b.ins().iconst(types::I32, i64::from(l.int_tag)),
+                self.b.ins().sextend(types::I64, x),
+            ),
+            Val::Real(x) => (
+                self.b.ins().iconst(types::I32, i64::from(l.real_tag)),
+                self.b.ins().bitcast(types::I64, MemFlagsData::new(), x),
+            ),
+            Val::Dyn { tag, int, real, .. } => {
+                let is = self.is_tag(tag, l.int_tag);
+                let wide = self.b.ins().sextend(types::I64, int);
+                let bits = self.b.ins().bitcast(types::I64, MemFlagsData::new(), real);
+                let tag = self.b.ins().uextend(types::I32, tag);
+                (tag, self.b.ins().select(is, wide, bits))
+            }
+        }
+    }
+
+    /// Calls a helper, fails unless it returns [`HELPER_OK`], and writes
+    /// the number it gave back to `to`. Everything that can fail but the
+    /// helper is checked before the call, so that a helper that does its
+    /// work is the last thing to happen.
+    fn call(
+        &mut self,
+        helper: usize,
+        args: &[Option<Arg>],
+        to: Option<Dest>,
+    ) -> Result<(), String> {
+        let ptr = types::I64;
+        if let Some(Dest::Place(p)) = to {
+            self.fail_if_heap(p)?;
+        }
+        let mut sig = Signature::new(self.call_conv);
+        sig.params.push(AbiParam::new(ptr));
+        let mut values = vec![self.ctx];
+        for arg in args.iter().map_while(|a| *a) {
+            match arg {
+                Arg::Address(p) => {
+                    values.push(self.address(p)?);
+                    sig.params.push(AbiParam::new(ptr));
+                }
+                Arg::Number(op) => {
+                    let v = self.read(op)?;
+                    let v = self.expect_number(v);
+                    let (tag, bits) = self.number_words(v);
+                    values.extend([tag, bits]);
+                    sig.params.push(AbiParam::new(types::I32));
+                    sig.params.push(AbiParam::new(types::I64));
+                }
+            }
+        }
+        sig.returns.push(AbiParam::new(types::I32));
+        let sig = self.b.import_signature(sig);
+        let address = i64::try_from(helper).map_err(|e| e.to_string())?;
+        let callee = self.b.ins().iconst(ptr, address);
+        let call = self.b.ins().call_indirect(sig, callee, &values);
+        let status = self.b.inst_results(call)[0];
+        let failed = (self.b.ins()).icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_OK));
+        self.fail_if(failed);
+        let Some(to) = to else {
+            return Ok(());
+        };
+        // Only a number's tag is taken, checked in full: a place must never
+        // get the tag of a string or an array. A helper that keeps its
+        // contract never fails here.
+        let l = *self.layout;
+        let tag = self.b.ins().load(types::I32, FLAGS, self.ctx, CTX_OUT_TAG);
+        let int = self
+            .b
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, i64::from(l.int_tag));
+        let real = self
+            .b
+            .ins()
+            .icmp_imm_s(IntCC::Equal, tag, i64::from(l.real_tag));
+        let either = self.b.ins().bor(int, real);
+        self.fail_unless(either);
+        let bits = self.b.ins().load(types::I64, FLAGS, self.ctx, CTX_OUT_BITS);
+        let v = Val::Dyn {
+            tag: self.b.ins().ireduce(types::I8, tag),
+            int: self.b.ins().ireduce(types::I32, bits),
+            real: self.b.ins().bitcast(types::F64, MemFlagsData::new(), bits),
+            numeric: true,
+        };
+        match to {
+            Dest::Hidden(k) => {
+                self.hidden.insert(k, v);
+                Ok(())
+            }
+            Dest::Place(p) => self.store(p, v),
+        }
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -858,5 +971,250 @@ impl Gen<'_, '_> {
         let (no, no_args) = self.target(exit);
         self.b.ins().brif(more, yes, &yes_args, no, &no_args);
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    use super::*;
+    use crate::{EXIT, FAIL, MOST_ARGS};
+
+    /// A value laid out the way a caller might: a tag, an `i32` at 4 and
+    /// an `f64` at 8.
+    #[repr(C)]
+    #[derive(Clone, Copy, Debug, Default)]
+    struct Slot {
+        tag: u8,
+        int: i32,
+        real: f64,
+    }
+
+    const LAYOUT: Layout = Layout {
+        size: 16,
+        int_tag: 1,
+        real_tag: 2,
+        first_heap_tag: 3,
+        int_offset: 4,
+        real_offset: 8,
+    };
+
+    fn int(n: i32) -> Slot {
+        Slot {
+            tag: 1,
+            int: n,
+            real: 0.0,
+        }
+    }
+
+    fn real(x: f64) -> Slot {
+        Slot {
+            tag: 2,
+            int: 0,
+            real: x,
+        }
+    }
+
+    fn at(index: u32) -> Place {
+        Place { table: 0, index }
+    }
+
+    fn args(list: &[Arg]) -> [Option<Arg>; MOST_ARGS] {
+        let mut all = [None; MOST_ARGS];
+        for (to, arg) in all.iter_mut().zip(list) {
+            *to = Some(*arg);
+        }
+        all
+    }
+
+    /// Runs one entry of `steps` (address 0, cost 4, then 100) on `table`
+    /// with a budget of 10: the status, `pc` and the budget left.
+    fn run(steps: Vec<Step>, table: &mut [Slot]) -> (u32, u64, u64) {
+        let region = Region {
+            entries: vec![Entry {
+                pc: 0,
+                len: 4,
+                body: Body::Steps { steps, next: 100 },
+            }],
+        };
+        let code = compile(&region, &LAYOUT).expect("compiles");
+        assert!(code.need()[0] <= table.len());
+        let mut ctx = Ctx {
+            tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
+            pc: 0,
+            left: 10,
+            out: Number::default(),
+        };
+        // SAFETY: test only: the table holds every place the code names,
+        // laid out as LAYOUT says, and the helpers below take what the
+        // calls pass.
+        let status = unsafe { code.run(&mut ctx) };
+        (status, ctx.pc, ctx.left)
+    }
+
+    /// Calls of [`counted`], which only one test makes.
+    static CALLS: AtomicU32 = AtomicU32::new(0);
+
+    /// The integer at `place` plus the number given, as a real.
+    extern "C" fn add(ctx: *mut Ctx, place: *const Slot, tag: u32, bits: u64) -> u32 {
+        // SAFETY: test only: native code passes its `Ctx` and a place of
+        // the table, both valid for the call.
+        let (ctx, place) = unsafe { (&mut *ctx, &*place) };
+        let x = match tag {
+            1 => f64::from(bits as i32),
+            2 => f64::from_bits(bits),
+            _ => return 7,
+        };
+        ctx.out = Number {
+            tag: 2,
+            bits: (f64::from(place.int) + x).to_bits(),
+        };
+        HELPER_OK
+    }
+
+    /// Gives back the number it is given, unchanged.
+    extern "C" fn echo(ctx: *mut Ctx, tag: u32, bits: u64) -> u32 {
+        // SAFETY: test only, as in `add`.
+        unsafe { (*ctx).out = Number { tag, bits } };
+        HELPER_OK
+    }
+
+    /// [`echo`], counted.
+    extern "C" fn counted(ctx: *mut Ctx, tag: u32, bits: u64) -> u32 {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        echo(ctx, tag, bits)
+    }
+
+    /// Declines whatever it is given.
+    extern "C" fn decline(_ctx: *mut Ctx) -> u32 {
+        1
+    }
+
+    /// Gives back the tag of something that is not a number.
+    extern "C" fn not_a_number(ctx: *mut Ctx) -> u32 {
+        // SAFETY: test only, as in `add`.
+        unsafe { (*ctx).out = Number { tag: 3, bits: 0 } };
+        HELPER_OK
+    }
+
+    fn call(helper: usize, list: &[Arg], to: Option<Dest>) -> Step {
+        Step::Call {
+            helper,
+            args: args(list),
+            to,
+        }
+    }
+
+    /// The fields of `Ctx` native code reads and writes are where
+    /// `offset_of!` says, and the helper's arguments and result go through
+    /// them: a place's address, a number of each kind from a place and
+    /// carried in the step, and the result written to a place and to a
+    /// hidden value.
+    #[test]
+    fn helpers_get_their_arguments_and_give_back_a_number() {
+        if !SUPPORTED {
+            return;
+        }
+        assert_eq!(CTX_PC as usize, 16);
+        assert_eq!(CTX_LEFT as usize, 24);
+        assert_eq!(CTX_OUT_TAG as usize, 32);
+        assert_eq!(CTX_OUT_BITS as usize, 40);
+        assert_eq!(size_of::<Ctx>(), 48);
+        let add = add as extern "C" fn(*mut Ctx, *const Slot, u32, u64) -> u32 as usize;
+        let echo = echo as extern "C" fn(*mut Ctx, u32, u64) -> u32 as usize;
+        for (b, want) in [
+            (Operand::Place(at(1)), 7.5),
+            (Operand::Int(-3), 2.0),
+            (Operand::Real(0.25), 5.25),
+        ] {
+            let mut table = [int(5), real(2.5), int(0)];
+            let steps = vec![call(
+                add,
+                &[Arg::Address(at(0)), Arg::Number(b)],
+                Some(Dest::Place(at(2))),
+            )];
+            assert_eq!(run(steps, &mut table), (EXIT, 100, 6), "{b:?}");
+            assert_eq!((table[2].tag, table[2].real), (2, want), "{b:?}");
+        }
+        // Through a hidden value, and every kind of number unchanged.
+        for v in [
+            int(i32::MIN),
+            int(-1),
+            real(-0.0),
+            real(f64::NAN),
+            real(1e300),
+        ] {
+            let mut table = [v, int(9)];
+            let steps = vec![
+                call(
+                    echo,
+                    &[Arg::Number(Operand::Place(at(0)))],
+                    Some(Dest::Hidden(0)),
+                ),
+                Step::Move {
+                    from: Operand::Hidden(0),
+                    to: Dest::Place(at(1)),
+                },
+            ];
+            assert_eq!(run(steps, &mut table), (EXIT, 100, 6), "{v:?}");
+            let got = table[1];
+            match v.tag {
+                1 => assert_eq!((got.tag, got.int), (1, v.int)),
+                _ => assert_eq!((got.tag, got.real.to_bits()), (2, v.real.to_bits())),
+            }
+        }
+    }
+
+    /// A status other than OK, a result that is not a number, an argument
+    /// that is not a number and a destination that holds a string each
+    /// fail at the last commit, and nothing is written. The last two fail
+    /// before the call.
+    #[test]
+    fn helpers_that_decline_or_misbehave_fail_the_region() {
+        if !SUPPORTED {
+            return;
+        }
+        let decline = decline as extern "C" fn(*mut Ctx) -> u32 as usize;
+        let not_a_number = not_a_number as extern "C" fn(*mut Ctx) -> u32 as usize;
+        let echo = counted as extern "C" fn(*mut Ctx, u32, u64) -> u32 as usize;
+        let commit = Step::Commit { to: 2, charged: 1 };
+        let heap = Slot {
+            tag: 3,
+            int: 0,
+            real: 0.0,
+        };
+        let cases = [
+            (call(decline, &[], None), [int(1), int(2)], true),
+            (
+                call(not_a_number, &[], Some(Dest::Place(at(1)))),
+                [int(1), int(2)],
+                true,
+            ),
+            (
+                call(echo, &[Arg::Number(Operand::Place(at(0)))], None),
+                [heap, int(2)],
+                false,
+            ),
+            (
+                call(
+                    echo,
+                    &[Arg::Number(Operand::Int(4))],
+                    Some(Dest::Place(at(1))),
+                ),
+                [int(1), heap],
+                false,
+            ),
+        ];
+        for (step, table, called) in cases {
+            let mut table = table;
+            let before = CALLS.load(Ordering::Relaxed);
+            let steps = vec![commit, step];
+            assert_eq!(run(steps, &mut table), (FAIL, 2, 9), "{step:?}");
+            assert_eq!(table[1].int, 2 * i32::from(table[1].tag == 1), "{step:?}");
+            if !called {
+                assert_eq!(CALLS.load(Ordering::Relaxed), before, "{step:?}");
+            }
+        }
     }
 }

@@ -300,6 +300,7 @@ impl Native {
             tables: [globals.cast(), locals.cast()],
             pc: pc as u64,
             left,
+            out: j::Number::default(),
         };
         // SAFETY: the tables are the ones `vars` holds the only borrows of
         // for the duration of this call, and each has at least the places
@@ -1111,6 +1112,7 @@ mod tests {
             tables: [table.as_mut_ptr().cast(), empty.as_mut_ptr().cast()],
             pc: 0,
             left: 10,
+            out: j::Number::default(),
         };
         // SAFETY: test only: the table holds every place the steps name.
         let status = unsafe { code.run(&mut ctx) };
@@ -1194,6 +1196,7 @@ mod tests {
                                 tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
                                 pc: 0,
                                 left: 10,
+                                out: j::Number::default(),
                             };
                             // SAFETY: test only, as in `run_entry`.
                             let status = unsafe { code.run(&mut ctx) };
@@ -1260,6 +1263,7 @@ mod tests {
             tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
             pc: 0,
             left: 10,
+            out: j::Number::default(),
         };
         // SAFETY: test only: the table holds every place the code names,
         // checked above, and it names none of the other table.

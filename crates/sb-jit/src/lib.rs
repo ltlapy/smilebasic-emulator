@@ -19,15 +19,21 @@
 //!   from, the same values the interpreter's own fused code would give.
 //!
 //! Native code reads and writes only places below [`Code::need`] of each
-//! table, and calls nothing. The caller must hand it tables at least that
-//! long, and nothing else may use them while the code runs.
+//! table. The caller must hand it tables at least that long, and nothing
+//! else may use them while the code runs.
+//!
+//! The only calls it makes are the [`Step::Call`]s of its region: to
+//! helpers the caller names by address, which take a pointer to the
+//! [`Ctx`], the addresses of places and numbers, and return a status. A
+//! status other than [`HELPER_OK`] fails the region. A result is read back
+//! from [`Ctx::out`], and only a number is taken. The addresses are
+//! constants in the code, which has no relocations.
 //!
 //! PROTOTYPE LIMITS, each needed by the full version:
 //! - executable memory on Linux only ([`exec`]); macOS needs `MAP_JIT` and
 //!   `pthread_jit_write_protect_np`, Windows `VirtualAlloc`/`VirtualProtect`;
 //! - one mapping per region, never shared, freed with the program;
-//! - no calls out of native code (DEF calls, builtins, host commands and
-//!   array elements end the region instead);
+//! - at most [`MOST_ARGS`] arguments per call;
 //! - x86-64 and aarch64 only, which Cranelift's backends cover.
 
 mod codegen;
@@ -119,6 +125,21 @@ pub enum UnOp {
     Truthy,
 }
 
+/// An argument of a [`Step::Call`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Arg {
+    /// The address of a place, as a pointer: the helper reads the value
+    /// there in the caller's own layout.
+    Address(Place),
+    /// A number, as two arguments: its tag as a `u32` and its payload as a
+    /// `u64`, an integer sign-extended or a real's bits. A value that is
+    /// not a number fails before the call.
+    Number(Operand),
+}
+
+/// The most arguments of a call, besides the [`Ctx`].
+pub const MOST_ARGS: usize = 4;
+
 /// What a jump tests.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cond {
@@ -168,6 +189,16 @@ pub enum Step {
         to: u32,
         charged: u32,
     },
+    /// A call of the `extern "C"` function at address `helper`, with a
+    /// pointer to the [`Ctx`] and then `args` up to the first `None`,
+    /// returning a `u32` status. Any status but [`HELPER_OK`] fails. With
+    /// `to`, the number the helper wrote to [`Ctx::out`] goes there; a tag
+    /// that is not a number's fails.
+    Call {
+        helper: usize,
+        args: [Option<Arg>; MOST_ARGS],
+        to: Option<Dest>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -204,14 +235,28 @@ pub struct Region {
 }
 
 /// The input and output of native code. `tables` point to the two tables,
-/// `pc` is where it stopped, `left` the budget left.
+/// `pc` is where it stopped, `left` the budget left, and `out` holds what a
+/// helper gives back.
 #[repr(C)]
 #[derive(Debug)]
 pub struct Ctx {
     pub tables: [*mut u8; 2],
     pub pc: u64,
     pub left: u64,
+    pub out: Number,
 }
+
+/// A number in the form of [`Arg::Number`]: a tag of the [`Layout`] and the
+/// payload, an integer sign-extended or a real's bits.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Number {
+    pub tag: u32,
+    pub bits: u64,
+}
+
+/// The status of a helper that did its work.
+pub const HELPER_OK: u32 = 0;
 
 /// [`Code::run`]'s result when it stopped before an entry it does not run.
 pub const EXIT: u32 = 0;
@@ -242,12 +287,16 @@ impl Code {
     ///
     /// `ctx.tables[t]` must point to at least `need()[t]` values laid out
     /// as the [`Layout`] the code was compiled with said, valid to read and
-    /// write and used by nothing else until this returns.
+    /// write and used by nothing else until this returns, but by the
+    /// helpers. The `helper` of each [`Step::Call`] of the region must be
+    /// the address of an `extern "C"` function that takes the arguments the
+    /// call passes, returns a `u32`, does not unwind, and is safe to call
+    /// with them: it may read and write `ctx` and the places it is given.
     pub unsafe fn run(&self, ctx: &mut Ctx) -> u32 {
         // SAFETY: the memory holds a function compiled for this machine's
         // C calling convention with this signature (`codegen::compile`), and
         // it stays mapped while `self` lives. The caller must vouch for the
-        // memory the function touches, as above.
+        // memory the function touches and the helpers it calls, as above.
         unsafe { (self.mem.entry())(ctx) }
     }
 }
