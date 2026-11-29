@@ -125,7 +125,8 @@
   #files-panel.open { display: block; }
   #files-panel button { display: block; width: 100%; margin-bottom: 6px; padding: 4px 10px; }
   #files-panel p { margin: 6px 0 0; color: #bbb; }
-  #files-status:empty { display: none; }
+  #files-status:empty, #files-link-text:empty, #files-link[hidden] { display: none; }
+  #files-link { margin: 6px 0; padding-top: 6px; border-top: 1px solid #555; }
   #cover {
     position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;
     gap: 12px; align-items: center; justify-content: center; text-align: center;
@@ -201,6 +202,10 @@
   <button id="files-restore" type="button">Load a .zip file</button>
   <input id="files-input" type="file" accept=".zip,application/zip" hidden>
   <p id="files-status"></p>
+  <div id="files-link" hidden>
+    <p id="files-link-text"></p>
+    <button id="files-link-replace" type="button">Use the link's resources (restarts)</button>
+  </div>
   <p>Projects and settings stay in this browser. A .zip holds the
     <code>projects</code> and <code>resources</code> folders; loading one
     adds its files and restarts the emulator.</p>

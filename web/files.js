@@ -13,19 +13,21 @@ const sbFiles = (() => {
 
   // Mounts IndexedDB at the data folder's parent and holds main() back
   // until its files are read. Writes go back to IndexedDB by themselves.
+  // The promise it returns is kept once the files are there.
   function mount(module) {
     const { FS, IDBFS } = module;
     FS.mkdirTree(MOUNT);
     FS.mount(IDBFS, { autoPersist: true }, MOUNT);
     module.addRunDependency('sb-files');
-    FS.syncfs(true, error => {
-      if (error) console.warn('stored files could not be read:', error);
-      module.removeRunDependency('sb-files');
-    });
     // A tab that is closed may not get to finish a write it has queued.
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') FS.syncfs(false, () => {});
     });
+    return new Promise(resolve => FS.syncfs(true, error => {
+      if (error) console.warn('stored files could not be read:', error);
+      resolve();
+      module.removeRunDependency('sb-files');
+    }));
   }
 
   function store(FS) {
@@ -223,6 +225,52 @@ const sbFiles = (() => {
     return { written, skipped };
   }
 
+  const RESOURCES = DATA + '/resources';
+
+  // Whether the data folder holds any resource: imported from SmileBASIC 4,
+  // loaded from a backup, or taken from a link before.
+  function hasResources(FS) {
+    return FS.analyzePath(RESOURCES).exists && collect(FS, RESOURCES, '', []).length > 0;
+  }
+
+  function empty(FS, path) {
+    for (const name of FS.readdir(path)) {
+      if (name === '.' || name === '..') continue;
+      const full = path + '/' + name;
+      if (FS.isDir(FS.stat(full).mode)) {
+        empty(FS, full);
+        FS.rmdir(full);
+      } else {
+        FS.unlink(full);
+      }
+    }
+  }
+
+  // Puts the resources of a .zip in place of the data folder's, and stores
+  // them: the files of its `resources` folder, or, in a .zip without one,
+  // all of its files. Nothing else in the data folder is touched. Returns
+  // how many files were written.
+  async function replaceResources(module, buffer, limit) {
+    const { FS } = module;
+    const named = [];
+    for (const { name, data } of await unzip(buffer, limit)) {
+      const parts = plainParts(name);
+      if (!parts) continue;
+      if (parts[0] === 'smilebasic-emulator') parts.shift();
+      named.push({ parts, data });
+    }
+    const inFolder = named.filter(file => file.parts[0] === 'resources' && file.parts.length > 1);
+    const files = inFolder.length ? inFolder.map(file => ({ ...file, parts: file.parts.slice(1) })) : named;
+    if (files.length === 0) throw new Error('The .zip file has no resources.');
+    if (FS.analyzePath(RESOURCES).exists) empty(FS, RESOURCES);
+    for (const { parts, data } of files) {
+      FS.mkdirTree([RESOURCES, ...parts.slice(0, -1)].join('/'));
+      FS.writeFile([RESOURCES, ...parts].join('/'), data);
+    }
+    await store(FS);
+    return files.length;
+  }
+
   function download(blob, name) {
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
@@ -272,5 +320,8 @@ const sbFiles = (() => {
     });
   }
 
-  return { mount, panel, backup, restore, zip, unzip, collect, download, plainParts, safeParts, DATA };
+  return {
+    mount, panel, backup, restore, hasResources, replaceResources,
+    zip, unzip, collect, download, plainParts, safeParts, DATA,
+  };
 })();

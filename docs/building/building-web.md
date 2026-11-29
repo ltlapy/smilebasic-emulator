@@ -99,6 +99,24 @@ allow it, download the file and use Import in the Projects window.
 A project that uses SmileBASIC 4's own sprites, fonts or instruments needs the resources
 imported in the browser that opens the link ([importing.md](../using/importing.md)).
 
+## Resources from a link
+
+Add `resources=` and the address of a `.zip` to the page's address, and a browser that
+holds no resources yet fetches them before the emulator starts, and keeps them. The `.zip`
+holds a `resources` folder, as a backup from the Files button does, or the resource files
+alone. Only the resources are taken from it. It may unpack to 256 MiB, and the site that
+holds it has to allow other pages to fetch its files, as for a project.
+
+A browser that already holds resources keeps them and fetches nothing. To take the
+link's instead:
+
+- The Files panel shows **Use the link's resources** while the address names some.
+- `replace-resources` in the address asks the user once for each address whether to
+  replace theirs.
+
+Either way the link's resources replace all of the browser's. Both parameters go with
+`project=`, as in `?resources=res.zip&project=game.zip`.
+
 ## Files
 
 The emulator's data folder is kept in the browser's IndexedDB, for this site and this

@@ -5,6 +5,8 @@
 // Add ?software to the address to draw with SDL's software renderer, and
 // ?touch or ?desktop to choose the page for a touch screen or not, whatever
 // the device is.
+// ?project= names a .zip of a project to open, and ?resources= one of
+// resources to start with.
 const query = new URLSearchParams(location.search);
 const software = query.has('software');
 const touch = query.has('touch') || (!query.has('desktop') && matchMedia('(pointer: coarse)').matches);
@@ -20,7 +22,16 @@ var Module = {
   arguments: touch ? ['--simple-ui'] : [],
   preRun: [
     module => { if (software) module.ENV.SDL_RENDER_DRIVER = 'software'; },
-    module => sbFiles.mount(module),
+    module => {
+      const stored = sbFiles.mount(module);
+      const address = query.get('resources');
+      if (!address) return;
+      // The emulator reads its resources as it starts.
+      module.addRunDependency('sb-resources');
+      stored.then(() => linkedResources(module, address))
+        .catch(error => { resourcesNote = 'The resources of the link were not loaded: ' + error.message; })
+        .finally(() => module.removeRunDependency('sb-resources'));
+    },
     module => {
       // The emulator reads the file and removes it: crates/sb-sdl/src/audio.rs.
       if (soundFont) module.FS.writeFile('/tmp/' + SOUND_FONT, soundFont);
@@ -39,6 +50,44 @@ var Module = {
 };
 
 const cover = document.getElementById('cover');
+
+// What became of the resources that the address names, for the Files panel.
+let resourcesNote = '';
+// A .zip of resources may unpack to this much.
+const RESOURCES_LIMIT = 256 << 20;
+// Set by the Files panel's button for the next start only.
+const REPLACE_ONCE = 'sb-replace-resources';
+// The address whose resources were last put in place: `?replace-resources`
+// replaces once for each address, not at every visit.
+const RESOURCES_FROM = 'sb-resources-from';
+
+// Takes the resources of the .zip at `address` (`?resources=`) where this
+// browser has none. Where it has some, they stay, unless the Files panel's
+// button asked for the link's, or the address has `replace-resources` and
+// the user agrees.
+async function linkedResources(module, address) {
+  const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private browsing */ } };
+  const mine = sbFiles.hasResources(module.FS);
+  const asked = sessionStorage.getItem(REPLACE_ONCE) === '1';
+  sessionStorage.removeItem(REPLACE_ONCE);
+  if (mine && !asked) {
+    const wanted = query.has('replace-resources') && localStorage.getItem(RESOURCES_FROM) !== address;
+    const agreed = wanted && confirm(
+      'This link asks to replace the resources kept in this browser (fonts, sprites, sounds) with its own.\n\nReplace them?');
+    // Asked once for each address.
+    if (wanted && !agreed) keep(RESOURCES_FROM, address);
+    if (!agreed) {
+      resourcesNote = 'This link names resources. The ones already in this browser are used.';
+      return;
+    }
+  }
+  document.getElementById('cover-text').textContent = 'Fetching the resources...';
+  const response = await fetch(new URL(address, location.href));
+  if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
+  const count = await sbFiles.replaceResources(module, await response.arrayBuffer(), RESOURCES_LIMIT);
+  keep(RESOURCES_FROM, address);
+  resourcesNote = `The resources are the link's (${count} files).`;
+}
 
 // Fetches the project that the address names, behind the cover. The
 // emulator runs under it, and shows either its question about the project
@@ -344,6 +393,16 @@ function wireBar() {
     document.getElementById('bar').classList.toggle('held', panel.classList.contains('open'));
   }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   sbFiles.panel(Module, document.getElementById('files-toggle'), document.getElementById('files-panel'));
+  if (query.get('resources')) {
+    document.getElementById('files-link').hidden = false;
+    document.getElementById('files-toggle').addEventListener('click', () => {
+      document.getElementById('files-link-text').textContent = resourcesNote;
+    });
+    document.getElementById('files-link-replace').onclick = () => {
+      sessionStorage.setItem(REPLACE_ONCE, '1');
+      location.reload();
+    };
+  }
 }
 
 // Fetches the emulator and its SoundFont with a progress bar, then starts
