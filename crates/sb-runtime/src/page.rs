@@ -61,10 +61,16 @@ impl Page {
     /// A page from an image of [`GRP_SIZE`] rows of [`GRP_SIZE`] pixels,
     /// one after another, the way files and arrays hold pages.
     pub fn from_rows(rows: Vec<u32>) -> Page {
-        assert_eq!(rows.len(), SIDE * SIDE, "a page image is 2048x2048");
         if STRIDE == SIDE {
+            assert_eq!(rows.len(), SIDE * SIDE, "a page image is 2048x2048");
             return Page { pixels: rows };
         }
+        Page::from_image(&rows)
+    }
+
+    /// [`Page::from_rows`] from a borrowed image.
+    pub fn from_image(rows: &[u32]) -> Page {
+        assert_eq!(rows.len(), SIDE * SIDE, "a page image is 2048x2048");
         let mut page = Page::cleared();
         for (to, from) in page.rows_mut(0..SIDE).zip(rows.chunks_exact(SIDE)) {
             to.copy_from_slice(from);

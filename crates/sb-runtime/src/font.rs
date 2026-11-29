@@ -131,6 +131,9 @@ enum Source {
     },
 }
 
+/// The rows of a glyph's cell on a page, top to bottom.
+type Rows<'a, 'p> = &'a mut dyn Iterator<Item = &'p mut [u32]>;
+
 /// Glyphs each half of the font page holds.
 const PAGE_GLYPHS: usize = 4096;
 /// Made by `tools/font_order.py` from SmileBASIC 4's font.map: each code's
@@ -164,6 +167,41 @@ const LARGE: usize = FontSize::Large as usize;
 /// A 16-pixel glyph drawn from the outlines: one alpha byte per pixel, in
 /// the 16 steps of SmileBASIC 4's font page.
 type Bitmap = [u8; LARGE * LARGE];
+
+/// What the fallback font draws a glyph from. It lives on the stack for
+/// one glyph, where a boxed bitmap would cost an allocation each time.
+#[allow(clippy::large_enum_variant)]
+enum Drawing<'a> {
+    /// A 16-pixel glyph from the bundled glyphs.
+    Large(Bitmap),
+    /// SmileBASIC's own symbol: indices into `SYMBOL_PALETTE`.
+    Symbol(&'a [u8; 64]),
+    /// A one-bit 8x8 cell.
+    Cell(&'a [u8; 8]),
+    Nothing,
+}
+
+impl Drawing<'_> {
+    /// Pixel `(x, y)` of the glyph at `size`, `0xAARRGGBB`.
+    #[inline]
+    fn pixel(&self, size: FontSize, x: u32, y: u32) -> u32 {
+        // An 8x8 drawing, such as SmileBASIC's own symbols, fills a
+        // 16-pixel cell at twice its size in both directions.
+        let (cx, cy) = match size {
+            FontSize::Small => (x, y),
+            FontSize::Large => (x / 2, y / 2),
+        };
+        match self {
+            Drawing::Large(bitmap) => match u32::from(bitmap[(y * 16 + x) as usize]) {
+                0 => 0,
+                alpha => alpha << 24 | 0x00FF_FFFF,
+            },
+            Drawing::Symbol(pixels) => SYMBOL_PALETTE[usize::from(pixels[(cy * 8 + cx) as usize])],
+            Drawing::Cell(rows) if rows[cy as usize] & (0x80 >> cx) != 0 => 0xFFFF_FFFF,
+            Drawing::Cell(_) | Drawing::Nothing => 0,
+        }
+    }
+}
 
 pub(crate) fn outlines() -> &'static FontRef<'static> {
     static FONT: OnceLock<FontRef<'static>> = OnceLock::new();
@@ -425,7 +463,7 @@ impl Font {
     pub fn pages(&self) -> &Graphics {
         self.cache.font_page.get_or_init(|| {
             let mut grp = Graphics::default();
-            grp.set_page(crate::text::FONT_PAGE, Page::from_rows(self.page_image()));
+            grp.set_page(crate::text::FONT_PAGE, self.grp_page());
             Rc::new(grp)
         })
     }
@@ -438,54 +476,82 @@ impl Font {
             .get_or_init(|| Rc::new(HalfGlyphs::new(self)))
     }
 
-    /// The font page as SmileBASIC 4 keeps it in GRP5.
-    pub fn page_image(&self) -> Vec<u32> {
+    /// The font page as SmileBASIC 4 keeps it in GRP5; blank when it has
+    /// no pixels, as [`Font::blank`]'s has none. The fallback font draws
+    /// it each time, in less time than copying a kept page took, so that
+    /// no copy of it stays in memory.
+    pub fn grp_page(&self) -> Page {
         match &self.source {
-            Source::Page { page, .. } => page.clone(),
-            // Fallback fonts with the same set are the same, so the page of
-            // each set is drawn once.
-            Source::Cells { set, .. } => {
-                static PAGES: [OnceLock<Vec<u32>>; 2] = [OnceLock::new(), OnceLock::new()];
-                PAGES[*set as usize]
-                    .get_or_init(|| self.draw_page())
-                    .clone()
+            Source::Page { page, .. } if page.iter().all(|&p| p == 0) => Page::default(),
+            Source::Page { page, .. } => Page::from_image(page),
+            Source::Cells { .. } => {
+                let mut page = Page::cleared();
+                self.each_slot(&mut page, |code, size, rows| {
+                    let drawing = self.drawing(code, size);
+                    for (y, row) in (0..).zip(rows) {
+                        for (x, p) in (0..).zip(row) {
+                            *p = drawing.pixel(size, x, y);
+                        }
+                    }
+                });
+                page
             }
         }
     }
 
-    fn draw_page(&self) -> Vec<u32> {
-        match &self.source {
-            Source::Page { page, .. } => page.clone(),
-            Source::Cells { slots, .. } => {
-                // Codes that share a glyph number show the first of them
-                // that the bundled glyphs have, or else the first of them.
-                let mut owners = vec![NO_CELL; PAGE_GLYPHS];
-                owners[usize::from(MISSING_GLYPH)] = 0xFFFD;
-                for (code, &slot) in (0..=u16::MAX).zip(slots) {
-                    let Some(owner) = owners.get_mut(usize::from(slot)) else {
-                        continue;
-                    };
-                    if *owner == NO_CELL || !self.has_glyph(*owner) && self.has_glyph(code) {
-                        *owner = code;
+    /// The font page as an image of rows, for tests that compare pages.
+    #[cfg(test)]
+    pub(crate) fn page_image(&self) -> Vec<u32> {
+        self.grp_page().to_rows()
+    }
+
+    /// Writes over `page` the pixels where this font's page differs from
+    /// the page of `old`, the fallback font that [`Font::with_bundled_set`]
+    /// made this one from, without drawing either page. Fallback fonts
+    /// differ only in their glyphs, never in their places.
+    pub fn redraw_changes(&self, old: &Font, page: &mut Page) {
+        page.make_room();
+        self.each_slot(page, |code, size, rows| {
+            let (new, old) = (self.drawing(code, size), old.drawing(code, size));
+            for (y, row) in (0..).zip(rows) {
+                for (x, p) in (0..).zip(row) {
+                    let (from, to) = (old.pixel(size, x, y), new.pixel(size, x, y));
+                    if from != to {
+                        *p = to;
                     }
                 }
-                let mut page = vec![0; (PAGE_SIZE * PAGE_SIZE) as usize];
-                for (slot, &code) in (0..).zip(&owners) {
-                    if code == NO_CELL {
-                        continue;
-                    }
-                    for size in [FontSize::Small, FontSize::Large] {
-                        let (gx, gy) = slot_origin(slot, size);
-                        let n = size as u32;
-                        for y in 0..n {
-                            for x in 0..n {
-                                let p = self.pixel(code, size, x, y);
-                                page[((gy + y) * PAGE_SIZE + gx + x) as usize] = p;
-                            }
-                        }
-                    }
-                }
-                page
+            }
+        });
+    }
+
+    /// Calls `f` with each glyph a fallback font has on `page`, at both
+    /// sizes, with the code drawn there and the rows of its cell. Codes
+    /// that share a glyph number show the first of them that the bundled
+    /// glyphs have, or else the first of them. Does nothing for
+    /// SmileBASIC 4's font.
+    fn each_slot(&self, page: &mut Page, mut f: impl FnMut(u16, FontSize, Rows)) {
+        let Source::Cells { slots, .. } = &self.source else {
+            return;
+        };
+        let mut owners = vec![NO_CELL; PAGE_GLYPHS];
+        owners[usize::from(MISSING_GLYPH)] = 0xFFFD;
+        for (code, &slot) in (0..=u16::MAX).zip(slots) {
+            let Some(owner) = owners.get_mut(usize::from(slot)) else {
+                continue;
+            };
+            if *owner == NO_CELL || !self.has_glyph(*owner) && self.has_glyph(code) {
+                *owner = code;
+            }
+        }
+        for (slot, &code) in (0..).zip(&owners) {
+            if code == NO_CELL {
+                continue;
+            }
+            for size in [FontSize::Small, FontSize::Large] {
+                let (gx, gy) = slot_origin(slot, size);
+                let n = size as usize;
+                let (gx, gy) = (gx as usize, gy as usize);
+                f(code, size, &mut page.spans_mut(gx, n, gy..gy + n));
             }
         }
     }
@@ -540,45 +606,39 @@ impl Font {
                 let (gx, gy) = self.origin(code, size).expect("page font");
                 page[((gy + y) * PAGE_SIZE + gx + x) as usize]
             }
-            Source::Cells {
-                set,
-                index,
-                cells,
-                symbols,
-                missing,
-                ..
-            } => {
-                let code = drawn_as(code);
-                let i = match index[usize::from(code)] {
-                    NO_CELL => *missing,
-                    i => i,
-                };
-                // SmileBASIC's own symbols keep their 8x8 drawings.
-                if size == FontSize::Large
-                    && i & SYMBOL == 0
-                    && let Some(bitmap) =
-                        char::from_u32(u32::from(code)).and_then(|c| large_glyph(c, *set))
-                {
-                    let alpha = u32::from(bitmap[(y * 16 + x) as usize]);
-                    return if alpha == 0 {
-                        0
-                    } else {
-                        alpha << 24 | 0x00FF_FFFF
-                    };
-                }
-                // An 8x8 drawing, such as SmileBASIC's own symbols, fills
-                // a 16-pixel cell at twice its size in both directions.
-                let (x, y) = match size {
-                    FontSize::Small => (x, y),
-                    FontSize::Large => (x / 2, y / 2),
-                };
-                if i & SYMBOL != 0 {
-                    let pixels = &symbols[usize::from(i & !SYMBOL)];
-                    return SYMBOL_PALETTE[usize::from(pixels[(y * 8 + x) as usize])];
-                }
-                let set = cells[usize::from(i)][y as usize] & (0x80 >> x) != 0;
-                if set { 0xFFFF_FFFF } else { 0 }
-            }
+            Source::Cells { .. } => self.drawing(code, size).pixel(size, x, y),
+        }
+    }
+
+    /// What the fallback font draws a code's glyph from; for SmileBASIC
+    /// 4's font, nothing.
+    fn drawing(&self, code: u16, size: FontSize) -> Drawing<'_> {
+        let Source::Cells {
+            set,
+            index,
+            cells,
+            symbols,
+            missing,
+            ..
+        } = &self.source
+        else {
+            return Drawing::Nothing;
+        };
+        let code = drawn_as(code);
+        let i = match index[usize::from(code)] {
+            NO_CELL => *missing,
+            i => i,
+        };
+        // SmileBASIC's own symbols keep their 8x8 drawings.
+        if size == FontSize::Large
+            && i & SYMBOL == 0
+            && let Some(bitmap) = char::from_u32(u32::from(code)).and_then(|c| large_glyph(c, *set))
+        {
+            return Drawing::Large(bitmap);
+        }
+        match i & SYMBOL {
+            0 => Drawing::Cell(&cells[usize::from(i)]),
+            _ => Drawing::Symbol(&symbols[usize::from(i & !SYMBOL)]),
         }
     }
 
@@ -641,10 +701,12 @@ impl Font {
                     }
                 }
             }
-            _ => {
+            (Source::Page { .. }, None) => {}
+            (Source::Cells { .. }, _) => {
+                let drawing = self.drawing(code, size);
                 for y in 0..n {
                     for x in 0..n {
-                        let p = self.pixel(code, size, x, y);
+                        let p = drawing.pixel(size, x, y);
                         if p >> 24 != 0 {
                             f(x, y, p);
                         }
@@ -969,6 +1031,53 @@ mod tests {
         for size in [FontSize::Small, FontSize::Large] {
             assert_eq!(cell(MISSING_GLYPH, size), glyph(0xFFFD, size));
         }
+    }
+
+    /// The fallback font's page drawn one pixel at a time with
+    /// [`Font::pixel`].
+    fn page_by_pixel(font: &Font) -> Vec<u32> {
+        let Source::Cells { slots, .. } = &font.source else {
+            unreachable!("a fallback font")
+        };
+        let mut owners = vec![NO_CELL; PAGE_GLYPHS];
+        owners[usize::from(MISSING_GLYPH)] = 0xFFFD;
+        for (code, &slot) in (0..=u16::MAX).zip(slots) {
+            if let Some(owner) = owners.get_mut(usize::from(slot))
+                && (*owner == NO_CELL || !font.has_glyph(*owner) && font.has_glyph(code))
+            {
+                *owner = code;
+            }
+        }
+        let mut page = vec![0; (PAGE_SIZE * PAGE_SIZE) as usize];
+        for (slot, &code) in (0..).zip(&owners).filter(|(_, c)| **c != NO_CELL) {
+            for size in [FontSize::Small, FontSize::Large] {
+                let (gx, gy) = slot_origin(slot, size);
+                let n = size as u32;
+                for i in 0..n * n {
+                    let (x, y) = (i % n, i / n);
+                    page[((gy + y) * PAGE_SIZE + gx + x) as usize] = font.pixel(code, size, x, y);
+                }
+            }
+        }
+        page
+    }
+
+    #[test]
+    fn the_fallback_page_is_drawn_from_its_glyphs() {
+        let outline = Font::fallback();
+        let dot = Font::fallback_with(BundledSet::Pixel);
+        let (outline_page, dot_page) = (page_by_pixel(&outline), page_by_pixel(&dot));
+        assert_eq!(outline.page_image(), outline_page);
+        assert_eq!(dot.page_image(), dot_page);
+        // A program's pixel stays where both sets draw the same.
+        let mut page = outline.grp_page();
+        let (sx, sy) = outline.origin('A' as u16, FontSize::Small).unwrap();
+        *page.pixel_mut(sx as i32, sy as i32) = 0xFFFF_0000;
+        dot.redraw_changes(&outline, &mut page);
+        let mut expected = dot_page;
+        expected[(sy * PAGE_SIZE + sx) as usize] = 0xFFFF_0000;
+        assert_eq!(page.to_rows(), expected);
+        assert!(Font::blank().grp_page().is_blank());
     }
 
     #[test]

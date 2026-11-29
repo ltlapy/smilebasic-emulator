@@ -10,7 +10,8 @@
 //! page then and every time the page is put back: at start-up and by ACLS.
 
 use crate::extra_glyphs::{ExtraGlyphs, FontSource, Part};
-use crate::font::{Font, FontSize, PAGE_SIZE};
+use crate::font::{Font, FontSize};
+use crate::page::Page;
 
 /// Glyph numbers on the font page: font.map's glyph numbers are 12 bits.
 const GLYPHS: usize = 4096;
@@ -63,15 +64,17 @@ impl FontPatch {
         self.cells.is_empty()
     }
 
-    /// Writes the glyphs over `page`, `PAGE_SIZE` pixels square, in white
-    /// like SmileBASIC's font.
-    pub fn apply(&self, page: &mut [u32]) {
+    /// Writes the glyphs over `page` in white, like SmileBASIC's font.
+    /// A blank page takes them on a cleared one.
+    pub fn apply(&self, page: &mut Page) {
+        if self.is_empty() {
+            return;
+        }
+        page.make_room();
         let mut alpha = self.alpha.iter();
-        for &(x, y, size) in &self.cells {
-            let n = size as u32;
-            for row in y..y + n {
-                let at = (row * PAGE_SIZE + x) as usize;
-                for p in &mut page[at..at + n as usize] {
+        for (x, y, n) in self.areas() {
+            for row in page.spans_mut(x, n, y..y + n) {
+                for p in row {
                     let a = u32::from(*alpha.next().unwrap_or(&0));
                     *p = if a == 0 { 0 } else { a << 24 | 0x00FF_FFFF };
                 }
@@ -79,16 +82,26 @@ impl FontPatch {
         }
     }
 
-    /// Copies the cells this patch writes from `from` to `to`, both
-    /// `PAGE_SIZE` pixels square: puts back the pixels the patch covered.
-    pub fn restore(&self, to: &mut [u32], from: &[u32]) {
-        for &(x, y, size) in &self.cells {
-            let n = size as u32;
-            for row in y..y + n {
-                let at = (row * PAGE_SIZE + x) as usize;
-                to[at..at + n as usize].copy_from_slice(&from[at..at + n as usize]);
+    /// Copies the cells this patch writes from `from` to `to`: puts back
+    /// the pixels the patch covered.
+    pub fn restore(&self, to: &mut Page, from: &Page) {
+        if self.is_empty() {
+            return;
+        }
+        to.make_room();
+        for (x, y, n) in self.areas() {
+            for (row, from_y) in to.spans_mut(x, n, y..y + n).zip(y..) {
+                for (p, from_x) in row.iter_mut().zip(x..) {
+                    *p = from.pixel(from_x as i32, from_y as i32);
+                }
             }
         }
+    }
+
+    /// The cells as the column and row of their top left corner, and
+    /// their size, in pixels.
+    fn areas(&self) -> impl Iterator<Item = (usize, usize, usize)> + '_ {
+        (self.cells.iter()).map(|&(x, y, size)| (x as usize, y as usize, size as usize))
     }
 
     /// The glyph cells written, as top left corner and size.
@@ -101,7 +114,7 @@ impl FontPatch {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::page::Page;
+    use crate::font::PAGE_SIZE;
 
     #[test]
     fn the_default_changes_nothing() {
@@ -134,7 +147,7 @@ mod tests {
         let font = Font::fallback();
         let extra = ExtraGlyphs::bundled();
         let patch = FontPatch::build(&font, &extra, [FontSource::Bundled; 2]);
-        let original = font.page_image();
+        let original = font.grp_page();
         let mut page = original.clone();
         patch.apply(&mut page);
         assert_ne!(page, original);

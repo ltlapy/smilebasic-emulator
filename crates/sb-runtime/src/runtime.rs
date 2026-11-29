@@ -1678,8 +1678,8 @@ impl Runtime {
         if !keep_font {
             self.grp.clear_page(FONT_PAGE);
             let page = self.font_page();
-            if page.iter().any(|&p| p != 0) {
-                self.grp.set_page(FONT_PAGE, Page::from_rows(page));
+            if !page.is_blank() {
+                self.grp.set_page(FONT_PAGE, page);
             }
         }
         self.grp.reset_state();
@@ -1796,9 +1796,8 @@ impl Runtime {
     /// Copies the font into GRP5, where programs can change it.
     fn with_font_page(mut self) -> Runtime {
         let page = self.font_page();
-        if page.iter().any(|&p| p != 0) {
-            self.grp
-                .set_page(crate::text::FONT_PAGE, Page::from_rows(page));
+        if !page.is_blank() {
+            self.grp.set_page(crate::text::FONT_PAGE, page);
         }
         self
     }
@@ -1812,8 +1811,8 @@ impl Runtime {
 
     /// The font page that start-up and ACLS put on GRP5: SmileBASIC's font,
     /// with the program font's glyphs over it.
-    fn font_page(&self) -> Vec<u32> {
-        let mut page = self.font.page_image();
+    fn font_page(&self) -> Page {
+        let mut page = self.font.grp_page();
         if !self.font_patch.is_empty() {
             self.font_patch.apply(&mut page);
         }
@@ -1829,12 +1828,13 @@ impl Runtime {
         if patch.is_empty() && self.font_patch.is_empty() {
             return;
         }
-        let original = self.font.page_image();
-        let mut page = self.grp.page(FONT_PAGE).to_rows();
-        self.font_patch.restore(&mut page, &original);
+        let mut page = self.grp.page(FONT_PAGE).clone();
+        if !self.font_patch.is_empty() {
+            self.font_patch.restore(&mut page, &self.font.grp_page());
+        }
         patch.apply(&mut page);
         self.font_patch = patch;
-        self.grp.set_page(FONT_PAGE, Page::from_rows(page));
+        self.grp.set_page(FONT_PAGE, page);
     }
 
     /// The screen's size in pixels, before XSCREEN's sampling.
@@ -2482,16 +2482,10 @@ impl Runtime {
         self.editor_key = None;
         self.editor_halves = None;
         if let Some(font) = font {
-            let before = self.font.page_image();
+            let mut page = self.grp.page(FONT_PAGE).clone();
+            font.redraw_changes(&self.font, &mut page);
             self.font = font;
-            let after = self.font.page_image();
-            let mut page = self.grp.page(FONT_PAGE).to_rows();
-            for ((p, old), new) in page.iter_mut().zip(&before).zip(&after) {
-                if old != new {
-                    *p = *new;
-                }
-            }
-            self.grp.set_page(FONT_PAGE, Page::from_rows(page));
+            self.grp.set_page(FONT_PAGE, page);
         }
         self.apply_program_font();
     }
