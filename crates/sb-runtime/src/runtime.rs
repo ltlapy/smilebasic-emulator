@@ -36,7 +36,7 @@ use crate::graphics::screen::{Fade, ScreenMode, darken};
 use crate::graphics::sprites::{self, Sprites};
 use crate::graphics::text::{CONSOLE, FONT_PAGE, SCREENS, SPRITE_PAGE, TextScreen};
 use crate::keys::{self, codes, key_code, key_value};
-pub use crate::settings::Settings;
+use crate::settings::Settings;
 use crate::sound::Sound;
 use crate::speed::Meter;
 use crate::storage::Storage;
