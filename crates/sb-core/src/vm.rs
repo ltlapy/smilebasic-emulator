@@ -4490,7 +4490,7 @@ fn element_at(array: &Array, at: usize) -> Option<Num> {
 
 /// The result of [`index`] on one index, when that is a number in an array.
 #[inline(always)]
-fn element1(base: &Value, i: &Value) -> Option<Num> {
+pub(crate) fn element1(base: &Value, i: &Value) -> Option<Num> {
     let Value::Array(a) = base else {
         return None;
     };
@@ -4514,7 +4514,7 @@ fn offset2(array: &Array, i: &Value, j: &Value) -> Option<usize> {
 
 /// The result of [`index`] on two indices, when that is a number in an array.
 #[inline(always)]
-fn element2(base: &Value, i: &Value, j: &Value) -> Option<Num> {
+pub(crate) fn element2(base: &Value, i: &Value, j: &Value) -> Option<Num> {
     let Value::Array(a) = base else {
         return None;
     };
@@ -4539,7 +4539,7 @@ fn set_element(array: &mut Array, at: usize, value: &Value) -> bool {
 
 /// [`store_index`] on one index, for numbers in an array's range.
 #[inline(always)]
-fn set_element1(base: &Value, i: &Value, value: &Value) -> bool {
+pub(crate) fn set_element1(base: &Value, i: &Value, value: &Value) -> bool {
     let (Value::Array(a), Some(i)) = (base, index_number(i)) else {
         return false;
     };
@@ -4548,7 +4548,7 @@ fn set_element1(base: &Value, i: &Value, value: &Value) -> bool {
 
 /// [`store_index`] on two indices, for numbers in an array's range.
 #[inline(always)]
-fn set_element2(base: &Value, i: &Value, j: &Value, value: &Value) -> bool {
+pub(crate) fn set_element2(base: &Value, i: &Value, j: &Value, value: &Value) -> bool {
     let Value::Array(a) = base else {
         return false;
     };

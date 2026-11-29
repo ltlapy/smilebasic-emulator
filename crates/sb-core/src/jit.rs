@@ -33,6 +33,8 @@
 //! - a head counts its entries, not the time spent in its loop, so a long
 //!   loop entered rarely waits as long as a short one.
 
+mod helpers;
+
 use std::cell::{Cell, OnceCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
@@ -306,9 +308,10 @@ impl Native {
         // for the duration of this call, and each has at least the places
         // the code names, checked just above. `Value` is laid out as
         // `layout()` says, which the tests below check. The code touches
-        // nothing else (sb_jit) and calls nothing, so nothing can unwind
-        // through it.
-        let status = unsafe { region.code.run(&mut ctx) };
+        // nothing else (sb_jit) but through the helpers of `helpers`, which
+        // `lower_micro` and `shape` call with the arguments each takes, and
+        // which catch panics, so nothing unwinds through it.
+        let status = unsafe { helpers::run(&region.code, &mut ctx) };
         region.runs.set(runs + 1);
         let (to, rest) = (ctx.pc as usize, ctx.left);
         match status {
@@ -378,6 +381,10 @@ fn make<'a>(program: &Compiled, table: &Table, h: &'a Head) -> Option<&'a Region
 /// offset 0 a tag with the number of the variant in declaration order,
 /// then the fields of each variant where a `#[repr(C)]` struct would hold
 /// them after the tag.
+/// The tags of an integer and a real in [`layout`].
+const INT_TAG: u8 = 1;
+const REAL_TAG: u8 = 2;
+
 fn layout() -> j::Layout {
     #[repr(C)]
     struct IntVariant {
@@ -391,8 +398,8 @@ fn layout() -> j::Layout {
     }
     j::Layout {
         size: std::mem::size_of::<Value>() as u32,
-        int_tag: 1,
-        real_tag: 2,
+        int_tag: INT_TAG,
+        real_tag: REAL_TAG,
         first_heap_tag: 3,
         int_offset: std::mem::offset_of!(IntVariant, n) as u32,
         real_offset: std::mem::offset_of!(RealVariant, x) as u32,
@@ -1313,6 +1320,37 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A helper's panic comes out of `helpers::run` once native code has
+    /// returned, as a panic of the caller's, which the runtime reports as
+    /// `Internal Error`; the process does not abort.
+    #[test]
+    fn a_panic_in_a_helper_is_raised_after_native_code() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let code = one_entry(vec![j::Step::Call {
+            helper: helpers::panics as extern "C" fn(*mut j::Ctx) -> u32 as usize,
+            args: [None; j::MOST_ARGS],
+            to: None,
+        }]);
+        let mut ctx = j::Ctx {
+            tables: [std::ptr::null_mut(); 2],
+            pc: 0,
+            left: 10,
+            out: j::Number::default(),
+        };
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            // SAFETY: test only: the code names no place and calls only
+            // the test helper, which takes nothing but the `Ctx`.
+            unsafe { helpers::run(&code, &mut ctx) }
+        }));
+        let message = caught.expect_err("the panic comes out");
+        assert_eq!(message.downcast_ref::<&str>(), Some(&"a helper's panic"));
+        // Native code failed back to the start of the entry before it
+        // returned.
+        assert_eq!((ctx.pc, ctx.left), (0, 10));
     }
 
     /// A write over a string or an array is left to the interpreter, which

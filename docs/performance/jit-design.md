@@ -264,12 +264,15 @@ The prototype ends a region at any call. The full version:
 
 ### Panics and unwinding
 
-Native code calls nothing in the prototype, so nothing can unwind through
-it. Helpers called from native code in later stages must be `extern "C"`
-functions, which abort on an escaping panic since Rust 1.81. To keep
+Native code calls only helpers (`jit::helpers`), which are `extern "C"`
+functions: those abort on an escaping panic since Rust 1.81. To keep
 `Internal Error` rather than an abort, each helper wraps its body in
-`catch_unwind` and returns a status that makes the region fail. `run_fused`
-then re-raises the panic outside native code.
+`catch_unwind`, keeps the panic for its thread and returns a status that
+makes the region fail. `helpers::run`, the only way `Native::enter` runs
+code, raises the panic again once native code has returned, so it unwinds
+through `run_fused` and reaches the runtime the same as one raised by the
+interpreter. A test runs a helper that panics, and one whose array is
+borrowed elsewhere.
 
 ## Memory safety
 
@@ -283,8 +286,11 @@ emits, and that function records the highest index per table (`need`).
 | `Value`'s layout matches `Layout` | `#[repr(u8)]`; `layout()` from `offset_of!`; a test per target |
 | Every place native code touches is below `need` | `sb-jit`'s `place()`, the only address computation |
 | The tables are at least `need` long | `Native::enter` compares `need` with the `Vars` view's lengths before each call |
-| Nothing else uses the tables during the call | `Vars::native_tables` takes `&mut self` of the view that holds the borrows |
-| Native code writes only valid numbers, and never over a string or array | tags written are the integer or real tag; the write guard fails on tags from 3 |
+| Nothing else uses the tables during the call | `Vars::native_tables` takes `&mut self` of the view that holds the borrows; the helpers only read the place they are given, through `&`, while native code waits for them |
+| Native code writes only valid numbers, and never over a string or array | tags written are the integer or real tag; the write guard fails on tags from 3; a helper's result is stored only after its tag in `Ctx::out` is compared in full with those two |
+| A helper's place argument points to a value in the tables | `Arg::Address` goes through `sb-jit`'s `place()`, so it counts in `need`, which `Native::enter` checks |
+| Each helper call passes the arguments its helper takes | `jit.rs` names only the helpers of `jit::helpers`, and builds each call's arguments with the helper's own function; the element tests run every helper through native code |
+| An element access stays within its array | the helpers call `vm.rs`'s element functions, which index with `get` and `get_mut` |
 | A value's unused bytes may be read and copied | native code loads both payload readings of a place and stores both; the tag says which counts, and Rust never reads the other |
 | The entry a head runs interpreted is one `fuse::check` bounded for this program | `attach` copies it from the program `check` just passed; `Native::enter` gives it out only at the head's own address |
 | Native code that makes no progress is not entered again | `Native::enter` runs the head's own entry when the address and budget come back unchanged |
@@ -292,7 +298,8 @@ emits, and that function records the highest index per table (`need`).
 | A program's native code is bounded | 1024 heads, 256 regions and 1 MiB of code per program, 64 entries per region; a loop is compiled once |
 | `Ctx` is laid out as native code reads it | `#[repr(C)]`; the offsets come from `offset_of!` |
 | Code is mapped while it runs | `Code::run` borrows the `Code`, which the program's `Rc` owns |
-| No unwinding through native frames | native code calls nothing |
+| No unwinding through native frames | helpers are `extern "C"` and run their bodies in `catch_unwind`; a panic is kept and `helpers::run` raises it again after native code returns |
+| Helper addresses are valid when the code runs | they are constants of functions in the binary, put in the code when it is compiled; the code has no relocations |
 | Native code matches the calling convention | Cranelift's `CallConv::triple_default`, Rust's `extern "C"` |
 
 `fuse::check` still bounds the interpreter's own reads; a program with
