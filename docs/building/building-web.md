@@ -64,8 +64,11 @@ it as any controller, and a real one works beside it.
 
 - Held sideways, the screen fills the window and the controller lies over its sides. Held
   upright, the screen is at the top and the controller under it.
-- The button between - and + shows the bar, which then has Pause menu (F8) in place of the
-  desktop's buttons. Fullscreen takes the whole page there, to keep the controller.
+- Of the two buttons between - and +, the left one shows the bar, which then has Pause
+  menu (F8) in place of the desktop's buttons. Fullscreen takes the whole page there, to
+  keep the controller.
+- The right one hides the controller and shows it again, for a program that takes touches
+  itself. The page remembers the choice.
 - There is no keyboard on the screen yet: a program that asks for typed text needs a
   connected keyboard.
 

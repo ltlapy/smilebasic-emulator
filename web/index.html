@@ -100,10 +100,17 @@
   #pad [data-button=ZL] { bottom: calc(var(--u) * 6.55); }
   #pad [data-button=R] { bottom: calc(var(--u) * 3.85); }
   #pad [data-button=ZR] { bottom: calc(var(--u) * 4.9); }
-  #pad [data-button='-'], #pad [data-button='+'], #pad #pad-menu { top: calc(var(--u) * 0.3); width: var(--u); }
-  #pad [data-button='-'] { left: calc(50% - var(--u) * 1.65); }
-  #pad #pad-menu { left: calc(50% - var(--u) * 0.5); }
-  #pad [data-button='+'] { left: calc(50% + var(--u) * 0.65); }
+  #pad [data-button='-'], #pad [data-button='+'], #pad #pad-menu, #pad #pad-toggle {
+    top: calc(var(--u) * 0.3); width: var(--u);
+  }
+  #pad [data-button='-'] { left: calc(50% - var(--u) * 2.225); }
+  #pad #pad-menu { left: calc(50% - var(--u) * 1.075); }
+  #pad #pad-toggle { left: calc(50% + var(--u) * 0.075); }
+  #pad [data-button='+'] { left: calc(50% + var(--u) * 1.225); }
+  /* The controller put away: its two buttons that are not a controller's
+     stay, fainter, to bring it back. */
+  body.nopad #pad > :not(#pad-menu, #pad-toggle) { display: none; }
+  body.nopad #pad > * { opacity: 0.45; }
   @media (orientation: portrait) {
     body.touch #stage { flex: none; height: calc(100vw * 9 / 16); }
     body.touch #pad { top: calc(100vw * 9 / 16); }
@@ -163,6 +170,7 @@
   <div class="key" data-button="ZL">ZL</div>
   <div class="key" data-button="-">&minus;</div>
   <div class="key" id="pad-menu">&#9776;</div>
+  <div class="key" id="pad-toggle" title="Hide or show the controller">&#127918;</div>
   <div class="key" data-button="+">+</div>
   <div class="key" data-button="ZR">ZR</div>
   <div class="key" data-button="L">L</div>

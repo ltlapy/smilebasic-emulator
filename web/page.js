@@ -312,6 +312,14 @@ function wireBar() {
     }, { passive: false });
     sbPad.wire(document.getElementById('pad'));
     document.getElementById('pad-menu').onclick = () => document.body.classList.toggle('menu');
+    // Out of the way of a program that takes touches itself. The choice is
+    // kept for the next visit.
+    const showPad = shown => {
+      document.body.classList.toggle('nopad', !shown);
+      try { localStorage.setItem('sb-pad', shown ? '1' : '0'); } catch { /* private browsing */ }
+    };
+    document.getElementById('pad-toggle').onclick = () => showPad(document.body.classList.contains('nopad'));
+    showPad(localStorage.getItem('sb-pad') !== '0');
   }
   // SDL sizes the canvas's pixels when the window's size changes, and a
   // canvas that goes fullscreen or fills the window changes size without
