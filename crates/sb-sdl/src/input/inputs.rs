@@ -33,7 +33,7 @@ pub const FIRST_REPEATING_SCREEN: usize = MANAGER_SCREEN;
 /// keeps between events.
 pub struct Inputs {
     pub controls: Controls,
-    pub typing: controls::Typing,
+    pub typing: controls::typing::Typing,
     /// Select, for the Simple UI's menu and quitting.
     pub hotkeys: simple_ui::Hotkeys,
     /// Holding the pad's up or down repeats in the projects, and the left
@@ -59,7 +59,7 @@ impl Inputs {
     pub fn new(controls: Controls) -> Inputs {
         Inputs {
             controls,
-            typing: controls::Typing::default(),
+            typing: controls::typing::Typing::default(),
             hotkeys: simple_ui::Hotkeys::default(),
             pad_repeat: PadRepeat::default(),
             pad_screen: NO_SCREEN,
