@@ -335,7 +335,7 @@ fn keyboard_break_hides_c_from_the_program() {
     m.frame();
     // What the frontend does when Ctrl+C is pressed: C would repeat 'c'.
     m.rt.input.key_down(0x06);
-    m.rt.input.key_text(sb_runtime::commands::input::KeyText {
+    m.rt.input.key_text(sb_runtime::input::KeyText {
         plain: u16::from(b'c'),
         shift: u16::from(b'C'),
         ..Default::default()
@@ -751,7 +751,7 @@ fn presses_counted(work: u32, hold: u32, keep: bool) -> String {
     m.run_slot(0);
     for call in 0..20 * 15 + 40 {
         let pressed = (20..20 * 16).contains(&call) && call % 20 < hold;
-        m.rt.input.live.pads[0].buttons = u32::from(pressed) << sb_runtime::commands::input::A;
+        m.rt.input.live.pads[0].buttons = u32::from(pressed) << sb_runtime::input::A;
         m.frame();
     }
     rows(&m)[0].trim().to_string()

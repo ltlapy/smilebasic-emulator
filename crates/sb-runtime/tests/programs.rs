@@ -220,7 +220,7 @@ fn dialogs_wait_for_an_answer() {
 
     // A chooses when released, and only after being pressed with the dialog
     // open (checked on hardware).
-    let a = 1 << sb_runtime::commands::input::A;
+    let a = 1 << sb_runtime::input::A;
     m.rt.input.live.pads[0].buttons = a;
     until_dialog(&mut m, "DIALOG \"Hold\",0:?\"CLOSED\"");
     m.frame();

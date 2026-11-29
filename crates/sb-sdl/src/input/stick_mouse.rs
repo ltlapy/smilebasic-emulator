@@ -3,7 +3,7 @@
 //! own screens. While Select is held, the stick moves the pointer in any
 //! program.
 
-use sb_runtime::commands::input::{PADS, State, Tap};
+use sb_runtime::input::{PADS, State, Tap};
 use sdl3::event::Event;
 use sdl3::gamepad::Button;
 use sdl3::joystick::JoystickId;
@@ -20,7 +20,7 @@ const R3: u32 = 1 << 13;
 /// SmileBASIC 4 does: the speed depends on the tilt, a tilt up to 0.3
 /// moves nothing, and holding the stick does not speed it up.
 ///
-/// [`Pad::sticks`]: sb_runtime::commands::input::Pad::sticks
+/// [`Pad::sticks`]: sb_runtime::input::Pad::sticks
 pub fn stick_step(x: f64, y: f64) -> (i32, i32) {
     let k = match x.hypot(y) {
         m if m > 0.85 => 16.0,

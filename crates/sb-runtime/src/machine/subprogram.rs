@@ -239,7 +239,7 @@ impl Machine {
         mouse.x = dx * fw / w.max(1);
         mouse.y = dy * fh / h.max(1);
         mouse.on_screen = (0..w).contains(&dx) && (0..h).contains(&dy) && self.sub_shown;
-        sub.rt.input.live = crate::commands::input::State { mouse, ..live };
+        sub.rt.input.live = crate::input::State { mouse, ..live };
     }
 
     /// Runs the subprogram's frame, if there is a sub interpreter, and
@@ -544,8 +544,8 @@ impl Machine {
 
 /// The input that an interpreter without the focus reads: controllers
 /// still connected, but nothing pressed or touched.
-pub(super) fn idle(live: &crate::commands::input::State) -> crate::commands::input::State {
-    let mut state = crate::commands::input::State::default();
+pub(super) fn idle(live: &crate::input::State) -> crate::input::State {
+    let mut state = crate::input::State::default();
     for (pad, now) in state.pads.iter_mut().zip(&live.pads) {
         pad.connected = now.connected;
         pad.gamepad = now.gamepad;

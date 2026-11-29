@@ -8,7 +8,7 @@ use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
 use crate::args::{checking, illegal, opt_int};
-use crate::commands::input::{A, ANY_ID, B, Input, LANY_ID, LEFT, RANY_ID, RIGHT};
+use crate::input::{A, ANY_ID, B, Input, LANY_ID, LEFT, RANY_ID, RIGHT};
 use crate::runtime::{Runtime, command::Command};
 use crate::storage;
 
@@ -541,7 +541,7 @@ fn link(from: &mut Runtime, to: &mut Runtime, to_is_sub: bool) {
     }
 }
 
-impl crate::commands::input::Input {
+impl crate::input::Input {
     /// The answer the controllers and touch screen give a dialog this frame.
     /// A and B answer when released after being pressed with the dialog open
     /// (checked on hardware for A): A chooses the button with the focus, and

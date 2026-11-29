@@ -1,7 +1,7 @@
 //! Typing from the keyboard, as SmileBASIC 4 types: its own Caps Lock,
 //! repeats counted in the machine's frames, and its characters for Alt.
 
-use sb_runtime::commands::input::{KeyText, State, alt_key_code, types_when_blocked};
+use sb_runtime::input::{KeyText, State, alt_key_code, types_when_blocked};
 use sdl3::keyboard::{Mod, Scancode};
 
 /// The last key press, for the text that follows.

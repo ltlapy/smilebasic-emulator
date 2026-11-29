@@ -13,12 +13,12 @@ use std::path::{Path, PathBuf};
 
 use sb_profiles::Profile;
 use sb_runtime::Runtime;
-use sb_runtime::commands::input::{State, Tap};
 use sb_runtime::font::Font;
 use sb_runtime::graphics::image;
 use sb_runtime::graphics::screen::ScreenMode;
 use sb_runtime::graphics::sprites::Sprites;
 use sb_runtime::graphics::text::CONSOLE;
+use sb_runtime::input::{State, Tap};
 use sb_runtime::keys;
 use sb_runtime::machine::{Machine, Missed, StopReason, SubScreen};
 use sb_runtime::sound::synth::Instruments;

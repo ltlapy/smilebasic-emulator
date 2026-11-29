@@ -2117,7 +2117,7 @@ fn a_programs_file_failure_waits_on_a_dialog() {
         "DIM A%[1]:LOADV \"DAT:NONE\",A%\n?\"PAST\";RESULT()".to_string(),
     );
     run_to_dialog(&mut m);
-    let a = 1 << sb_runtime::commands::input::A;
+    let a = 1 << sb_runtime::input::A;
     for buttons in [a, a, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();

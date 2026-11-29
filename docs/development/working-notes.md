@@ -162,21 +162,22 @@ In the commit or the hand-over, say what you checked and what you did not.
 ### sb-runtime
 
 `crates/sb-runtime/src` has `runtime.rs` (the `Host` that programs run
-against; `runtime/` holds the command table, the editors' frame and the
-asking of the questions before file operations),
-`machine.rs` (DIRECT mode, the slots and the frame; `machine/` holds the
-debugger, the parsing of DIRECT mode's commands and the sub interpreter's
-side), `sub.rs` (the sub interpreter), `settings.rs`, `speed.rs` (the
-console's speed; `speed/consoles.rs` holds the costs measured on each),
-`keys.rs` (the codes of keys that are not characters, as INKEY$ returns
-them and as they wait in the key buffers), `args.rs` (what all commands
-use to check their arguments and give their values) and `error_lines.rs`,
-and these folders. A folder is a module: `graphics.rs`
-beside `graphics/` lists its files.
+against; `runtime/` holds the command table, the editors' frame, the
+asking of the questions before file operations and the repeat of a held
+key), `machine.rs` (DIRECT mode, the slots and the frame; `machine/` holds
+the debugger, the parsing of DIRECT mode's commands and the sub
+interpreter's side), `sub.rs` (the sub interpreter), `settings.rs`,
+`speed.rs` (the console's speed; `speed/consoles.rs` holds the costs
+measured on each), `input.rs` (the controllers, mouse, touch and keyboard
+as the frontend reports them), `keys.rs` (the codes of keys that are not
+characters, as INKEY$ returns them and as they wait in the key buffers),
+`args.rs` (what all commands use to check their arguments and give their
+values) and `error_lines.rs`, and these folders. A folder is a module:
+`graphics.rs` beside `graphics/` lists its files.
 
 | Folder | What it holds |
 |---|---|
-| `commands/` | The BASIC command families (`grp.rs`, `sp.rs`, `snd.rs`, `txt.rs` and the rest), the controllers' state (`input.rs`) and the stand-ins for hardware the emulator lacks (`devices.rs`) |
+| `commands/` | The BASIC command families (`grp.rs`, `sp.rs`, `snd.rs`, `txt.rs` and the rest) and the stand-ins for hardware the emulator lacks (`devices.rs`) |
 | `graphics/` | The GRP pages (`graphics.rs` itself), the text screens, sprites and their animations and collisions, the scene, composition and the filters, and the CPU rasterizer (`raster.rs`, `raster/`) |
 | `font/` | The system font (`font.rs` itself), the bundled glyphs for the editor and the emulator's windows, and the glyphs put on the font page |
 | `editor/` | The editor (`editor.rs` itself), completion, argument hints, the in-game help, the colors, and the line typed in DIRECT mode |

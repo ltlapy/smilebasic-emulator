@@ -4,6 +4,7 @@
 pub(crate) mod command;
 mod confirm;
 mod editors;
+mod typing;
 
 use std::cell::Cell;
 use std::collections::VecDeque;
@@ -15,7 +16,6 @@ use sb_core::host::{Exec, Host};
 use sb_core::value::{Value, new_str};
 
 use crate::args::{give, many, no_form, one, opt_int, screen_id, slot_arg, with_screen};
-use crate::commands::input::Input;
 use crate::commands::system::System;
 use crate::editor::complete::{self, Completion, Library, Options};
 use crate::editor::hint;
@@ -35,6 +35,7 @@ use crate::graphics::scene::{Scene, SceneInput};
 use crate::graphics::screen::{Fade, ScreenMode, darken};
 use crate::graphics::sprites::{self, Sprites};
 use crate::graphics::text::{CONSOLE, FONT_PAGE, SCREENS, SPRITE_PAGE, TextScreen};
+use crate::input::Input;
 use crate::keys::{self, codes, key_code, key_value};
 use crate::settings::Settings;
 use crate::sound::Sound;
