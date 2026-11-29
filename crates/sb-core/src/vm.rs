@@ -4437,7 +4437,7 @@ fn num_truth(n: Num) -> bool {
 
 /// [`Vm::for_test`] on numbers that cannot fail.
 #[inline(always)]
-fn for_continues(var: &Value, to: &Value, step: &Value) -> Option<bool> {
+pub(crate) fn for_continues(var: &Value, to: &Value, step: &Value) -> Option<bool> {
     if let (Value::Int(v), Value::Int(t), Value::Int(s)) = (var, to, step) {
         return Some(if *s >= 0 { v <= t } else { v >= t });
     }

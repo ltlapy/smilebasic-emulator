@@ -764,6 +764,20 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
             };
             Some(Shape::For(body, [after, exit as usize]))
         }
+        F::ForCheck {
+            var,
+            to,
+            step,
+            exit,
+        } => one(Some(j::Step::Jump {
+            cond: j::Cond::Within {
+                value: p.operand(var)?,
+                limit: p.operand(to)?,
+                step: p.operand(step)?,
+            },
+            target: exit,
+            when: false,
+        })),
         F::Chain { first, count, next } => {
             let first = first as usize;
             let micro = program.micro.get(first..first + usize::from(count))?;
@@ -810,8 +824,7 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
         | F::StoreIndex1
         | F::StoreIndex2
         | F::StoreIndex1Vars { .. }
-        | F::StoreIndex1Nested { .. }
-        | F::ForCheck { .. } => None,
+        | F::StoreIndex1Nested { .. } => None,
         // A head: [`lower`] looks at the entry it replaced instead.
         F::Native(_) => None,
     }
@@ -1222,6 +1235,77 @@ mod tests {
                     }
                     (None, Some(g)) => panic!("{op:?} {a:?}: native {g:?}"),
                     _ => {}
+                }
+            }
+        }
+    }
+
+    /// Compiles one entry of `steps` at address 0, costing 4, then on to 100.
+    fn one_entry(steps: Vec<j::Step>) -> j::Code {
+        let region = j::Region {
+            entries: vec![j::Entry {
+                pc: 0,
+                len: 4,
+                body: j::Body::Steps { steps, next: 100 },
+            }],
+        };
+        j::compile(&region, &layout()).expect("compiles")
+    }
+
+    /// Runs `code` on `table` with a budget of 10: the status, `pc` and the
+    /// budget left.
+    fn run_on(code: &j::Code, table: &mut [Value]) -> (u32, u64, u64) {
+        assert!(code.need()[0] <= table.len() && code.need()[1] == 0);
+        let mut ctx = j::Ctx {
+            tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
+            pc: 0,
+            left: 10,
+        };
+        // SAFETY: test only: the table holds every place the code names,
+        // checked above, and it names none of the other table.
+        let status = unsafe { code.run(&mut ctx) };
+        (status, ctx.pc, ctx.left)
+    }
+
+    /// A FOR's test, `ForCheck`, on every triple of values as counter, TO
+    /// and STEP, with STEP from a place and carried as a constant: it
+    /// continues where `for_continues` says so, goes to the exit where it
+    /// says not, and fails exactly where it fails.
+    #[test]
+    fn native_for_checks_agree_with_the_interpreter() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let values = values();
+        let check = |step: j::Operand| j::Step::Jump {
+            cond: j::Cond::Within {
+                value: j::Operand::Place(at(0)),
+                limit: j::Operand::Place(at(1)),
+                step,
+            },
+            target: 50,
+            when: false,
+        };
+        let from_place = one_entry(vec![check(j::Operand::Place(at(2)))]);
+        for s in &values {
+            let carried = match *s {
+                Value::Int(n) => Some(one_entry(vec![check(j::Operand::Int(n))])),
+                Value::Real(x) => Some(one_entry(vec![check(j::Operand::Real(x))])),
+                _ => None,
+            };
+            for v in &values {
+                for t in &values {
+                    let want = crate::vm::for_continues(v, t, s);
+                    for code in std::iter::once(&from_place).chain(&carried) {
+                        let mut table = [v.clone(), t.clone(), s.clone()];
+                        let got = match run_on(code, &mut table) {
+                            (j::EXIT, 100, 6) => Some(true),
+                            (j::EXIT, 50, 6) => Some(false),
+                            (j::FAIL, 0, 10) => None,
+                            other => panic!("{v:?} {t:?} {s:?}: {other:?}"),
+                        };
+                        assert_eq!(got, want, "FOR {v:?} TO {t:?} STEP {s:?}");
+                    }
                 }
             }
         }

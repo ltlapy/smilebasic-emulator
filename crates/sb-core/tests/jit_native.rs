@@ -177,3 +177,37 @@ fn writes_over_arrays_drop_them() {
         }
     }
 }
+
+/// FORs whose TO is an expression end in a `ForCheck` entry, which native
+/// code runs on integers and reals alike: such a loop runs natively from
+/// its first NEXT to its end, whatever kinds its counter, TO and STEP have.
+#[test]
+fn for_loops_with_computed_limits_run_natively() {
+    if !cfg!(feature = "jit") || cfg!(miri) {
+        return;
+    }
+    let mut left = Vec::new();
+    let heads = [
+        "FOR I=0 TO N-1",
+        "FOR I=N-1 TO 0 STEP -1",
+        "FOR I=0 TO N*0.5 STEP 0.5",
+        "FOR I=0 TO N-1 STEP S",
+        "FOR I#=0 TO N-1",
+        "FOR K%=N TO N*2",
+        "FOR I=0.5 TO N+0.5",
+    ];
+    for n in ["40", "40.0", "-0.0+40"] {
+        for s in ["1", "2.5", "-0.0+1"] {
+            for head in heads {
+                let source = format!("VAR N={n},S={s},C\n{head}\nC=C+1\nNEXT\n?C");
+                let (plain, _) = run(&source, false, false);
+                let (native, runs) = run(&source, true, true);
+                assert_eq!(native, plain, "{source}");
+                if runs != 1 {
+                    left.push(format!("{source}: entered {runs} times"));
+                }
+            }
+        }
+    }
+    assert!(left.is_empty(), "{}", left.join("\n"));
+}

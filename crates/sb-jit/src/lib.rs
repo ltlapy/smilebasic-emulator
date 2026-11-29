@@ -126,6 +126,15 @@ pub enum Cond {
     Compare { op: BinOp, a: Operand, b: Operand },
     /// Whether `a` is not zero.
     Truth(Operand),
+    /// Whether `value` is within `limit` in the direction of `step`:
+    /// `value <= limit` when `step` is 0 or more, `value >= limit`
+    /// otherwise. A real `step` is 0 or more by `>=`, so a NaN counts down.
+    /// Anything but numbers fails.
+    Within {
+        value: Operand,
+        limit: Operand,
+        step: Operand,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

@@ -895,6 +895,15 @@ const NATIVE_LOOPS: &[&str] = &[
     // interpreter (a guard the random loops once missed).
     "A=1:Z=0\nFOR I=1 TO 10\nA=A+1\nIF I==5 THEN A=A/Z\nNEXT",
     "A=1:Z#=-0.0\nFOR I=1 TO 10\nA=A*2\nIF I==7 THEN B=A/Z#\nNEXT",
+    // FORs whose TO is an expression, tested by `ForCheck`: integers up and
+    // down, real counters and steps, a NaN limit, and a limit that changes.
+    "VAR N=50\nFOR I=0 TO N-1\nA=A+I\nNEXT\n?A,I",
+    "N=40\nFOR I=N-1 TO 0 STEP -1\nA=(A*2+I) AND 65535\nNEXT\n?A,I",
+    "N=20\nFOR I=0 TO N*0.5 STEP 0.25\nA=A+I\nNEXT\n?A,I",
+    "N=20:D#=-0.0\nFOR I#=N*1.5 TO 0 STEP D#-0.5\nA=A+I#\nNEXT\n?A,I#",
+    "A=1E308*10:Q#=A-A:N=20:S=1\nFOR I=0 TO N-1\nB=B+1\nIF I==5 THEN N=Q#\nNEXT\nFOR I=0 TO 9 STEP S+0\nC=C+1\nIF I==3 THEN S=Q#\nNEXT\n?B,C,I",
+    "N=30\nFOR I=0 TO N-1\nIF I==10 THEN N=N-5\nC=C+I\nNEXT\n?C,I",
+    "DEF F N\nVAR I,A%\nFOR I=0 TO N-1\nA%=A%+I*I\nNEXT\n?A%,I\nEND\nF 60:F 0",
 ];
 
 /// How many times a loop runs before it is compiled, with the `jit`

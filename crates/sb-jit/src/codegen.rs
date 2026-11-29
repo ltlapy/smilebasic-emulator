@@ -604,6 +604,31 @@ impl Gen<'_, '_> {
         }
     }
 
+    /// Whether a number is 0 or more, as an `i8`: for a real by `>=`, so
+    /// that -0 is and a NaN is not.
+    fn non_negative(&mut self, v: Val) -> Value {
+        match self.expect_number(v) {
+            Val::Int(x) => self
+                .b
+                .ins()
+                .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, x, 0),
+            Val::Real(x) => {
+                let zero = self.b.ins().f64const(0.0);
+                self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, x, zero)
+            }
+            Val::Dyn { tag, int, real, .. } => {
+                let is = self.is_tag(tag, self.layout.int_tag);
+                let i = self
+                    .b
+                    .ins()
+                    .icmp_imm_s(IntCC::SignedGreaterThanOrEqual, int, 0);
+                let zero = self.b.ins().f64const(0.0);
+                let r = self.b.ins().fcmp(FloatCC::GreaterThanOrEqual, real, zero);
+                self.b.ins().select(is, i, r)
+            }
+        }
+    }
+
     fn bool_int(&mut self, c: Value) -> Val {
         Val::Int(self.b.ins().uextend(types::I32, c))
     }
@@ -767,6 +792,13 @@ impl Gen<'_, '_> {
                     Cond::Truth(a) => {
                         let a = self.read(a)?;
                         self.truth(a)
+                    }
+                    Cond::Within { value, limit, step } => {
+                        let (v, t, s) = (self.read(value)?, self.read(limit)?, self.read(step)?);
+                        let up = self.non_negative(s);
+                        let below = self.compare(BinOp::LessEq, v, t);
+                        let above = self.compare(BinOp::GreaterEq, v, t);
+                        self.b.ins().select(up, below, above)
                     }
                 };
                 let on = self.b.create_block();
