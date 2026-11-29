@@ -2142,7 +2142,14 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             screens.package = Some(Package::new(folder, source, size, simple_ui));
         }
         if web::IN_BROWSER && web::settings_asked() {
-            screens.settings_window = Some(SettingsWindow::new((display_w, display_h)));
+            let size = (display_w, display_h);
+            // The Simple UI keeps its settings in its pause menu, and its
+            // game list would take the keys from the settings window.
+            if !simple_ui {
+                screens.settings_window = Some(SettingsWindow::new(size));
+            } else if screens.pause_menu.is_none() {
+                events::open_pause_menu(machine, &mut screens, home.ran.is_some(), size);
+            }
         }
         machine.set_changes(&debugger.panel.change_watches());
         bench.lap(Stage::Events);

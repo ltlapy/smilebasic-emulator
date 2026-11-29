@@ -143,7 +143,8 @@ ends: DIRECT mode, error, Return|run=STOPS/MAIN.PRG,at=200:key:Return|
 ends: Projects, Run, END|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=100:click:342:75|
 ends: Projects, Run, error, keys wait|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=90:key:Down,at=100:click:342:75,at=200:key:Down,at=210:pad:a,at=215:padup:a|
 ends: Projects, Run, error, Return|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=90:key:Down,at=100:click:342:75,at=200:key:Return|
-ends: Projects, Run, error, F12 waits too|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=90:key:Down,at=100:click:342:75,at=200:key:F12|
+ends: Projects, Run, error, F12|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=90:key:Down,at=100:click:342:75,at=200:key:F12|
+ends: Projects, Run, error, F8, Return|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=90:key:Down,at=100:click:342:75,at=200:key:F8,at=210:key:Return|
 ends: Projects, Run, Simple UI on|at=60:key:F12,at=80:key:Down,at=85:key:Down,at=100:click:342:75,at=110:key:ctrl+shift+F12,at=130:pad:a,at=135:padup:a|
 ends: simple ui, END|at=60:pad:a,at=65:padup:a,at=80:key:Down,at=100:key:Return|--simple-ui
 ends: simple ui, error, A|at=60:pad:a,at=65:padup:a,at=80:key:Down,at=82:key:Down,at=100:key:Return,at=200:pad:b,at=205:padup:b|--simple-ui

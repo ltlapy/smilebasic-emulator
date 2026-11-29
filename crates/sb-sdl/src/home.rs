@@ -103,7 +103,9 @@ impl Home {
     /// press, with no screen open. Only a new press of A or Enter does
     /// anything on the keyboard and the pad: it opens the screen the
     /// program returns to, on a display of `size`. The window and its menu
-    /// bar work as usual. Returns true if the event goes no further.
+    /// bar work as usual, and so do the keys of the menu bar and of
+    /// Projects where the wait ends in Projects. Returns true if the event
+    /// goes no further.
     pub fn waiting_event(
         &self,
         event: &Event,
@@ -145,6 +147,8 @@ impl Home {
                 keymod,
                 ..
             } if function_key(*key).is_none()
+                && !(matches!(key, Keycode::F8 | Keycode::F12)
+                    && lead(screens, simple_ui) == Lead::Projects)
                 && !ctrl(*keymod)
                 && !keymod
                     .intersects(Mod::LALTMOD | Mod::RALTMOD | Mod::LGUIMOD | Mod::RGUIMOD) =>

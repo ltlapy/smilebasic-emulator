@@ -818,6 +818,18 @@ pub fn color_window(
 /// of that Start does not count as a release of the + button. The welcome
 /// screen opens no menu. `restart` says whether the menu offers Restart.
 /// Returns true when the event went to one of these.
+/// Opens the Simple UI's pause menu, unless a screen that allows none
+/// shows. `restart` says whether it offers Restart.
+pub fn open_pause_menu(machine: &Machine, screens: &mut Screens, restart: bool, size: (u32, u32)) {
+    if screens.welcome.is_some() || screens.package_shown() {
+        return;
+    }
+    let running = machine.is_running();
+    let program = running || machine.home_waiting();
+    let settings = MenuSettings::of(&machine.rt.settings);
+    screens.pause_menu = Some(PauseMenu::new(running, program, restart, settings, size));
+}
+
 pub fn pause_hotkeys(
     event: &Event,
     inputs: &mut Inputs,
@@ -859,16 +871,10 @@ pub fn pause_hotkeys(
             _ => false,
         };
         if toggled {
-            screens.pause_menu = match screens.pause_menu {
-                Some(_) => None,
-                None => {
-                    let running = machine.is_running();
-                    let program = running || machine.home_waiting();
-                    let settings = MenuSettings::of(&machine.rt.settings);
-                    let open = PauseMenu::new(running, program, restart, settings, size);
-                    Some(open)
-                }
-            };
+            match screens.pause_menu {
+                Some(_) => screens.pause_menu = None,
+                None => open_pause_menu(machine, screens, restart, size),
+            }
             inputs.plus_down = None;
             return true;
         }
