@@ -211,6 +211,7 @@ In the commit or the hand-over, say what you checked and what you did not.
   there, not into the loop.
 - The order in which the emulator's screens get an event, and the order of
   the loop's steps, are behavior. Moving a block changes them.
+  `screens::Kind` holds the screens' order.
 - A key that a program can read (Esc among them) is never bound to quitting
   or to another action of the emulator.
 - The sdl3 crate refuses to push the renderer's reset events. The frontend
