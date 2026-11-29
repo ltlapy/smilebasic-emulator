@@ -5,6 +5,13 @@
 //! elements itself. The tests in `jit.rs` check those accesses against the
 //! interpreter's element functions.
 //!
+//! [`pure_at`], [`pure1`], [`pure2`] and [`pure3`] call a builtin that
+//! `builtins::is_pure_call` names, the same Rust function `step` and the
+//! fused interpreter call, on a value in a place or on numbers in the
+//! form of [`j::Arg::Number`]. A builtin that fails, or gives anything but
+//! a number, makes the helper return [`DECLINED`]: `step` then runs the
+//! statement and raises the error.
+//!
 //! A panic must not unwind into native code, and an `extern "C"`
 //! function aborts on one that escapes it. Each helper runs its body in
 //! `catch_unwind`, keeps the panic for this thread and returns
@@ -17,6 +24,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use sb_jit as j;
 
+use crate::builtins;
 use crate::value::{ArrayData, Value};
 
 /// The status of a helper that declined the work.
@@ -128,11 +136,127 @@ fn describe(value: &Value) -> j::View {
     }
 }
 
+/// The number native code passes as a tag and payload bits.
+#[inline(always)]
+fn number(tag: u32, bits: u64) -> Option<Value> {
+    match tag {
+        t if t == u32::from(super::INT_TAG) => Some(Value::Int(bits as i32)),
+        t if t == u32::from(super::REAL_TAG) => Some(Value::Real(f64::from_bits(bits))),
+        _ => None,
+    }
+}
+
+/// Builtin `id`, a constant of the code that the lowering took from a
+/// `Micro::Builtin`, on `args`: its number to `ctx.out`, or false.
+#[inline(always)]
+fn pure(ctx: &mut j::Ctx, id: u64, args: &[Value]) -> bool {
+    let builtins::Kind::Function(f) = builtins::get(id as u16).kind else {
+        return false;
+    };
+    let (tag, bits) = match f(args) {
+        Ok(Value::Int(n)) => (super::INT_TAG, n as i64 as u64),
+        Ok(Value::Real(x)) => (super::REAL_TAG, x.to_bits()),
+        _ => return false,
+    };
+    ctx.out = j::Number {
+        tag: u32::from(tag),
+        bits,
+    };
+    true
+}
+
+/// Builtin `id` on the value in `place`, whatever its kind: `LEN` of an
+/// array or a string, `ASC`, or a number.
+pub(super) extern "C" fn pure_at(ctx: *mut j::Ctx, _it: u32, id: u64, place: *const Value) -> u32 {
+    guarded(|| {
+        // SAFETY: native code passes its own `Ctx` and the address of a
+        // place of the tables, which `j::Code::need` bounds and
+        // `Native::enter` checked against their lengths. The tables are
+        // borrowed for the call by `run_fused`'s view, and native code
+        // writes nothing while the helper runs, so a shared reference to
+        // the place and the only reference to the `Ctx` are sound.
+        let (ctx, place) = unsafe { (&mut *ctx, &*place) };
+        pure(ctx, id, std::slice::from_ref(place))
+    })
+}
+
+/// Builtin `id` on one number.
+pub(super) extern "C" fn pure1(ctx: *mut j::Ctx, _it: u32, id: u64, at: u32, ab: u64) -> u32 {
+    guarded(|| {
+        // SAFETY: native code passes its own `Ctx`, which nothing else
+        // uses while the helper runs.
+        let ctx = unsafe { &mut *ctx };
+        let Some(a) = number(at, ab) else {
+            return false;
+        };
+        pure(ctx, id, &[a])
+    })
+}
+
+/// Builtin `id` on two numbers.
+pub(super) extern "C" fn pure2(
+    ctx: *mut j::Ctx,
+    _it: u32,
+    id: u64,
+    at: u32,
+    ab: u64,
+    bt: u32,
+    bb: u64,
+) -> u32 {
+    guarded(|| {
+        // SAFETY: as in `pure1`.
+        let ctx = unsafe { &mut *ctx };
+        let (Some(a), Some(b)) = (number(at, ab), number(bt, bb)) else {
+            return false;
+        };
+        pure(ctx, id, &[a, b])
+    })
+}
+
+/// Builtin `id` on three numbers.
+#[allow(clippy::too_many_arguments)]
+pub(super) extern "C" fn pure3(
+    ctx: *mut j::Ctx,
+    _it: u32,
+    id: u64,
+    at: u32,
+    ab: u64,
+    bt: u32,
+    bb: u64,
+    ct: u32,
+    cb: u64,
+) -> u32 {
+    guarded(|| {
+        // SAFETY: as in `pure1`.
+        let ctx = unsafe { &mut *ctx };
+        let (Some(a), Some(b), Some(c)) = (number(at, ab), number(bt, bb), number(ct, cb)) else {
+            return false;
+        };
+        pure(ctx, id, &[a, b, c])
+    })
+}
+
 /// A helper that always panics, to test that the panic reaches the caller
 /// of native code and does not abort.
 #[cfg(test)]
 pub(super) extern "C" fn panics(_ctx: *mut j::Ctx) -> u32 {
     guarded(|| panic!("a helper's panic"))
+}
+
+/// The address of the helper that calls a pure builtin on `argc`
+/// arguments, the one in a place for `in_place`.
+pub(super) fn pure_address(argc: usize, in_place: bool) -> Option<usize> {
+    type At = extern "C" fn(*mut j::Ctx, u32, u64, *const Value) -> u32;
+    type One = extern "C" fn(*mut j::Ctx, u32, u64, u32, u64) -> u32;
+    type Two = extern "C" fn(*mut j::Ctx, u32, u64, u32, u64, u32, u64) -> u32;
+    type Three = extern "C" fn(*mut j::Ctx, u32, u64, u32, u64, u32, u64, u32, u64) -> u32;
+    Some(match (argc, in_place) {
+        (1, true) => pure_at as At as usize,
+        (1, false) => pure1 as One as usize,
+        (2, false) => pure2 as Two as usize,
+        (3, false) => pure3 as Three as usize,
+        _ => return None,
+    })
 }
 
 /// The address of [`view`], the region's viewer.

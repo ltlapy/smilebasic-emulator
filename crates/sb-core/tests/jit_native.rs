@@ -334,3 +334,28 @@ fn views_last_one_call() {
         assert!(runs >= least, "{source}: entered {runs} times");
     }
 }
+
+/// Loops that call pure builtins run natively from their first NEXT to
+/// their end: VREAL's, ABS, MIN and MAX on integers and reals, a FOR whose
+/// TO is the length of an array, LEN of a string.
+#[test]
+fn pure_builtin_loops_run_natively() {
+    if !cfg!(feature = "jit") || cfg!(miri) {
+        return;
+    }
+    let sources = [
+        "VAR X#,Y#\nFOR I=1 TO 200\nX#=X#*0.999+I*0.25\nY#=SQR(X#)*0.01+SIN(Y#)\nNEXT\n?X#,Y#",
+        "FOR I=-50 TO 50\nA=A+ABS(I)+MIN(I,3)+MAX(I*0.5,-2,1)\nB=B+ABS(I*0.5)\nNEXT\n?A,B",
+        "DIM D#[40]:S$=\"ABC\"\nFOR I=0 TO LEN(D#)-1\nD#[I]=COS(I*0.1)+LEN(S$)\nNEXT\n?D#[0],D#[39]",
+    ];
+    let mut left = Vec::new();
+    for source in sources {
+        let (plain, _) = run(source, false, false);
+        let (native, runs) = run(source, true, true);
+        assert_eq!(native, plain, "{source}");
+        if runs != 1 {
+            left.push(format!("{source}\nentered {runs} times"));
+        }
+    }
+    assert!(left.is_empty(), "{}", left.join("\n\n"));
+}

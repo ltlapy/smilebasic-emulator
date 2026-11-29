@@ -28,12 +28,16 @@
 //! `FastOp::Index1Store`, are read and written by native code through a
 //! view of each array, which [`helpers::view`] fills the first time a call
 //! uses it. The tests in this file check them against the interpreter's
-//! element functions.
+//! element functions. Pure builtins in chain steps are calls of helpers
+//! that run the builtin's own function.
 //!
 //! PROTOTYPE LIMITS, each needed by the full version:
 //! - only loops in which every entry is a chain or a stack-free entry are
-//!   compiled: no builtins, DEF calls, GOSUBs, host calls or stack
-//!   entries, so no array elements of three or four indexes;
+//!   compiled: no builtins but the pure ones of chains, no DEF calls,
+//!   GOSUBs, host calls or stack entries, so no array elements of three or
+//!   four indexes;
+//! - a pure builtin is a call of a helper, which builds its arguments as
+//!   values;
 //! - a view lives for one call of native code, so a loop entered often
 //!   for few iterations fills its views each time;
 //! - a FOR's NEXT has a native form for integers only;
@@ -659,8 +663,12 @@ impl Places<'_> {
     /// A place to read: a variable, a chain's hidden place, or the number
     /// a constant's place holds, which is never written.
     fn operand(&self, v: Var) -> Option<j::Operand> {
-        let index = v.index();
-        if v.table() == 1 {
+        self.operand_at(v.table(), v.index())
+    }
+
+    /// [`Places::operand`] of the place `index` of `table`.
+    fn operand_at(&self, table: usize, index: usize) -> Option<j::Operand> {
+        if table == 1 {
             return Some(j::Operand::Place(place(1, index)?));
         }
         let Some(k) = index.checked_sub(self.globals) else {
@@ -1054,9 +1062,20 @@ fn lower_micro(p: &Places, m: &Micro) -> Option<j::Step> {
             index: j::Index::Two(p.operand(i)?, p.operand(j)?),
             value: p.operand(value)?,
         }),
-        // PROTOTYPE LIMIT: builtins need helpers of their own, and a pushed
-        // value needs the stack.
-        M::Builtin { .. } | M::Push(_) => None,
+        M::Builtin { id, argc, args, to } => {
+            let argc = usize::from(argc);
+            if !crate::builtins::is_pure_call(id, argc) {
+                return None;
+            }
+            let mut operands = [j::Operand::Int(0); 3];
+            for (k, operand) in operands.iter_mut().enumerate().take(argc) {
+                // More than one argument sits in places in a row.
+                *operand = p.operand_at(args.table(), args.index().checked_add(k)?)?;
+            }
+            pure_call(id, operands.get(..argc)?, p.dest(to)?)
+        }
+        // PROTOTYPE LIMIT: a pushed value needs the stack.
+        M::Push(_) => None,
     }
 }
 
@@ -1067,6 +1086,38 @@ fn array(p: &Places, v: Var) -> Option<j::Place> {
         j::Operand::Place(place) => Some(place),
         _ => None,
     }
+}
+
+/// The call of `helper` with `args`, which must be what it takes.
+fn helper_call(helper: usize, args: &[j::Arg], to: Option<j::Dest>) -> Option<j::Step> {
+    let mut all = [None; j::MOST_ARGS];
+    if args.len() > all.len() {
+        return None;
+    }
+    for (slot, arg) in all.iter_mut().zip(args) {
+        *slot = Some(*arg);
+    }
+    Some(j::Step::Call {
+        helper,
+        args: all,
+        to,
+    })
+}
+
+/// The call of pure builtin `id` on `args`, to `to`: one argument in a
+/// variable is passed where it is, so that `LEN` can take an array or a
+/// string; any other argument as a number, which native code checks
+/// before the call.
+fn pure_call(id: u16, args: &[j::Operand], to: j::Dest) -> Option<j::Step> {
+    let id = j::Arg::Number(j::Operand::Int(i32::from(id)));
+    let in_place = matches!(args, [j::Operand::Place(_)]);
+    let helper = helpers::pure_address(args.len(), in_place)?;
+    let mut all = vec![id];
+    all.extend(args.iter().map(|&a| match a {
+        j::Operand::Place(p) if in_place => j::Arg::Address(p),
+        a => j::Arg::Number(a),
+    }));
+    helper_call(helper, &all, Some(to))
 }
 
 /// `base[i]` to `to`, for `Micro::Index1` and `FastOp::Index1Store`.
@@ -1694,6 +1745,105 @@ mod tests {
         assert!(empty_views(&r).is_none(), "borrowed");
         drop(views);
         assert!(empty_views(&r).is_some());
+    }
+
+    /// Every pure builtin, through native code, on every value of the 29
+    /// for one argument (from a place, which also takes strings and
+    /// arrays, and carried as a constant) and on pairs and triples of fewer
+    /// for more: the same number to the bit as the builtin's own function
+    /// gives, or a failure where it fails or gives no number, with nothing
+    /// written.
+    #[test]
+    fn native_pure_builtins_agree_with_the_interpreter() {
+        if !j::SUPPORTED {
+            return;
+        }
+        use crate::builtins;
+        let values = values();
+        let mut ones = values.clone();
+        ones.extend(bases());
+        ones.push(Value::str(""));
+        let few: Vec<Value> = [0, 4, 5, 6, 8, 14, 15, 16, 17, 19, 22, 25, 26, 27]
+            .iter()
+            .map(|&k| values[k].clone())
+            .collect();
+        let fewer: Vec<Value> = [0, 5, 6, 15, 17, 22, 25]
+            .iter()
+            .map(|&k| values[k].clone())
+            .collect();
+        let mut tried = 0;
+        let names = [
+            "LEN", "ASC", "INT", "FLOAT", "FLOOR", "ROUND", "CEIL", "ABS", "SGN", "SQR", "POW",
+            "EXP", "LOG", "SIN", "COS", "TAN", "ASIN", "ACOS", "ATAN", "SINH", "COSH", "TANH",
+            "DEG", "RAD", "MIN", "MAX",
+        ];
+        for name in names {
+            let id = builtins::lookup(name, builtins::Form::Function).expect("a builtin");
+            assert!((1..=3).any(|n| builtins::is_pure_call(id, n)), "{name}");
+            let builtins::Kind::Function(f) = builtins::get(id).kind else {
+                unreachable!("pure builtins are functions");
+            };
+            for argc in (1..=3).filter(|&n| builtins::is_pure_call(id, n)) {
+                let mut sets: Vec<Vec<Value>> = Vec::new();
+                match argc {
+                    1 => sets.extend(ones.iter().map(|v| vec![v.clone()])),
+                    2 => {
+                        for a in &few {
+                            sets.extend(few.iter().map(|b| vec![a.clone(), b.clone()]));
+                        }
+                    }
+                    _ => {
+                        for a in &fewer {
+                            for b in &fewer {
+                                sets.extend(
+                                    fewer.iter().map(|c| vec![a.clone(), b.clone(), c.clone()]),
+                                );
+                            }
+                        }
+                    }
+                }
+                let placed: Vec<j::Operand> = (1..=argc as u32)
+                    .map(|k| j::Operand::Place(at(k)))
+                    .collect();
+                let from_places = one_entry(vec![
+                    pure_call(id, &placed, j::Dest::Place(at(0))).expect("lowers"),
+                ]);
+                for args in sets {
+                    let want = match f(&args) {
+                        Ok(Value::Int(n)) => Some((1, n as u32 as u64)),
+                        Ok(Value::Real(x)) => Some((2, x.to_bits())),
+                        _ => None,
+                    };
+                    let constants: Option<Vec<j::Operand>> = args.iter().map(carried).collect();
+                    let numbers = constants.is_some();
+                    let constants = constants.map(|c| {
+                        one_entry(vec![
+                            pure_call(id, &c, j::Dest::Place(at(0))).expect("lowers"),
+                        ])
+                    });
+                    for code in std::iter::once(&from_places).chain(&constants) {
+                        let mut table = vec![Value::Int(77)];
+                        table.extend(args.iter().cloned());
+                        let what = format!("{name}{args:?}");
+                        match (run_on(code, &mut table), want) {
+                            ((j::EXIT, 100, 6), Some(w)) => {
+                                assert_eq!(kind_and_bits(&table[0]), Some(w), "{what}")
+                            }
+                            ((j::FAIL, 0, 10), want) => {
+                                assert!(matches!(table[0], Value::Int(77)), "{what}");
+                                // Native code leaves more to the
+                                // interpreter only where it takes no
+                                // value but a number.
+                                assert!(want.is_none() || (argc > 1 && !numbers), "{what}");
+                            }
+                            (got, want) => panic!("{what}: native {got:?}, interpreter {want:?}"),
+                        }
+                        tried += 1;
+                    }
+                }
+            }
+        }
+        assert!(tried > 4000, "{tried}");
     }
 
     /// A helper's panic comes out of `helpers::run` once native code has

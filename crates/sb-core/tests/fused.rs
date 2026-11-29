@@ -904,11 +904,11 @@ const NATIVE_LOOPS: &[&str] = &[
     "A=1E308*10:Q#=A-A:N=20:S=1\nFOR I=0 TO N-1\nB=B+1\nIF I==5 THEN N=Q#\nNEXT\nFOR I=0 TO 9 STEP S+0\nC=C+1\nIF I==3 THEN S=Q#\nNEXT\n?B,C,I",
     "N=30\nFOR I=0 TO N-1\nIF I==10 THEN N=N-5\nC=C+I\nNEXT\n?C,I",
     "DEF F N\nVAR I,A%\nFOR I=0 TO N-1\nA%=A%+I*I\nNEXT\n?A%,I\nEND\nF 60:F 0",
-    // Array elements, which native code reads and writes through helpers:
+    // Array elements, which native code reads and writes through views:
     // VARRAY's loop, GARRAY's store into a 2D array at indexes read from
     // arrays, GAME's face loop with a real stored into an integer array,
     // elements indexed by elements, arrays in a DEF's own variables and
-    // local to a function, and the cases a helper leaves to the
+    // local to a function, and the cases native code leaves to the
     // interpreter: a string array, an index out of range, two indexes on
     // a 1D array, a base that changes to another array or a number.
     VARRAY_LOOP,
@@ -923,6 +923,15 @@ const NATIVE_LOOPS: &[&str] = &[
     "DIM A%[6]\nFOR I=0 TO 20\nA%[I MOD 6]=A%[(I+1) MOD 6]-I\nIF I==12 THEN B=A%[1,2]\nNEXT",
     "DIM P%[4],Q#[4]:W=P%\nFOR I=0 TO 40\nW[I AND 3]=W[(I+3) AND 3]+1.5\nIF I==20 THEN W=Q#\nIF I==30 THEN W=7\nNEXT\n?P%[1],Q#[2]",
     "DIM A%[4]:N#=1E308*10:Q#=N#-N#\nFOR I=0 TO 30\nA%[I AND 3]=I*0.75\nIF I==9 THEN A%[1]=Q#\nIF I==19 THEN A%[2]=-2147483648.5\nNEXT\n?A%[0],A%[1]",
+    // Pure builtins, which native code calls through helpers: VREAL's
+    // loop, the absolute value, minimum and maximum of game loops, a FOR
+    // whose TO is the length of an array, LEN of a string, and builtins
+    // that fail (SQR of a negative, a string argument) on one iteration.
+    "VAR X#,Y#\nFOR I=1 TO 200\nX#=X#*0.999+I*0.25\nY#=SQR(X#)*0.01+SIN(Y#)\nNEXT\n?X#,Y#",
+    "FOR I=-50 TO 50\nA=A+ABS(I)+MIN(I,3)+MAX(I*0.5,-2,1)\nB=B+FLOOR(I/3)+SGN(I)+POW(1.5,I AND 3)\nNEXT\n?A,B",
+    "DIM D#[40]:S$=\"ABC\"\nFOR I=0 TO LEN(D#)-1\nD#[I]=COS(I*0.1)+ATAN(I,3)+LEN(S$)\nNEXT\n?D#[0],D#[39]",
+    "FOR I=1 TO 40\nA=A+SQR(20-I)\nNEXT\n?A",
+    "S$=\"X\":B=4\nFOR I=1 TO 40\nA=A+ABS(B)\nIF I==30 THEN B=S$\nNEXT\n?A",
 ];
 
 /// VARRAY's loop.

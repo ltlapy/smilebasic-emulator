@@ -15,7 +15,9 @@
 //! with too many indexes, indexes at and past the edges and not numbers,
 //! reals and strings stored into each kind, a variable that names one
 //! array and then another or none, arrays passed to a DEF and local to
-//! one, and arrays that change size or are replaced in the loop.
+//! one, and arrays that change size or are replaced in the loop. Pure
+//! builtins on numbers of every kind, on strings and arrays, and on
+//! values they refuse.
 //!
 //! Without the feature the test runs a few, fused against unfused. The
 //! count of programs is `SB_JIT_PROGRAMS` (default [`DEFAULT`]), from the
@@ -215,7 +217,8 @@ impl Gen<'_> {
         if depth >= 2 || self.r.chance(3) {
             return self.leaf();
         }
-        match self.r.below(10) {
+        match self.r.below(12) {
+            10 | 11 => self.builtin(depth),
             0 => format!("-({})", self.expr(depth + 1)),
             1 => format!("{}({})", self.r.pick(&["NOT ", "!"]), self.expr(depth + 1)),
             2 => format!("-{}", self.r.pick(&["A", "B", "K%", "X#", "Q#", "Z#"])),
@@ -225,6 +228,42 @@ impl Gen<'_> {
                 let b = self.expr(depth + 1);
                 format!("({a}) {op} ({b})")
             }
+        }
+    }
+
+    /// A pure builtin, which native code calls through a helper: on
+    /// numbers of every kind, NaN and infinity among them, on a string or
+    /// an array for LEN, and on values the builtin refuses.
+    fn builtin(&mut self, depth: u32) -> String {
+        match self.r.below(6) {
+            0 => {
+                let of = match self.arrays && self.r.chance(2) {
+                    true => self.r.pick(BASES),
+                    false => self.r.pick(&["S$", "A", "\"ABC\""]),
+                };
+                format!("LEN({of})")
+            }
+            1 => format!(
+                "{}({},{})",
+                self.r.pick(&["MIN", "MAX", "POW", "ATAN", "LOG"]),
+                self.expr(depth + 1),
+                self.expr(depth + 1)
+            ),
+            2 => format!(
+                "{}({},{},{})",
+                self.r.pick(&["MIN", "MAX"]),
+                self.expr(depth + 1),
+                self.leaf(),
+                self.leaf()
+            ),
+            _ => format!(
+                "{}({})",
+                self.r.pick(&[
+                    "ABS", "SGN", "FLOOR", "INT", "SQR", "SIN", "COS", "ROUND", "CEIL", "EXP",
+                    "LOG", "ATAN", "DEG", "FLOAT", "TANH", "ASC",
+                ]),
+                self.expr(depth + 1)
+            ),
         }
     }
 
