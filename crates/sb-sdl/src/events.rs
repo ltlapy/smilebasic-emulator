@@ -845,7 +845,9 @@ pub fn pause_hotkeys(
             Event::GamepadButtonDown {
                 button: Button::Start,
                 ..
-            } if inputs.hotkeys.start_down(true, select) == simple_ui::Start::Quit => {
+            } if !web::IN_BROWSER
+                && inputs.hotkeys.start_down(true, select) == simple_ui::Start::Quit =>
+            {
                 (screens.pause_menu, inputs.plus_down, *quit) = (None, None, true);
                 return true;
             }

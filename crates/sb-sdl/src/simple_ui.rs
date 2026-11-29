@@ -23,6 +23,7 @@ use crate::ui::{
     BACKGROUND, CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, draw_text, draw_text_double,
     draw_text_scaled, fill, image_scaled, text_width,
 };
+use crate::web;
 
 /// The UI's height at a scale of 1: at a whole multiple of it or more,
 /// UI pixels are that many screen pixels across.
@@ -270,7 +271,11 @@ impl PauseMenu {
         if program {
             rows.push(Some(Choice::List));
         }
-        rows.extend([Some(Choice::Quit), None]);
+        // A browser's page has nothing to quit to.
+        if !web::IN_BROWSER {
+            rows.push(Some(Choice::Quit));
+        }
+        rows.push(None);
         rows.extend(SETTINGS.map(Some));
         let mut menu = PauseMenu {
             rows,
@@ -665,6 +670,14 @@ const WELCOME_LINES: [&str; 3] = [
     "Select+A opens the menu.",
     "Select+Start quits.",
 ];
+/// The lines to show: in a browser, without the one about quitting.
+fn welcome_lines() -> &'static [&'static str] {
+    match web::IN_BROWSER {
+        true => &WELCOME_LINES[..2],
+        false => &WELCOME_LINES,
+    }
+}
+
 /// The text around the A in "Press A to continue".
 const PRESS: (&str, &str) = ("Press", "to continue");
 const WELCOME_NOTE: &str = "The button you press is used as A.";
@@ -716,7 +729,7 @@ impl Welcome {
         self.size = size;
         let room = size.0.saturating_sub(2 * PAD).max(CHAR);
         let wrapped = |text: &str| wrap(text, room);
-        self.lines = WELCOME_LINES.iter().flat_map(|l| wrapped(l)).collect();
+        self.lines = welcome_lines().iter().flat_map(|l| wrapped(l)).collect();
         self.note = wrapped(WELCOME_NOTE);
         self.big_title = 2 * text_width(crate::TITLE) <= room;
     }
