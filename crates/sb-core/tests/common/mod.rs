@@ -62,6 +62,8 @@ pub fn hot_after(runs: u32) {
     HOT_AFTER.with(|h| h.set(runs));
     #[cfg(feature = "jit")]
     sb_core::jit::set_hot_after(runs);
+    #[cfg(feature = "jit")]
+    sb_core::jit::set_earn_units(0);
 }
 
 /// Runs `f` with native code made (`on`) or not for the programs VMs take
@@ -81,6 +83,9 @@ pub fn with_native<T>(on: bool, f: impl FnOnce() -> T) -> T {
         }
         let _restore = Restore;
         sb_core::jit::set_hot_after(HOT_AFTER.with(std::cell::Cell::get));
+        // Every loop that can have native code gets it and keeps it,
+        // however little it earns: the tests compare what it does.
+        sb_core::jit::set_earn_units(0);
         sb_core::jit::set_enabled(on);
         f()
     }

@@ -1815,15 +1815,21 @@ impl Vm {
                 // chain's failure.
                 #[cfg(feature = "jit")]
                 FastOp::Native(head) => {
+                    if let Some(original) = program.native.asleep(head, pc) {
+                        entry = original;
+                        continue 'entry;
+                    }
                     // The stack of the running DEF or program starts where
                     // its call, or the EXEC that started it, left it.
-                    let base = match (execs.last(), frames.last()) {
-                        (Some(e), _) if frames.len() <= e.frames => e.stack,
-                        (_, Some(f)) => f.stack_base,
-                        (_, None) => 0,
-                    };
                     let on = crate::jit::Stack {
-                        above: stack.len().saturating_sub(base),
+                        above: |stack: &[Value]| {
+                            let base = match (execs.last(), frames.last()) {
+                                (Some(e), _) if frames.len() <= e.frames => e.stack,
+                                (_, Some(f)) => f.stack_base,
+                                (_, None) => 0,
+                            };
+                            stack.len().saturating_sub(base)
+                        },
                         values: stack,
                     };
                     match program.native.enter(program, head, &mut vars, on, pc, left) {
