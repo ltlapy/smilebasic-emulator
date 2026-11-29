@@ -38,12 +38,14 @@ uses no threads.
 
 - **One loop, kept as it is.** The window's loop never returns, and a page must give the
   browser its turn. Asyncify does that at each present and each wait.
-- **The page sizes the window.** The canvas takes the page above the bar and follows the
-  browser window's size. The menus leave out Quit, Open projects folder, the window sizes
+- **The page sizes the window.** The canvas is the largest 16:9 that fits above the bar,
+  on a gray page, and follows the browser window's size. **Fill window** in the bar gives
+  it all of the browser's window; the bar then shows when the pointer reaches the bottom
+  edge. The menus leave out Quit, Open projects folder, the window sizes
   and the separate editor window.
 - **A bar below the screen** has what only the page can do, and a few keys as buttons: Run
   (F5), Stop (Pause) and Projects (F12), which a browser may keep for itself, then Files,
-  Restart and Fullscreen. The emulator's own menu bar is still there.
+  Restart, Fill window and Fullscreen. The emulator's own menu bar is still there.
 - **No second thread.** The frames that the standby thread runs while the main thread is
   blocked ([frame-thread.md](../development/frame-thread.md)) do not run. The JIT is off.
 - **Add `?software` to the address** to draw with SDL's software renderer in place of

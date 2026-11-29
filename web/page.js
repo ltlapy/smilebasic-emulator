@@ -62,8 +62,27 @@ function wireBar() {
     else Module.canvas.requestFullscreen();
   };
   // SDL sizes the canvas's pixels when the window's size changes, and a
-  // canvas that goes fullscreen changes size without that.
-  document.addEventListener('fullscreenchange', () => window.dispatchEvent(new Event('resize')));
+  // canvas that goes fullscreen or fills the window changes size without
+  // that.
+  const resized = () => window.dispatchEvent(new Event('resize'));
+  document.addEventListener('fullscreenchange', resized);
+  const fill = document.getElementById('fill');
+  const setFill = on => {
+    document.body.classList.toggle('fill', on);
+    fill.textContent = on ? 'Show smaller' : 'Fill window';
+    resized();
+  };
+  fill.onclick = () => {
+    const on = !document.body.classList.contains('fill');
+    localStorage.setItem('sb-fill', on ? '1' : '');
+    setFill(on);
+  };
+  setFill(localStorage.getItem('sb-fill') === '1');
+  // The bar stays up while the Files panel hangs from it.
+  const panel = document.getElementById('files-panel');
+  new MutationObserver(() => {
+    document.getElementById('bar').classList.toggle('held', panel.classList.contains('open'));
+  }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   sbFiles.panel(Module, document.getElementById('files-toggle'), document.getElementById('files-panel'));
 }
 
