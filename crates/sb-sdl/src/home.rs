@@ -16,6 +16,29 @@ use crate::screens::Screens;
 use crate::simple_ui::{self, GameList};
 use crate::toast::Toasts;
 
+/// The screen that the end of a program run by one of the screens leads
+/// to. It follows what shows when the program ends, not what ran it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Lead {
+    /// The window of a package that runs isolated, whichever screen ran
+    /// the program; `Package::follow` shows it.
+    Package,
+    GameList,
+    Projects,
+}
+
+/// Where the end of a program leads now, with the Simple UI on if
+/// `simple_ui`.
+pub fn lead(screens: &Screens, simple_ui: bool) -> Lead {
+    if screens.package_isolated() {
+        Lead::Package
+    } else if simple_ui {
+        Lead::GameList
+    } else {
+        Lead::Projects
+    }
+}
+
 /// What the screens that run programs keep for the return to them.
 pub struct Home {
     /// Where Projects were when Run left them.
@@ -69,7 +92,7 @@ impl Home {
                 && screens.pause_menu.is_none()
                 && !machine.is_running()
                 && !machine.home_waiting()
-                && !screens.package_isolated()
+                && lead(screens, simple_ui) == Lead::GameList
             {
                 screens.game_list = Some(GameList::new(&machine.rt.storage, size, &self.list));
             }
@@ -100,17 +123,19 @@ impl Home {
                 button: Button::East,
                 ..
             } => {
-                // A package's program ends in its own window.
-                if machine.home_press() && !screens.package_isolated() {
-                    if simple_ui {
-                        machine.tidy();
-                    }
-                    let storage = &machine.rt.storage;
-                    if simple_ui {
-                        screens.game_list = Some(GameList::new(storage, size, &self.list));
-                    } else {
-                        screens.manager =
-                            Some(ProjectManager::reopen(storage, size, &self.projects));
+                if machine.home_press() {
+                    match lead(screens, simple_ui) {
+                        Lead::Package => {}
+                        Lead::GameList => {
+                            machine.tidy();
+                            let storage = &machine.rt.storage;
+                            screens.game_list = Some(GameList::new(storage, size, &self.list));
+                        }
+                        Lead::Projects => {
+                            let storage = &machine.rt.storage;
+                            screens.manager =
+                                Some(ProjectManager::reopen(storage, size, &self.projects));
+                        }
                     }
                 }
                 true
@@ -214,6 +239,13 @@ mod tests {
     }
 
     const UNTIDY: &str = "BACKCOLOR #C_RED\nBGMPLAY 1\n";
+
+    #[test]
+    fn an_end_leads_to_the_screen_of_the_ui_that_shows() {
+        let screens = Screens::default();
+        assert_eq!(lead(&screens, true), Lead::GameList);
+        assert_eq!(lead(&screens, false), Lead::Projects);
+    }
 
     #[test]
     fn simple_ui_tidies_whenever_it_goes_back_to_the_list() {

@@ -23,7 +23,7 @@ use crate::colors::ColorWindow;
 use crate::debug_panel::{DebugPanel, Hit, Typed};
 use crate::dialog::{Answer, Dialog};
 use crate::file_dialogs::FilePicker;
-use crate::home::{run_from_list, simple_ui_leave};
+use crate::home::{self, Lead, run_from_list, simple_ui_leave};
 use crate::inputs::Inputs;
 use crate::menu::{Action, MenuBar};
 use crate::package::{self, Input};
@@ -934,9 +934,9 @@ pub fn pause_menu(
         Some(simple_ui::Choice::List) => {
             screens.pause_menu = None;
             simple_ui_leave(machine);
-            // A package's program ends in its own window, which leaves its
-            // storage for the user's.
-            if !screens.package_isolated() {
+            // The pause menu is the Simple UI's. A package's program ends
+            // in its own window, which leaves its storage for the user's.
+            if home::lead(screens, true) == Lead::GameList {
                 screens.game_list = Some(GameList::new(&machine.rt.storage, size, memory));
             }
         }
