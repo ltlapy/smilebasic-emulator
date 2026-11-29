@@ -62,26 +62,29 @@
   body.touch #pad {
     display: block; position: fixed; inset: 0; z-index: 3; pointer-events: none;
     --u: min(12.5vmin, 56px); color: #fff; font-weight: 600;
+    /* Dark around the white, to show on a bright screen as on a dark one. */
+    text-shadow: 0 0 3px #000, 0 0 1px #000;
     user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   }
   #pad > * { position: absolute; pointer-events: auto; touch-action: none; }
   #pad .key, #pad-face > *, #pad-stick, #pad-cross {
     display: flex; align-items: center; justify-content: center;
-    background: #fff3; border: 1px solid #fff6; box-sizing: border-box;
+    background: #5558; border: 1px solid #fffa; box-sizing: border-box;
+    box-shadow: 0 0 0 1px #0009, inset 0 0 0 1px #0004;
   }
   #pad .key { width: calc(var(--u) * 1.5); height: calc(var(--u) * 0.9); border-radius: calc(var(--u) * 0.3); }
-  #pad .down, #pad-face > .down { background: #fff9; }
+  #pad .down, #pad-face > .down { background: #fffb; }
   #pad-cross {
     left: calc(var(--u) * 0.5); bottom: calc(var(--u) * 0.4); width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6);
     border-radius: 50%; background:
-      linear-gradient(#fff6, #fff6) center / 34% 100% no-repeat,
-      linear-gradient(#fff6, #fff6) center / 100% 34% no-repeat, #fff2;
+      linear-gradient(#fff7, #fff7) center / 34% 100% no-repeat,
+      linear-gradient(#fff7, #fff7) center / 100% 34% no-repeat, #5558;
   }
   #pad-stick {
     left: calc(var(--u) * 0.7); bottom: calc(var(--u) * 3.15); width: calc(var(--u) * 2.2); height: calc(var(--u) * 2.2);
     border-radius: 50%;
   }
-  #pad-stick > div { width: 50%; height: 50%; border-radius: 50%; background: #fff8; pointer-events: none; }
+  #pad-stick > div { width: 50%; height: 50%; border-radius: 50%; background: #fffa; box-shadow: 0 0 0 1px #0009; pointer-events: none; }
   #pad-face { right: calc(var(--u) * 0.5); bottom: calc(var(--u) * 0.5); width: calc(var(--u) * 3.2); height: calc(var(--u) * 3.2); pointer-events: none; }
   #pad-face > * { position: absolute; width: 36%; height: 36%; border-radius: 50%; pointer-events: auto; touch-action: none; }
   #pad-face > [data-button=X] { left: 32%; top: 0; }
