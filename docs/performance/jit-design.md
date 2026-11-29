@@ -295,7 +295,9 @@ The prototype ends a region at any call. The full version:
   bit; Cranelift's own `sqrt` would match, but no other function of the
   C library or `libm` is required to.
 - **Host commands and the other builtins**: native code returns to
-  `run_fast`, which calls `host_call` and `builtin_call` as now.
+  `run_fast`, which calls `host_call` and `builtin_call` as now, and
+  continues at a resume point after the call
+  ([Regions that continue after calls](#regions-that-continue-after-calls)).
 
 ### Panics and unwinding
 
@@ -1213,6 +1215,216 @@ interpreter costs 2.6% more on GAME and 6.0% more on SPMOVE where native
 code does not run. The device run decides; until then the 10% is
 plausible, not shown.
 
+## Regions that continue after calls
+
+Stage 5. A loop that calls a host command (`SPOFS`, `GTRI`) or a builtin
+that is not pure has no region so far, because no native path leads back
+to its head. This section is the design; the code follows it in the order
+given at its end.
+
+### What was chosen
+
+Native code does not make the call. It returns to `run_fused` before the
+call's entry, the interpreter makes the call with the code it has
+(`run_fast`, `host_call`, `builtin_call`), and the entry after the call is
+a second way into the same region, a *resume point*. Three parts:
+
+1. **Resume points.** `attach` puts `FastOp::Native` at each entry of a
+   loop that has a native form and follows an entry the interpreter keeps
+   on this list: `Host`, `Call`, and, if the count of step D says so,
+   `CallDef`, `CallArgs` and `Gosub`. The head record of a resume point
+   names its loop's head. `Native::enter` runs the loop's code from there
+   if the loop has code, and the replaced entry otherwise. A region's
+   function starts with a jump table over its entry points, indexed by
+   `Ctx::entry`; an index outside the table leaves without progress.
+2. **Stack values.** The arguments of a call are stack entries (`Push`,
+   `Push2`, `Vars`, `Binary`, `Swapped`, `Under`, `Unary`, `Truthy`,
+   `Index1Vars`, `Reverse`, `Swap`, a chain's `Micro::Push`), and so are
+   `&&`, `||` and what takes a call's result (`Store`, `JumpIfFalse`,
+   `JumpIfTrue`, `SwappedStore`, `UnderStore`, `StoreIndex1Vars`). The
+   lowering follows the stack's depth from the head (0) through each
+   entry and names the value at depth `i` `Operand::Stack(i)`, a number
+   that native code keeps in a register across entries. Every entry of a
+   region has one depth at its start; an entry reached at two depths, a
+   depth above 16, or a pop below the depth at the head leaves the entry
+   out. Only numbers are stack values: a `Push` of a string or an array
+   leaves native code before that entry, without counting as a failure.
+3. **Handing the stack over.** Wherever native code returns (the next
+   entry is outside the region, the budget, a failure), it writes the
+   stack values of that point to `Ctx::stack` and their count to
+   `Ctx::depth`, and `Native::enter` pushes them on the VM's stack, in
+   Rust. At a resume point of depth `d`, `enter` takes the top `d` values
+   off the VM's stack into `Ctx::stack` first, and runs the replaced
+   entry instead if one of them is not a number or the stack above the
+   running DEF's base is not `d` deep. The VM's stack holds, at every
+   point where the interpreter runs, what it would hold without native
+   code.
+
+Nothing else changes: values in places are in memory at every entry
+boundary already (only hidden places and stack values live in
+registers), and a region still returns `EXIT` or `FAIL` with `pc` and
+`left`.
+
+### Why not a helper that makes the call
+
+The other candidate was a `Step::Call` of a helper that runs `host_call`
+from inside native code. It saves the return and the entry. It was
+rejected for three reasons.
+
+- **The call needs the whole VM.** `host_call` uses the stack, the
+  frames, the DATA position, the host and the work counters, while
+  `run_fused` holds the globals and locals borrowed in its `Vars` view
+  for native code. A helper would reach the VM through a raw pointer
+  under those borrows, or `run_fused` would have to give them up around
+  every region. With the return, the interpreter's own code makes the
+  call from where it makes it now, under Rust's checks.
+- **Views would have to end inside a call.** A host command or builtin
+  can resize, replace or drop an array. With a helper, native code would
+  have to forget every view after each such call, and a missed reload is
+  a use after free. With the return, the rule stays "a view lasts one
+  call of native code": the command runs between two calls, and `enter`
+  empties the views before each. The memory-safety argument of
+  [Why a view stays valid for a call](#why-a-view-stays-valid-for-a-call)
+  holds word for word.
+- **Every outcome would need a second path.** An error that puts the
+  arguments back, `Retry` for a command that waits a frame, the stack's
+  room, the work report, a callback that continues in another slot:
+  `run_fast` and `settle` handle them, and rule 2 would need each
+  reproduced from a native frame.
+
+The price is one return and one entry per call. Measured on x86-64 on
+this branch (a DEF whose loop runs 1, 2 and 4 iterations per call, the
+`jit` build against the same build with `SB_JIT=0`): entering and
+leaving a region costs about 245 instructions more than interpreting
+its first pass, against 80 per native iteration and 254 per interpreted
+one. A helper call is about 95
+([Array elements through helpers](#array-elements-through-helpers)), so
+the helper design would save about 150 instructions per call, before
+any work on `enter` (the 245 has not been taken apart; an entry with no
+views to empty and no countdown should cost less). For scale, in the
+same build one `SPOFS 0,X#[K],Y#[K]` in a loop costs 1,153 instructions
+an iteration, of which the command itself is about 650 and the
+interpreter's work on its arguments about 500; `R=BUTTON(0)` costs 632.
+Native arguments (an estimate: 60) plus the return and entry (245)
+bring the 1,153 to about 955, 17% less; with an entry of 100, to 810.
+The host command's own instructions stay, so a loop of host commands
+gains tens of percent of its program time, not a factor.
+
+Splitting a loop into one region per stretch between calls was the
+third candidate. It is the same design with more functions, more
+`FastOp::Native` records and no shared entry code, so it was dropped.
+
+### Exactness
+
+- **Budget and `pc`.** Native code leaves before the call's entry with
+  the `pc` and `left` it has today for an entry outside the region.
+  `run_fused` tests the budget for the call's entry and stops for
+  `run_fast`, the same as when it reaches the entry by itself. A resume
+  point is entered through `run_fused`'s own test of the replaced
+  entry's length, as a head is.
+- **Errors.** The call is made by `host_call` or `builtin_call` with its
+  arguments on the VM's stack, so an error names the same argument and
+  leaves the same stack. A failing stack entry returns `FAIL` at that
+  entry's address with the stack values from before it, which is the
+  state the fused entry leaves when it cannot do its work.
+- **Ending a frame, stopping, waiting.** `Retry` and every status of a
+  host call reach `settle` from `run_fast`, not from native code.
+- **Debugger, TRACE, watches, the speed model.** They turn fused code
+  off ([What turns it off](#what-turns-it-off)), and native code with
+  it. A command that sets one of them takes effect at `run_code`'s next
+  test, before any resume point runs.
+- **Callbacks and other slots.** After a call that leaves the running
+  program in another slot, `run_fast` returns to `run_code`; a resume
+  point runs only when `run_fused` reaches its address in the program
+  that holds its table, and `enter` compares the address with the
+  record's.
+- **Variables the call changes.** A command's results come back on the
+  stack and are stored by the entries that follow; an array or string
+  it changes is reached through the place again after the call. Native
+  code holds nothing across the call but the stack values, which only
+  the program's own entries can read.
+- **Registers.** At a resume point native code reads the tables and the
+  budget from `Ctx` as at the head, and the stack values from
+  `Ctx::stack`. It keeps no value of a place.
+
+A wrong depth is the new way to be inexact: taking one value too many
+or too few off the VM's stack. The depth is fixed by the entries'
+kinds: a `Host` or `Call` entry takes `argc` values and leaves
+`want.count()`, which `host_call` and `builtin_call` enforce or raise
+an error. `enter` also compares the VM's stack with the depth it
+expects, above the base of the running DEF's frame (or of the running
+EXEC), and runs the replaced entry on a mismatch.
+
+### Memory safety
+
+Native code gets two more kinds of access, both at constant offsets
+from `Ctx`: `Ctx::entry` and `Ctx::depth` (a `u32` each) and the 16
+numbers of `Ctx::stack`. No address depends on a run-time value: the
+depth of every point is a constant of the code, at most 16, and the
+jump table bounds its index in the generated code. The VM's stack is
+touched only by `Native::enter`, with `Vec::push` and `Vec::pop`. New
+rows of the [invariants](#memory-safety):
+
+| Invariant | Established by |
+|---|---|
+| Native code starts only at an entry of its region | the function's first instruction is a `br_table` on `Ctx::entry` whose default leaves with the `pc` and `left` it was given, which `enter` treats as no progress; `enter` takes the index from the code's own list of entry addresses. Test: every index from 0 to past the table on a region with resume points |
+| Stack values stay inside `Ctx::stack` | `sb-jit` refuses a region that names `Stack(16)` or more, or an entry or exit with a depth above 16; offsets are constants. Test: a region at the cap and one past it |
+| What `enter` pushes is what native code wrote | native code writes `depth` and that many numbers before each return; `enter` reads at most 16, and only tags of integers and reals become values (any other tag is a bug in the code generator, not something a program can cause, and ends the program with `Internal Error` before a push) |
+| The VM's stack is as deep as a resume point expects | `enter` compares the stack above the running frame's base with the entry point's depth and takes only numbers; otherwise the replaced entry runs. Test: a resume point reached with a string result, and one reached by a `GOTO` from a deeper statement |
+| A view does not outlive a call the interpreter makes | unchanged: the call runs between two calls of native code, and `empty_views` runs before each. Tests: `views_last_one_call` extended with loops in which a builtin (PUSH, COPY, a base assigned again) or a host command that is given the array changes it between a native read and a native write of one iteration |
+
+`sb-jit` still knows nothing of SmileBASIC: it gets entries with a
+depth, steps on `Stack(i)` operands and a list of entry points.
+
+### Caps and cost where it does not apply
+
+- A resume point is a head record: the 1,024 records per program cover
+  both, and a loop past the cap keeps fewer resume points and so leaves
+  native code until its head comes round.
+- Resume points are placed only in loops that `closes` accepts. Its rule
+  becomes: the loop comes back to its head through entries with native
+  forms and calls that have a resume point.
+- Until its loop is compiled, and after its region is given up, a
+  resume point costs a call of `enter` that returns the replaced entry
+  (an estimate: 20 instructions per pass, to be measured in the three
+  builds). With `SB_JIT=0` no record is placed, so that build does not
+  move, and a default build has none of this code (rule 4).
+- A region that leaves before a `Push` of a string each iteration is not
+  failing, so it is not given up; it pays an entry per iteration. If a
+  count shows loops that lose by this, a region gets a second counter.
+
+### Order of work
+
+Each step is one or a few commits with its tests first (rule 11), and
+passes the three builds.
+
+1. `sb-jit`: `Operand::Stack`/`Dest::Stack`, the depth of entries and
+   exits, `Ctx::stack` and `Ctx::depth` written at every return. Unit
+   tests in `codegen.rs` on hand-made regions.
+2. `sb-core`: native forms of the stack entries, with `enter` pushing
+   what a return hands over. The operator tests of `jit.rs` run each
+   stack form on the 29 values; `jit_native.rs` gains `&&`, `||`,
+   `INC M%[J]` and expression statements that used the stack;
+   `jit_random.rs` and `fuse_random.rs` generate them. No resume point
+   yet: this step alone lets a loop run natively up to its call.
+3. `sb-jit`: entry points. `sb-core`: resume points after `Host` and
+   `Call`, the depth test in `enter`, the new rule of `closes`. Tests
+   first: the test host's commands (`PUT`, `GET`, `PAIR`, `HOLD`, `BAD`,
+   `NOTE$`) inside loops in the differential tests at every slice size,
+   a command that raises an error on the n-th iteration, one that
+   waits, and the view tests above; the fuzzer's programs get host
+   calls and array-changing builtins in loops.
+4. The census again; `CallDef`, `CallArgs`, `Gosub` as further kinds
+   with a resume point only if they free a clear share.
+5. Measurements as in [Rules](#speed), `enter` taken apart if the
+   return and entry dominate, the documents, a device kit.
+
+Stop and report instead of bending a rule if: the depth of entries is
+not fixed by their kinds in some construct the compiler emits; a
+status of a call can reach native code without passing `run_code`'s
+tests; or the three-way tests disagree in a way the design does not
+explain.
+
 ## Rules for work on native code
 
 These bind every change under the `jit` feature.
@@ -1287,7 +1499,10 @@ These bind every change under the `jit` feature.
     document. A measured surprise goes into this document with its
     numbers.
 17. The plan's stop rules hold: stage 3 gains 10% on GAME on the device,
-    or the feature stays an experiment.
+    or the feature stays an experiment. That rule has not been judged:
+    on 2026-11-29 the work went on to stage 5 without the device run,
+    which is still owed. Until it is made, the feature stays off by
+    default and nothing here counts as shown on the device.
 
 ## Plan
 
@@ -1329,12 +1544,17 @@ about 10% counts only where the instruction counts move with it.
    VREAL (`SQR`, `SIN`), `ABS`, `MIN`, `MAX` in game loops. Expected:
    VREAL 7.1 to about 3 to 4 ms (an estimate); the helpers' calls cost more than the
    operators, so less than VINT's factor.
-5. **Calls.** DEF calls and returns within a slot entering the callee's
-   native code, GOSUB, and returning to `run_fast` for host commands
-   without leaving the loop's state in memory. VDEF, game loops of DEF
-   calls and SPOFS. The gain here is the smallest per instruction
-   compiled: a DEF call is about 300 aarch64 instructions of frame work
-   that native code does the same way as the interpreter.
+5. **Calls.** In progress, on instruction counts alone (the stage 3
+   device run is owed; see rule 17). Regions that leave for a host
+   command or a builtin call and continue after it, with native forms
+   of the stack entries their arguments use
+   ([Regions that continue after calls](#regions-that-continue-after-calls)).
+   SPMOVE, GAME's GTRI and SPOFS loops, game loops of host commands.
+   DEF calls, GOSUB and ON GOSUB through the same resume points only if
+   a census shows they free a clear share: a DEF call is about 300
+   aarch64 instructions of frame work that stays with the interpreter.
+   Expected (an estimate): 15 to 25% of the program time of a loop of
+   host commands, since the commands' own work stays.
 
 Sensible places to stop: after stage 2, if programs people run are not
 the integer and real loops it covers (its gain on GAME is nil); after stage
