@@ -904,7 +904,69 @@ const NATIVE_LOOPS: &[&str] = &[
     "A=1E308*10:Q#=A-A:N=20:S=1\nFOR I=0 TO N-1\nB=B+1\nIF I==5 THEN N=Q#\nNEXT\nFOR I=0 TO 9 STEP S+0\nC=C+1\nIF I==3 THEN S=Q#\nNEXT\n?B,C,I",
     "N=30\nFOR I=0 TO N-1\nIF I==10 THEN N=N-5\nC=C+I\nNEXT\n?C,I",
     "DEF F N\nVAR I,A%\nFOR I=0 TO N-1\nA%=A%+I*I\nNEXT\n?A%,I\nEND\nF 60:F 0",
+    // Array elements, which native code reads and writes through helpers:
+    // VARRAY's loop, GARRAY's store into a 2D array at indexes read from
+    // arrays, GAME's face loop with a real stored into an integer array,
+    // elements indexed by elements, arrays in a DEF's own variables and
+    // local to a function, and the cases a helper leaves to the
+    // interpreter: a string array, an index out of range, two indexes on
+    // a 1D array, a base that changes to another array or a number.
+    VARRAY_LOOP,
+    GARRAY_LOOP,
+    GAME_FACES,
+    "DIM R%[8],K%[8]:FOR I=0 TO 7:K%[I]=(I*3) AND 7:NEXT\nFOR I=1 TO 200\nR%[K%[I AND 7]]=R%[K%[(I+1) AND 7]]+I\nNEXT\n?R%[0],R%[5]",
+    "DEF F M,N\nVAR I\nFOR I=0 TO N-1\nM[I]=M[I]*2+I\nNEXT\nEND\nDIM A%[50]\nF A%,50:F A%,50\n?A%[49],A%[0]",
+    "DEF LD(K)\nVAR LA%[4],T%\nFOR T%=0 TO 3\nLA%[T%]=K+T%\nNEXT\nRETURN LA%[K AND 3]+LA%[3]\nEND\nFOR I=1 TO 50\nS=S+LD(I)\nNEXT\n?S",
+    "DIM S$[4]:S$[1]=\"A\"\nFOR I=0 TO 40\nB=B+I*2\nIF I==30 THEN C$=S$[1]\nNEXT\n?B,C$",
+    "DIM A[4]\nFOR I=0 TO 30\nA[I AND 3]=A[(I+1) AND 3]+I\nIF I==20 THEN B=A[I]\nNEXT",
+    "DIM A[3,4]\nFOR I=0 TO 20\nA[I MOD 3,I AND 3]=I*0.5\nIF I==15 THEN A[0,4]=1\nNEXT",
+    "DIM A%[6]\nFOR I=0 TO 20\nA%[I MOD 6]=A%[(I+1) MOD 6]-I\nIF I==12 THEN B=A%[1,2]\nNEXT",
+    "DIM P%[4],Q#[4]:W=P%\nFOR I=0 TO 40\nW[I AND 3]=W[(I+3) AND 3]+1.5\nIF I==20 THEN W=Q#\nIF I==30 THEN W=7\nNEXT\n?P%[1],Q#[2]",
+    "DIM A%[4]:N#=1E308*10:Q#=N#-N#\nFOR I=0 TO 30\nA%[I AND 3]=I*0.75\nIF I==9 THEN A%[1]=Q#\nIF I==19 THEN A%[2]=-2147483648.5\nNEXT\n?A%[0],A%[1]",
 ];
+
+/// VARRAY's loop.
+const VARRAY_LOOP: &str = "\
+DIM AI%[4096],MR#[64,64]
+FOR I=1 TO 300
+AI%[I AND 4095]=(AI%[(I*7) AND 4095]+I) AND 65535
+MR#[I AND 63,(I>>6) AND 63]=MR#[(I>>3) AND 63,I AND 63]*0.5+0.5
+NEXT
+?AI%[7],MR#[3,1],MR#[0,4]";
+
+/// GARRAY's loop, on a small array of reals.
+const GARRAY_LOOP: &str = "\
+DIM G[8,16],RY%[64],RX%[64],RC%[64]
+FOR I=0 TO 63:RY%[I]=I AND 7:RX%[I]=(I*5) AND 15:RC%[I]=I*I:NEXT
+VAR N=64
+FOR K=0 TO 9
+FOR I=0 TO N-1
+J=(I+K*37) AND 63
+G[RY%[J],RX%[J]]=RC%[J]
+NEXT
+NEXT
+?G[1,5],G[7,15]";
+
+/// The shape of GAME's face loop, which stores reals into an integer
+/// array.
+const GAME_FACES: &str = "\
+VAR NFA=40
+DIM FA%[40],FB%[40],FD%[40],SX#[16],SY#[16],SZ#[16],DEPTH%[40],ORD%[40]
+FOR I=0 TO 39:FA%[I]=I AND 15:FB%[I]=(I*3) AND 15:FD%[I]=(I*7) AND 15:NEXT
+FOR I=0 TO 15:SX#[I]=I*I*0.5:SY#[I]=(I*37) MOD 11:SZ#[I]=300.25+I*1.5:NEXT
+FOR R=1 TO 5
+C=0
+FOR I=0 TO NFA-1
+A=FA%[I]:B=FB%[I]:D=FD%[I]
+X0#=SX#[A]:Y0#=SY#[A]
+IF (SX#[B]-X0#)*(SY#[D]-Y0#)-(SY#[B]-Y0#)*(SX#[D]-X0#)>0 THEN
+DEPTH%[C]=-SZ#[A]
+ORD%[C]=I
+INC C
+ENDIF
+NEXT
+NEXT
+?C,DEPTH%[0],ORD%[C-1]";
 
 /// How many times a loop runs before it is compiled, with the `jit`
 /// feature: 1 compiles it on its first run, the others in the middle of

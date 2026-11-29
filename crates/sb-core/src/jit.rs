@@ -24,10 +24,15 @@
 //! are those of `ops::binary_numbers`: the tests in this file run every
 //! operator of the native code on a table of values both ways.
 //!
+//! Array elements of one or two indexes, in chain steps and in
+//! `FastOp::Index1Store`, are calls of the helpers in [`helpers`], which
+//! run the interpreter's own element functions.
+//!
 //! PROTOTYPE LIMITS, each needed by the full version:
-//! - only loops in which every entry is a chain or a stack-free entry of
-//!   numbers are compiled: no array elements, builtins, DEF calls, GOSUBs,
-//!   host calls or stack entries;
+//! - only loops in which every entry is a chain or a stack-free entry are
+//!   compiled: no builtins, DEF calls, GOSUBs, host calls or stack
+//!   entries, so no array elements of three or four indexes;
+//! - each array element is a call, which looks the array up again;
 //! - a FOR's NEXT has a native form for integers only;
 //! - a loop that keeps failing is left to the interpreter permanently;
 //! - a head counts its entries, not the time spent in its loop, so a long
@@ -250,8 +255,11 @@ impl Native {
 
     /// Runs the loop of head `head`, at `pc`, with `left` of the budget, on
     /// the variables `vars` sees; or compiles it first if it has now run
-    /// often enough.
-    #[inline]
+    /// often enough. Out of line: inlined into `run_fused`, it made the
+    /// interpreter's entries 1 to 2% more instructions with native code
+    /// off, once it called helpers; a call per entry into a region costs
+    /// less.
+    #[inline(never)]
     pub(crate) fn enter(
         &self,
         program: &Compiled,
@@ -772,6 +780,7 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
             };
             Some(Shape::For(body, [after, exit as usize]))
         }
+        F::Index1Store { base, i, to } => one(index1(p, base, i, to)),
         F::ForCheck {
             var,
             to,
@@ -791,9 +800,9 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
             let micro = program.micro.get(first..first + usize::from(count))?;
             Some(Shape::Chain(micro, next as usize))
         }
-        // PROTOTYPE LIMIT: these use the stack, call out, or read array
-        // elements; a FOR's NEXT whose TO or STEP is one of its own slots
-        // reads them in an order native code does not keep.
+        // PROTOTYPE LIMIT: these use the stack or call out to the
+        // interpreter; a FOR's NEXT whose TO or STEP is one of its own
+        // slots reads them in an order native code does not keep.
         F::ForNext { apart: false, .. }
         | F::Slow
         | F::Push(_)
@@ -827,7 +836,6 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
         | F::Index1
         | F::Index2
         | F::Index1Vars { .. }
-        | F::Index1Store { .. }
         | F::Index1Nested { .. }
         | F::StoreIndex1
         | F::StoreIndex2
@@ -980,21 +988,79 @@ fn lower_micro(p: &Places, m: &Micro) -> Option<j::Step> {
             to,
             charged: u32::from(charged),
         }),
-        // PROTOTYPE LIMIT: array elements and builtins need calls out of
-        // native code, and a pushed value needs the stack.
-        M::Index1 { .. }
-        | M::Index2 { .. }
-        | M::Builtin { .. }
-        | M::StoreIndex1 { .. }
-        | M::StoreIndex2 { .. }
-        | M::Push(_) => None,
+        M::Index1 { base, i, to } => index1(p, base, i, to),
+        M::Index2 { base, i, j, to } => helper_call(
+            helpers::index2_address(),
+            &[array(p, base)?, number(p, i)?, number(p, j)?],
+            Some(p.dest(to)?),
+        ),
+        M::StoreIndex1 { value, base, i } => helper_call(
+            helpers::store1_address(),
+            &[array(p, base)?, number(p, i)?, number(p, value)?],
+            None,
+        ),
+        M::StoreIndex2 { value, base, i, j } => helper_call(
+            helpers::store2_address(),
+            &[
+                array(p, base)?,
+                number(p, i)?,
+                number(p, j)?,
+                number(p, value)?,
+            ],
+            None,
+        ),
+        // PROTOTYPE LIMIT: builtins need helpers of their own, and a pushed
+        // value needs the stack.
+        M::Builtin { .. } | M::Push(_) => None,
     }
+}
+
+/// The place of an array, which a helper reads where it is: a variable,
+/// never a hidden place or a constant, which hold no arrays.
+fn array(p: &Places, v: Var) -> Option<j::Arg> {
+    match p.operand(v)? {
+        j::Operand::Place(place) => Some(j::Arg::Address(place)),
+        _ => None,
+    }
+}
+
+/// An index or a stored value, passed as a number: native code fails on
+/// anything else before the call, where the interpreter's element
+/// functions fail too.
+fn number(p: &Places, v: Var) -> Option<j::Arg> {
+    Some(j::Arg::Number(p.operand(v)?))
+}
+
+/// The call of `helper` with `args`, which must be what it takes.
+fn helper_call(helper: usize, args: &[j::Arg], to: Option<j::Dest>) -> Option<j::Step> {
+    let mut all = [None; j::MOST_ARGS];
+    if args.len() > all.len() {
+        return None;
+    }
+    for (slot, arg) in all.iter_mut().zip(args) {
+        *slot = Some(*arg);
+    }
+    Some(j::Step::Call {
+        helper,
+        args: all,
+        to,
+    })
+}
+
+/// `base[i]` to `to`, for `Micro::Index1` and `FastOp::Index1Store`.
+fn index1(p: &Places, base: Var, i: Var, to: Var) -> Option<j::Step> {
+    helper_call(
+        helpers::index1_address(),
+        &[array(p, base)?, number(p, i)?],
+        Some(p.dest(to)?),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ops;
+    use crate::value::{ArrayData, Num};
 
     /// Checks what `layout()` says about `Value` against the values themselves.
     #[test]
@@ -1320,6 +1386,238 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The bases the element tests read and write: arrays of each kind, of
+    /// one, two and three dimensions, and values that are not arrays.
+    fn bases() -> Vec<Value> {
+        use crate::value::{Array, ElemType};
+        let array = |elem: ElemType, dims: Vec<usize>| {
+            let mut a = Array::new(elem, dims);
+            match &mut a.data {
+                ArrayData::Int(v) => {
+                    (v.iter_mut().enumerate()).for_each(|(k, e)| *e = k as i32 - 2)
+                }
+                ArrayData::Real(v) => {
+                    (v.iter_mut().enumerate()).for_each(|(k, e)| *e = k as f64 * 0.5)
+                }
+                ArrayData::Str(_) => {}
+            }
+            Value::Array(Rc::new(a.into()))
+        };
+        vec![
+            array(ElemType::Int, vec![4]),
+            array(ElemType::Real, vec![4]),
+            array(ElemType::Str, vec![2]),
+            array(ElemType::Int, vec![3, 4]),
+            array(ElemType::Real, vec![2, 3]),
+            array(ElemType::Int, vec![2, 2, 2]),
+            Value::Array(Rc::new(Array::new(ElemType::Int, vec![0]).into())),
+            Value::str("AB"),
+            Value::Int(3),
+            Value::Real(1.5),
+            Value::Default,
+        ]
+    }
+
+    /// A deep copy, so that a store into one array leaves the other alone.
+    fn deep(v: &Value) -> Value {
+        match v {
+            Value::Array(a) => Value::Array(Rc::new(a.borrow().clone().into())),
+            v => v.clone(),
+        }
+    }
+
+    /// An array's shape and elements, reals by their bits, for comparing.
+    fn contents(v: &Value) -> Option<(Vec<usize>, Vec<u64>)> {
+        let Value::Array(a) = v else {
+            return None;
+        };
+        let a = a.borrow();
+        let data = match &a.data {
+            ArrayData::Int(v) => v.iter().map(|n| *n as u32 as u64).collect(),
+            ArrayData::Real(v) => v.iter().map(|x| x.to_bits()).collect(),
+            ArrayData::Str(v) => v.iter().map(|s| s.borrow().len() as u64).collect(),
+        };
+        Some((a.dims.clone(), data))
+    }
+
+    /// A number as an operand a step carries, `None` for other values.
+    fn carried(v: &Value) -> Option<j::Operand> {
+        match *v {
+            Value::Int(n) => Some(j::Operand::Int(n)),
+            Value::Real(x) => Some(j::Operand::Real(x)),
+            _ => None,
+        }
+    }
+
+    fn call(helper: usize, args: &[j::Arg], to: Option<j::Dest>) -> j::Step {
+        helper_call(helper, args, to).expect("few enough arguments")
+    }
+
+    /// Native reads of `base[i]` and `base[i,j]`, through the helpers, on
+    /// every base and every pair of the 29 values as indexes, from places
+    /// and carried as constants: the same number to the bit as `element1`
+    /// and `element2` give, or a failure where they fail, before anything
+    /// is written.
+    #[test]
+    fn native_element_reads_agree_with_the_interpreter() {
+        if !j::SUPPORTED {
+            return;
+        }
+        use j::{Arg, Dest, Operand};
+        let values = values();
+        let base = Arg::Address(at(0));
+        let from = |k: u32| Arg::Number(Operand::Place(at(k)));
+        let read1 = |i: Arg| {
+            one_entry(vec![
+                call(helpers::index1_address(), &[base, i], Some(Dest::Hidden(0))),
+                j::Step::Move {
+                    from: Operand::Hidden(0),
+                    to: Dest::Place(at(3)),
+                },
+            ])
+        };
+        let read2 = |i: Arg, jx: Arg| {
+            let args = [base, i, jx];
+            one_entry(vec![call(
+                helpers::index2_address(),
+                &args,
+                Some(Dest::Place(at(3))),
+            )])
+        };
+        let placed = [read1(from(1)), read2(from(1), from(2))];
+        for b in &bases() {
+            for i in &values {
+                for jx in &values {
+                    let mut forms: Vec<(&j::Code, Option<Num>)> = vec![
+                        (&placed[0], crate::vm::element1(b, i)),
+                        (&placed[1], crate::vm::element2(b, i, jx)),
+                    ];
+                    let carried_code = carried(i).map(|ci| {
+                        let cj = carried(jx).map(|cj| read2(Arg::Number(ci), Arg::Number(cj)));
+                        (read1(Arg::Number(ci)), cj)
+                    });
+                    if let Some((r1, r2)) = &carried_code {
+                        forms.push((r1, crate::vm::element1(b, i)));
+                        if let Some(r2) = r2 {
+                            forms.push((r2, crate::vm::element2(b, i, jx)));
+                        }
+                    }
+                    for (code, want) in forms {
+                        let mut table = [b.clone(), i.clone(), jx.clone(), Value::Int(77)];
+                        let what = format!("{b:?} [{i:?}, {jx:?}]");
+                        match (run_on(code, &mut table), want) {
+                            ((j::EXIT, 100, 6), Some(n)) => {
+                                let want = kind_and_bits(&Value::from(n));
+                                assert_eq!(kind_and_bits(&table[3]), want, "{what}");
+                            }
+                            ((j::FAIL, 0, 10), None) => {
+                                assert!(matches!(table[3], Value::Int(77)), "{what}");
+                            }
+                            (got, want) => panic!("{what}: native {got:?}, interpreter {want:?}"),
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Native writes of `base[i]=v` and `base[i,j]=v` on every base, every
+    /// index and every stored value of the 29: the array afterwards is the
+    /// same to the bit as after `set_element1` and `set_element2`, and
+    /// native code fails exactly where those decline, with the array
+    /// unchanged.
+    #[test]
+    fn native_element_writes_agree_with_the_interpreter() {
+        if !j::SUPPORTED {
+            return;
+        }
+        use j::{Arg, Operand};
+        let values = values();
+        let from = |k: u32| Arg::Number(Operand::Place(at(k)));
+        let base = Arg::Address(at(0));
+        let store1 = one_entry(vec![call(
+            helpers::store1_address(),
+            &[base, from(1), from(2)],
+            None,
+        )]);
+        let args = [base, from(1), from(2), from(3)];
+        let store2 = one_entry(vec![call(helpers::store2_address(), &args, None)]);
+        // Two indexes over fewer values, so that the run stays short; the
+        // reals among them truncate in and out of range.
+        let few: Vec<Value> = [0, 1, 3, 4, 5, 15, 16, 17, 22, 24, 25, 27, 28]
+            .iter()
+            .map(|&k| values[k].clone())
+            .collect();
+        for b in &bases() {
+            let before = contents(b);
+            for i in &values {
+                for v in &values {
+                    let (mine, theirs) = (deep(b), deep(b));
+                    let mut table = [mine.clone(), i.clone(), v.clone()];
+                    let done = crate::vm::set_element1(&theirs, i, v);
+                    let what = format!("{b:?} [{i:?}] = {v:?}");
+                    match run_on(&store1, &mut table) {
+                        (j::EXIT, 100, 6) => assert!(done, "{what}"),
+                        (j::FAIL, 0, 10) => {
+                            assert!(!done, "{what}");
+                            assert_eq!(contents(&mine), before, "{what}");
+                        }
+                        other => panic!("{what}: {other:?}"),
+                    }
+                    assert_eq!(contents(&mine), contents(&theirs), "{what}");
+                }
+                for jx in &few {
+                    for v in &values {
+                        let (mine, theirs) = (deep(b), deep(b));
+                        let mut table = [mine.clone(), i.clone(), jx.clone(), v.clone()];
+                        let done = crate::vm::set_element2(&theirs, i, jx, v);
+                        let what = format!("{b:?} [{i:?}, {jx:?}] = {v:?}");
+                        match run_on(&store2, &mut table) {
+                            (j::EXIT, 100, 6) => assert!(done, "{what}"),
+                            (j::FAIL, 0, 10) => assert!(!done, "{what}"),
+                            other => panic!("{what}: {other:?}"),
+                        }
+                        assert_eq!(contents(&mine), contents(&theirs), "{what}");
+                    }
+                }
+            }
+        }
+    }
+
+    /// An array borrowed elsewhere while native code reads it makes the
+    /// interpreter's function panic in the helper: the panic comes out of
+    /// `helpers::run` after native code, and does not abort.
+    #[test]
+    fn an_element_of_a_borrowed_array_panics_outside_native_code() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let code = one_entry(vec![call(
+            helpers::index1_address(),
+            &[j::Arg::Address(at(0)), j::Arg::Number(j::Operand::Int(1))],
+            Some(j::Dest::Place(at(1))),
+        )]);
+        let array = bases().swap_remove(0);
+        let Value::Array(a) = &array else {
+            unreachable!("the first base is an array");
+        };
+        let held = a.borrow_mut();
+        let mut table = [array.clone(), Value::Int(0)];
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            let mut ctx = j::Ctx {
+                tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
+                pc: 0,
+                left: 10,
+                out: j::Number::default(),
+            };
+            // SAFETY: test only: the table holds the places the code names.
+            unsafe { helpers::run(&code, &mut ctx) }
+        }));
+        drop(held);
+        assert!(caught.is_err());
+        assert!(matches!(table[1], Value::Int(0)));
     }
 
     /// A helper's panic comes out of `helpers::run` once native code has

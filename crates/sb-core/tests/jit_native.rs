@@ -211,3 +211,87 @@ fn for_loops_with_computed_limits_run_natively() {
     }
     assert!(left.is_empty(), "{}", left.join("\n"));
 }
+
+/// An array literal of `n` numbers made by `f`.
+fn literal(n: usize, f: impl Fn(usize) -> String) -> String {
+    let items: Vec<String> = (0..n).map(f).collect();
+    format!("[{}]", items.join(","))
+}
+
+/// Loops over array elements of every kind native code takes: VARRAY's,
+/// GARRAY's 2D store at indexes read from arrays, GAME's face loop with
+/// a real stored into an integer array and INC, elements indexed by
+/// elements, flat indexes of a 2D array, and the same on a DEF's own
+/// variables. Each runs natively from its first NEXT to its end.
+#[test]
+fn array_loops_run_natively() {
+    if !cfg!(feature = "jit") || cfg!(miri) {
+        return;
+    }
+    let ry = literal(16, |k| (k & 7).to_string());
+    let rx = literal(16, |k| ((k * 5) & 15).to_string());
+    let rc = literal(16, |k| (k * k).to_string());
+    let fa = literal(40, |k| (k & 15).to_string());
+    let fb = literal(40, |k| ((k * 3) & 15).to_string());
+    let fd = literal(40, |k| ((k * 7) & 15).to_string());
+    let sx = literal(16, |k| format!("{}.5", k * k));
+    let sy = literal(16, |k| ((k * 37) % 11).to_string());
+    let sz = literal(16, |k| format!("{}.25", 300 + k));
+    let bodies = [
+        (
+            "DIM AI%[4096],MR#[64,64]".to_string(),
+            "FOR I=1 TO 300\nAI%[I AND 4095]=(AI%[(I*7) AND 4095]+I) AND 65535\n\
+             MR#[I AND 63,(I>>6) AND 63]=MR#[(I>>3) AND 63,I AND 63]*0.5+0.5\nNEXT\n\
+             ?AI%[7],MR#[3,1]"
+                .to_string(),
+        ),
+        (
+            format!("DIM G[8,16]\nDIM RY%[16]={ry}\nDIM RX%[16]={rx}\nDIM RC%[16]={rc}\nVAR N=64"),
+            "FOR I=0 TO N-1\nJ=(I*5) AND 15\nG[RY%[J],RX%[J]]=RC%[J]\nNEXT\n?G[1,5],G[7,3]"
+                .to_string(),
+        ),
+        (
+            format!(
+                "VAR NFA=40,C\nDIM FA%[40]={fa}\nDIM FB%[40]={fb}\nDIM FD%[40]={fd}\n\
+                 DIM SX#[16]={sx}\nDIM SY#[16]={sy}\nDIM SZ#[16]={sz}\nDIM DEPTH%[40],ORD%[40]"
+            ),
+            "FOR I=0 TO NFA-1\nA=FA%[I]:B=FB%[I]:D=FD%[I]\nX0#=SX#[A]:Y0#=SY#[A]\n\
+             IF (SX#[B]-X0#)*(SY#[D]-Y0#)-(SY#[B]-Y0#)*(SX#[D]-X0#)>0 THEN\n\
+             DEPTH%[C]=-SZ#[A]\nORD%[C]=I\nINC C\nENDIF\nNEXT\n?C,DEPTH%[0],ORD%[1]"
+                .to_string(),
+        ),
+        (
+            format!("DIM K%[16]={rx}\nDIM R#[16]"),
+            "FOR I=0 TO 99\nR#[K%[I AND 15]]=R#[K%[(I+1) AND 15]]*0.5+I\nNEXT\n?R#[0],R#[5]"
+                .to_string(),
+        ),
+        (
+            "DIM M%[4,4]".to_string(),
+            "FOR I=0 TO 99\nM%[I AND 15]=M%[(I*3) AND 15]+M%[I AND 3,(I>>2) AND 3]+1\nNEXT\n?M%[2,1]"
+                .to_string(),
+        ),
+    ];
+    let mut left = Vec::new();
+    for (setup, body) in &bodies {
+        let arrays: Vec<&str> = (setup.lines())
+            .filter_map(|l| l.strip_prefix("DIM "))
+            .flat_map(|l| l.split("],"))
+            .filter_map(|d| d.split('[').next())
+            .collect();
+        let arrays = arrays.join(",");
+        let top = format!("{setup}\n{body}");
+        // The same in a DEF, with the arrays in its arguments, which
+        // shadow the globals.
+        let in_def =
+            format!("{setup}\nDEF F {arrays}\nVAR I,J,A,B,D,X0#,Y0#\n{body}\nEND\nF {arrays}");
+        for source in [top, in_def] {
+            let (plain, _) = run(&source, false, false);
+            let (native, runs) = run(&source, true, true);
+            assert_eq!(native, plain, "{source}");
+            if runs != 1 {
+                left.push(format!("{source}\nentered {runs} times"));
+            }
+        }
+    }
+    assert!(left.is_empty(), "{}", left.join("\n\n"));
+}

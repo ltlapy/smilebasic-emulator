@@ -750,5 +750,13 @@ fn random_loops_run_the_same_three_ways() {
             native[0],
             compiled[0]
         );
+        // Programs with arrays stop on an error more often, some before
+        // a loop has run.
+        assert!(
+            native[1] * 2 >= compiled[1],
+            "native code ran in {} of {} with arrays",
+            native[1],
+            compiled[1]
+        );
     }
 }

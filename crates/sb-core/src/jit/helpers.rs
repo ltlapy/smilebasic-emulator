@@ -16,9 +16,6 @@
 //! [`PANICKED`]. [`run`], the only way `Native` runs code, raises it again
 //! once native code has returned, so the runtime reports `Internal Error`.
 
-// The lowering of array elements, which calls these, is the next change.
-#![allow(dead_code)]
-
 use std::any::Any;
 use std::cell::Cell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
