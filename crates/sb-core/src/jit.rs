@@ -44,8 +44,8 @@
 //!   loop with one of them has no region;
 //! - an array or a string on the stack (`INC M%[J]`, a string argument)
 //!   has no native form, so no array elements of three or four indexes;
-//! - a region that runs too little of the program per call is given up
-//!   ([`EARN_UNITS`]), by a count over all its calls;
+//! - a region whose calls cost more than they save is given up, by
+//!   estimates over all its calls ([`ENTER_COST`] and what follows it);
 //! - a pure builtin is a call of a helper, which builds its arguments as
 //!   values;
 //! - a view lives for one call of native code, so a loop entered often
@@ -79,30 +79,55 @@ const MOST_ENTRIES: usize = 64;
 const MOST_FAILURES: u64 = 16;
 const FAILING_SHARE: u64 = 8;
 
-/// A region must earn its calls. Entering and leaving native code costs
-/// about 245 instructions on x86-64 more than interpreting the first
-/// entries, and native code saves about 10 for each instruction of the
-/// program it runs (docs/performance/jit-design.md, "Regions that
-/// continue after calls"). A region that has been called [`EARN_AFTER`]
-/// times or more and has run fewer than [`EARN_UNITS`] instructions of
-/// the program per call, over all its calls, is left to the interpreter
-/// from then on: one that leaves each time round before an entry that
-/// declines, or between two calls that sit close together.
+/// A region must earn its calls: save more instructions of the machine
+/// than calling it costs. Both sides are estimates from counts on x86-64
+/// (docs/performance/jit-design.md, "Regions that continue after
+/// calls"), in instructions:
+///
+/// - a call costs [`ENTER_COST`], a view that native code fills through
+///   the viewer [`FILL_COST`], and one [`Native::enter`] fills before the
+///   call [`PREFILL_COST`];
+/// - the interpreter spends about [`ENTRY_SAVES`] more than native code
+///   on each entry and [`UNIT_SAVES`] more on each instruction of the
+///   program an entry stands for. A region's entries give its saving per
+///   instruction of the program, which a call multiplies by what it ran.
+///
+/// A region whose calls have cost more than they saved, looked at every
+/// [`EARN_AFTER`] calls, is left to the interpreter from then on: one
+/// that leaves each time round before an entry that declines, or runs
+/// little between two calls, or fills many views for it.
 const EARN_AFTER: u64 = 64;
-const EARN_UNITS: u64 = 24;
+const ENTER_COST: i64 = 350;
+const FILL_COST: i64 = 175;
+const PREFILL_COST: i64 = 80;
+const ENTRY_SAVES: u64 = 30;
+const UNIT_SAVES: u64 = 8;
 
-/// What filling a view costs, in the instructions of the program that
-/// native code must run to make up for it: a helper call is about 95
-/// instructions, and native code saves about 10 per instruction of the
-/// program. A call's fills come off what it ran before the earning rule
-/// counts it, so a region that fills its views again after every call of
-/// a host command, for a few instructions of the program, is given up.
-const VIEW_UNITS: u64 = 10;
-/// The same for a view [`Native::enter`] fills before a call (an
-/// estimate: 25 instructions).
-const PREFILL_UNITS: u64 = 3;
+/// What the interpreter would spend more than native code on entries
+/// that cost `units` of the budget together.
+fn saves(entries: u64, units: u64) -> u64 {
+    entries * ENTRY_SAVES + units * UNIT_SAVES
+}
 
-/// The number of times a loop's head runs before its loop is compiled.
+/// What compiling one entry costs, in instructions of the machine (an
+/// estimate from x86-64: 33 ms for 109 entries). A loop is compiled when
+/// its head has run often enough for the interpreter to have spent about
+/// that much more on it than native code would have ([`saves`]): from
+/// then on native code can at worst double what the loop has cost. A
+/// long loop that is entered a few times a frame waits for thousands of
+/// runs; a short one that runs thousands of times a frame is compiled
+/// in its first frame.
+const COMPILE_COST: u64 = 1_000_000;
+
+/// The number of times the head of a loop of `entries` entries, which
+/// save `most` together when each runs once, runs before the loop is
+/// compiled: at least [`HOT_AFTER`].
+fn hot_after(entries: u64, most: u64) -> u32 {
+    let runs = entries.saturating_mul(COMPILE_COST) / most.max(1);
+    u32::try_from(runs).unwrap_or(u32::MAX).max(HOT_AFTER)
+}
+
+/// The least number of times a loop's head runs before its loop is compiled.
 /// Compiling costs about a millisecond per entry on a handheld
 /// (docs/performance/jit-design.md). A loop that runs fewer times than this
 /// saves less than that.
@@ -125,19 +150,19 @@ pub fn set_enabled(on: bool) {
 }
 
 /// Sets the number of times a loop's head runs before its loop is
-/// compiled, for programs the VM takes from now on, on this thread: [`HOT_AFTER`] unless
-/// set. Tests set 1, so that native code runs from the first iteration;
+/// compiled, for programs the VM takes from now on, on this thread: worked
+/// out for each loop ([`hot_after`]) unless set. Tests set 1, so that native code runs from the first iteration;
 /// 0 counts as 1.
 pub fn set_hot_after(runs: u32) {
-    HOT.with(|h| h.set(runs.max(1)));
+    HOT.with(|h| h.set(Some(runs.max(1))));
 }
 
-/// Sets how many instructions of the program a region must run per call
-/// to be kept, for programs the VM takes from now on, on this thread:
-/// [`EARN_UNITS`] unless set. Tests set 0, so that every loop that can
-/// have a region has one and keeps it, however little it runs.
-pub fn set_earn_units(units: u64) {
-    EARN.with(|e| e.set(units));
+/// Sets whether a region must earn its calls, for programs the VM takes
+/// from now on, on this thread: it must, unless set. Tests turn the rule
+/// off, so that every loop that can have a region has one and keeps it,
+/// however little it saves.
+pub fn set_earning(on: bool) {
+    EARN.with(|e| e.set(on));
 }
 
 /// The cost of making native code on this thread.
@@ -172,8 +197,8 @@ pub struct Stats {
 thread_local! {
     static STATS: Cell<Stats> = Cell::new(Stats::default());
     static ENABLED: Cell<bool> = const { Cell::new(true) };
-    static HOT: Cell<u32> = const { Cell::new(HOT_AFTER) };
-    static EARN: Cell<u64> = const { Cell::new(EARN_UNITS) };
+    static HOT: Cell<Option<u32>> = const { Cell::new(None) };
+    static EARN: Cell<bool> = const { Cell::new(true) };
     #[cfg(test)]
     static LIMITS: Cell<Limits> = const { Cell::new(Limits::MOST) };
 }
@@ -209,10 +234,15 @@ struct Region {
     code: j::Code,
     runs: Cell<u64>,
     failures: Cell<u64>,
-    /// The budget its calls have used, the instructions of the program
-    /// that native code ran, less [`VIEW_UNITS`] for each view a call
-    /// filled.
+    /// The budget its calls have used: the instructions of the program
+    /// that native code ran.
     units: Cell<u64>,
+    /// What an instruction of the program run natively saves, in 16ths
+    /// of an instruction of the machine ([`saves`], over its entries).
+    saves: u64,
+    /// What its calls have saved less what they cost, in instructions of
+    /// the machine.
+    gain: Cell<i64>,
     /// Whether it failed too often or earned too little, and is left to
     /// the interpreter.
     given_up: Cell<bool>,
@@ -276,8 +306,8 @@ struct Head {
 struct Table {
     heads: Box<[Head]>,
     limits: Limits,
-    /// What a region must run per call to be kept ([`set_earn_units`]).
-    earn: u64,
+    /// Whether a region must earn its calls ([`set_earning`]).
+    earn: bool,
     /// Regions compiled and their bytes of code.
     regions: Cell<u32>,
     bytes: Cell<usize>,
@@ -558,11 +588,13 @@ impl Native {
         // Most calls fill no view: no count of bits for them.
         let views_cost = match (fills, prefill) {
             (0, 0) => 0,
-            _ => fills * VIEW_UNITS + u64::from(prefill.count_ones()) * PREFILL_UNITS,
+            _ => fills as i64 * FILL_COST + i64::from(prefill.count_ones()) * PREFILL_COST,
         };
-        let units = region.units.get() + ran.saturating_sub(views_cost);
+        let saved = (ran.saturating_mul(region.saves) >> 4) as i64;
+        let gain = region.gain.get() + saved - ENTER_COST - views_cost;
+        region.gain.set(gain);
+        region.units.set(region.units.get() + ran);
         region.runs.set(runs);
-        region.units.set(units);
         // The rules that give a region up are looked at when a call fails
         // and every [`EARN_AFTER`] calls, not on each.
         if status != j::EXIT || runs.is_multiple_of(EARN_AFTER) {
@@ -641,7 +673,7 @@ fn wake(table: &Table, number: u32, live: bool) {
 #[cold]
 #[inline(never)]
 fn settle_up(table: &Table, number: u32, region: &Region, failed: bool) {
-    let (runs, units) = (region.runs.get(), region.units.get());
+    let (runs, gain) = (region.runs.get(), region.gain.get());
     let failures = region.failures.get() + u64::from(failed);
     region.failures.set(failures);
     if failed {
@@ -650,7 +682,7 @@ fn settle_up(table: &Table, number: u32, region: &Region, failed: bool) {
         STATS.with(|s| s.set(stats));
     }
     let failing = failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs;
-    let idle = runs.is_multiple_of(EARN_AFTER) && units < runs * table.earn;
+    let idle = table.earn && runs.is_multiple_of(EARN_AFTER) && gain < 0;
     if failing || idle {
         give_up(region);
         wake(table, number, false);
@@ -698,16 +730,20 @@ fn make<'a>(program: &Compiled, table: &Table, head: u32, h: &'a Head) -> Option
         stats.regions += 1;
         stats.entries += region.entries.len() as u64;
         stats.bytes += code.size() as u64;
-        Some(code)
+        let units: u64 = region.entries.iter().map(|e| u64::from(e.len)).sum();
+        let per_unit = 16 * saves(region.entries.len() as u64, units) / units.max(1);
+        Some((code, per_unit))
     };
     let nanos = started.elapsed().as_nanos() as u64;
     stats.nanos += nanos;
     stats.most_nanos = stats.most_nanos.max(nanos);
     STATS.with(|s| s.set(stats));
-    let code = made?;
+    let (code, saves) = made?;
     let views = vec![j::View::EMPTY; code.views()].into_boxed_slice();
     let region = Region {
         code,
+        saves,
+        gain: Cell::new(0),
         runs: Cell::new(0),
         failures: Cell::new(0),
         units: Cell::new(0),
@@ -811,7 +847,7 @@ pub(crate) fn attach(program: &mut Compiled) {
             live: Cell::new(true),
             point: Cell::new((0, 0)),
             prefill: Cell::new(0),
-            countdown: Cell::new(hot),
+            countdown: Cell::new(hot.unwrap_or(HOT_AFTER)),
             code: OnceCell::new(),
         });
     }
@@ -824,15 +860,21 @@ pub(crate) fn attach(program: &mut Compiled) {
     let (mut tried, mut queue) = (Vec::new(), VecDeque::new());
     let mut found = Vec::new();
     heads.retain_mut(|h| {
-        h.natively = closes(program, h, &mut tried, &mut queue, None).0;
-        if h.natively {
+        let (natively, most, entries) = closes(program, h, &mut tried, &mut queue, None);
+        h.natively = natively;
+        if natively {
+            h.countdown
+                .set(hot.unwrap_or_else(|| hot_after(entries, most)));
             return true;
         }
         // It leaves native code at least once in each iteration, so it is
-        // entered at least twice.
+        // entered at least twice, and can save at most what all its
+        // entries save.
         found.clear();
-        let (back, units) = closes(program, h, &mut tried, &mut queue, Some(&mut found));
-        back && units >= earn * 2
+        let (back, most, entries) = closes(program, h, &mut tried, &mut queue, Some(&mut found));
+        h.countdown
+            .set(hot.unwrap_or_else(|| hot_after(entries, most)));
+        back && (!earn || most as i64 >= ENTER_COST * 2)
     });
     heads.truncate(limits.heads);
     let loops = heads.len();
@@ -1011,7 +1053,8 @@ const CALLS_IN_A_ROW: usize = 4;
 
 /// Whether the region [`gather`] would make for head `h` comes back to the
 /// head, found as `gather` finds its entries, but without lowering them,
-/// and the cost of the entries it looked at. Without `resumes`, only
+/// what the entries it looked at save over the interpreter if each runs
+/// once ([`saves`]), and how many they are. Without `resumes`, only
 /// through entries with native forms. With it, also through calls to the
 /// entries after them and on from statements not reached: it lists those
 /// entries, the loop's resume points, and looks at the whole loop. `tried` and `queue` are its
@@ -1022,7 +1065,7 @@ fn closes(
     tried: &mut Vec<(usize, u8)>,
     queue: &mut VecDeque<(usize, u8)>,
     mut resumes: Option<&mut Vec<usize>>,
-) -> (bool, u64) {
+) -> (bool, u64, u64) {
     let (head, end) = (h.pc, h.end);
     tried.clear();
     queue.clear();
@@ -1030,8 +1073,6 @@ fn closes(
     queue.push_back((head, 0));
     let native = |pc: usize, depth: u8| goes_to(program, pc, depth, &mut |_, _| {});
     let (mut entries, mut back, mut apart) = (0, false, false);
-    // The cost of the entries reached: the most the region can run in an
-    // iteration that passes each once.
     let mut units = 0;
     let through_calls = resumes.is_some();
     // Where to look for the next statement to start from.
@@ -1062,7 +1103,7 @@ fn closes(
             continue;
         };
         entries += 1;
-        units += program.fast.get(pc).map_or(0, |f| u64::from(f.len));
+        units += saves(1, program.fast.get(pc).map_or(0, |f| u64::from(f.len)));
         goes_to(program, pc, depth, &mut |mut to, mut depth| {
             let mut called = false;
             for _ in 0..CALLS_IN_A_ROW {
@@ -1099,13 +1140,13 @@ fn closes(
             }
         });
         if apart {
-            return (false, units);
+            return (false, units, entries as u64);
         }
         if back && resumes.is_none() {
-            return (true, units);
+            return (true, units, entries as u64);
         }
     }
-    (back, units)
+    (back, units, entries as u64)
 }
 
 /// The region of loop `number`, head `h`: the entries with native forms
@@ -2546,6 +2587,8 @@ mod tests {
             runs: Cell::new(0),
             failures: Cell::new(0),
             units: Cell::new(0),
+            saves: 0,
+            gain: Cell::new(0),
             given_up: Cell::new(false),
             scratch: RefCell::new(Scratch::new(views.into_boxed_slice())),
         };
@@ -2981,7 +3024,7 @@ mod tests {
         let table = Table {
             heads: Box::new([]),
             limits: Limits::MOST,
-            earn: EARN_UNITS,
+            earn: true,
             regions: Cell::new(0),
             bytes: Cell::new(0),
         };
@@ -3005,7 +3048,7 @@ mod tests {
         let table = Table {
             heads: Box::new([]),
             limits: Limits::MOST,
-            earn: EARN_UNITS,
+            earn: true,
             regions: Cell::new(0),
             bytes: Cell::new(0),
         };
