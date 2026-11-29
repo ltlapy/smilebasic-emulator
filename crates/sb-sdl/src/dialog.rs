@@ -1,5 +1,6 @@
 //! Yes-or-no questions, such as before quitting with unsaved programs,
-//! drawn over the screen like the menu bar.
+//! drawn over the screen like the menu bar, and the buttons that they share
+//! with the emulator's other windows.
 
 use sb_runtime::Framebuffer;
 use sb_runtime::confirm::{Confirm, unsaved_lines};
@@ -19,6 +20,108 @@ pub enum Answer {
 }
 
 const ANSWERS: [Answer; 2] = [Answer::Accept, Answer::Cancel];
+
+/// The layout of a window's buttons and the keys that move between them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Arrange {
+    /// Every button as wide as the widest, in one row. Left and Right move
+    /// the focus, the same as in a program's DIALOG.
+    Row,
+}
+
+/// A key or a controller's button that chose.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Press {
+    /// The button at this index.
+    Chose(usize),
+    /// Esc or B, which the window gives its own meaning.
+    Cancel,
+}
+
+/// The buttons along the bottom of a window, right-aligned, by their
+/// labels. The window keeps the focus and the button under the mouse.
+pub(crate) struct Buttons<'a, S> {
+    pub(crate) labels: &'a [S],
+    pub(crate) arrange: Arrange,
+}
+
+impl<S: AsRef<str>> Buttons<'_, S> {
+    /// The width of the widest button.
+    pub(crate) fn widest(&self) -> u32 {
+        let widest = self.labels.iter().map(|l| text_width(l.as_ref())).max();
+        widest.unwrap_or(0) + 4 * PAD
+    }
+
+    /// The place of button `i` in the window `frame`.
+    pub(crate) fn place(&self, frame: Rect, i: usize) -> Rect {
+        match self.arrange {
+            Arrange::Row => button_rect(frame, self.widest(), self.labels.len(), i),
+        }
+    }
+
+    /// The button at `at`, if any.
+    pub(crate) fn at(&self, frame: Rect, at: (i32, i32)) -> Option<usize> {
+        (0..self.labels.len()).find(|&i| self.place(frame, i).contains(at))
+    }
+
+    /// Takes a key: Left and Right move the focus and stop at the ends, Tab
+    /// wraps around, Enter and Space choose and Esc cancels.
+    pub(crate) fn key(&self, focus: &mut usize, key: Keycode) -> Option<Press> {
+        if let Some(moved) = moved_focus(*focus, self.labels.len(), key) {
+            *focus = moved;
+            return None;
+        }
+        match key {
+            Keycode::Return | Keycode::KpEnter | Keycode::Space => Some(Press::Chose(*focus)),
+            Keycode::Escape => Some(Press::Cancel),
+            _ => None,
+        }
+    }
+
+    /// Takes a controller's button: the pad moves the focus the same as
+    /// the arrow keys, A (the right face button) chooses and B (the bottom
+    /// one) cancels, following the button layout of SmileBASIC 4.
+    pub(crate) fn pad(&self, focus: &mut usize, button: Button) -> Option<Press> {
+        match button {
+            Button::DPadLeft => self.key(focus, Keycode::Left),
+            Button::DPadRight => self.key(focus, Keycode::Right),
+            Button::East => Some(Press::Chose(*focus)),
+            Button::South => Some(Press::Cancel),
+            _ => None,
+        }
+    }
+
+    /// Draws the buttons: `focus` is the one Enter chooses and `hover` the
+    /// one under the mouse.
+    pub(crate) fn draw(
+        &self,
+        fb: &mut Framebuffer,
+        font: &Font,
+        frame: Rect,
+        focus: usize,
+        hover: Option<usize>,
+    ) {
+        let labels = self.labels.iter().map(AsRef::as_ref);
+        let places = (0..self.labels.len()).map(|i| self.place(frame, i));
+        draw_buttons(fb, font, labels.zip(places), focus, hover);
+    }
+}
+
+/// The buttons of a dialog.
+fn row(labels: &[String]) -> Buttons<'_, String> {
+    Buttons {
+        labels,
+        arrange: Arrange::Row,
+    }
+}
+
+/// The answer of a dialog to a press of its buttons.
+fn answer(press: Option<Press>) -> Option<Answer> {
+    press.map(|press| match press {
+        Press::Chose(i) => ANSWERS[i],
+        Press::Cancel => Answer::Cancel,
+    })
+}
 
 pub struct Dialog {
     title: String,
@@ -133,10 +236,6 @@ impl Dialog {
         }
     }
 
-    fn button_width(&self) -> u32 {
-        self.labels.iter().map(|l| text_width(l)).max().unwrap_or(0) + 4 * PAD
-    }
-
     fn frame(&self) -> Rect {
         let text = self
             .shown_lines
@@ -151,25 +250,24 @@ impl Dialog {
             .max()
             .unwrap_or(0);
         // No wider than the display: a long title is cut, and so is a field.
-        let w = (text.max(2 * self.button_width() + PAD) + 4 * PAD).min(self.size.0);
+        let w = (text.max(2 * row(&self.labels).widest() + PAD) + 4 * PAD).min(self.size.0);
         let h = self.body_lines() * LINE + CHROME_HEIGHT;
         centered(self.size, w, h)
     }
 
+    #[cfg(test)]
     fn button(&self, i: usize) -> Rect {
-        button_rect(self.frame(), self.button_width(), self.labels.len(), i)
+        row(&self.labels).place(self.frame(), i)
     }
 
     /// The mouse shows which button a click chooses. It does not move the
     /// focus, which Enter and A choose.
     pub fn mouse_move(&mut self, at: (i32, i32)) {
-        self.hover = (0..self.labels.len()).find(|&i| self.button(i).contains(at));
+        self.hover = row(&self.labels).at(self.frame(), at);
     }
 
     pub fn click(&mut self, at: (i32, i32)) -> Option<Answer> {
-        (0..self.labels.len())
-            .find(|&i| self.button(i).contains(at))
-            .map(|i| ANSWERS[i])
+        row(&self.labels).at(self.frame(), at).map(|i| ANSWERS[i])
     }
 
     /// Left and Right move between the buttons and stop at the ends, Tab
@@ -188,30 +286,19 @@ impl Dialog {
                 _ => {}
             }
         }
-        if let Some(focus) = moved_focus(self.focus, self.labels.len(), key) {
-            self.focus = focus;
-            return None;
-        }
-        match key {
-            Keycode::Return | Keycode::KpEnter | Keycode::Space => Some(ANSWERS[self.focus]),
-            Keycode::Escape => Some(Answer::Cancel),
-            _ => None,
-        }
+        answer(row(&self.labels).key(&mut self.focus, key))
     }
 
     /// A controller: left and right on the pad, or the left stick, which
     /// the loop passes on as the pad, move between the buttons and stop at
     /// the ends. A (the right face button) chooses and B (the bottom one)
-    /// cancels, following the button layout of SmileBASIC 4.
+    /// cancels, following the button layout of SmileBASIC 4. With a field,
+    /// A accepts.
     pub fn pad(&mut self, button: Button) -> Option<Answer> {
-        match button {
-            Button::DPadLeft => self.key(Keycode::Left),
-            Button::DPadRight => self.key(Keycode::Right),
-            Button::East if self.field.is_some() => Some(Answer::Accept),
-            Button::East => Some(ANSWERS[self.focus]),
-            Button::South => Some(Answer::Cancel),
-            _ => None,
+        if button == Button::East && self.field.is_some() {
+            return Some(Answer::Accept);
         }
+        answer(row(&self.labels).pad(&mut self.focus, button))
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, font: &Font) {
@@ -235,8 +322,7 @@ impl Dialog {
             let y = field.y + (LINE - CHAR) / 2;
             draw_text(fb, font, field.x + PAD, y, &format!("{shown}_"), TEXT);
         }
-        let buttons = (self.labels.iter().enumerate()).map(|(i, l)| (l.as_str(), self.button(i)));
-        draw_buttons(fb, font, buttons, self.focus, self.hover);
+        row(&self.labels).draw(fb, font, f, self.focus, self.hover);
     }
 }
 
