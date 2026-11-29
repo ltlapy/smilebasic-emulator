@@ -16,6 +16,8 @@ use sdl3::audio::{AudioCallback, AudioFormat, AudioSpec, AudioStream, AudioStrea
 use sdl3::sys::audio::SDL_SetAudioStreamGetCallback;
 
 /// GeneralUser GS by S. Christian Collins; see `sounds/` for its license.
+/// The browser build leaves it out: see [`bundled_font`].
+#[cfg(not(target_os = "emscripten"))]
 static BUNDLED_FONT: &[u8] = include_bytes!("../sounds/GeneralUser-GS.sf2");
 
 /// The device's side: takes what it asks for from the shared output.
@@ -191,16 +193,39 @@ fn read_font<R: Read + Seek>(reader: &mut R) -> Result<SoundFont, String> {
         .map_err(|e| damaged(e.to_string()))
 }
 
+fn font_file(path: &Path) -> Result<Arc<SoundFont>, String> {
+    let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    read_font(&mut std::io::BufReader::new(file)).map(Arc::new)
+}
+
+#[cfg(not(target_os = "emscripten"))]
+fn bundled_font() -> Result<Arc<SoundFont>, String> {
+    read_font(&mut std::io::Cursor::new(BUNDLED_FONT)).map(Arc::new)
+}
+
+/// In a browser the page fetches the bundled SoundFont as a file of its
+/// own and leaves it at [`crate::web::BUNDLED_SOUND_FONT`]. Inside the
+/// program, the file and the samples read from it would both stay in
+/// memory, 31 MiB each. The file is read once and removed, so the font
+/// read from it is kept for the next time it is asked for.
+#[cfg(target_os = "emscripten")]
+fn bundled_font() -> Result<Arc<SoundFont>, String> {
+    static READ: std::sync::OnceLock<Result<Arc<SoundFont>, String>> = std::sync::OnceLock::new();
+    READ.get_or_init(|| {
+        let path = Path::new(crate::web::BUNDLED_SOUND_FONT);
+        let font = font_file(path);
+        let _ = std::fs::remove_file(path);
+        font
+    })
+    .clone()
+}
+
 /// The SoundFont at `path`, or the bundled one for `None`.
 pub fn load_font(path: Option<&Path>) -> Result<Arc<SoundFont>, String> {
-    let font = match path {
-        None => read_font(&mut std::io::Cursor::new(BUNDLED_FONT)),
-        Some(path) => {
-            let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            read_font(&mut std::io::BufReader::new(file))
-        }
-    };
-    font.map(Arc::new)
+    match path {
+        None => bundled_font(),
+        Some(path) => font_file(path),
+    }
 }
 
 #[cfg(test)]

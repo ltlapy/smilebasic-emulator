@@ -15,6 +15,11 @@ use std::path::{Path, PathBuf};
 /// Whether this is the browser build.
 pub const IN_BROWSER: bool = cfg!(target_os = "emscripten");
 
+/// Where the page leaves the bundled SoundFont, which this build does not
+/// hold: `web/page.js` has the same path.
+#[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
+pub const BUNDLED_SOUND_FONT: &str = "/tmp/GeneralUser-GS.sf2";
+
 /// What the browser's page lets the user choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {

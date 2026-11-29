@@ -31,8 +31,9 @@ the tool prints the address to open. Anyone on that network can open it meanwhil
 
 | File | What it is |
 |---|---|
-| `index.html`, `page.js`, `files.js` | The page, from `web/` |
-| `smilebasic.js`, `smilebasic.wasm` | The emulator, about 42 MB; most of it is the bundled fonts |
+| `index.html`, `page.js`, `files.js`, `pad.js` | The page, from `web/` |
+| `smilebasic.js`, `smilebasic.wasm` | The emulator, about 10 MB |
+| `GeneralUser-GS.sf2`, `GeneralUser-GS-LICENSE.txt` | The bundled SoundFont, 32 MB, and its license. The page fetches it as a file of its own, so that it is not in memory twice. Without it the emulator starts and plays no music |
 
 To publish it, copy the folder to a web server. It needs no special headers: the build
 uses no threads.

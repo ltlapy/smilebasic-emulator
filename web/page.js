@@ -9,6 +9,11 @@ const query = new URLSearchParams(location.search);
 const software = query.has('software');
 const touch = query.has('touch') || (!query.has('desktop') && matchMedia('(pointer: coarse)').matches);
 
+// The bundled SoundFont is a file of its own, not a part of the emulator:
+// there it would stay in memory twice.
+const SOUND_FONT = 'GeneralUser-GS.sf2';
+let soundFont = null;
+
 var Module = {
   canvas: document.getElementById('canvas'),
   // The Simple UI needs no keyboard or mouse.
@@ -16,6 +21,11 @@ var Module = {
   preRun: [
     module => { if (software) module.ENV.SDL_RENDER_DRIVER = 'software'; },
     module => sbFiles.mount(module),
+    module => {
+      // The emulator reads the file and removes it: crates/sb-sdl/src/audio.rs.
+      if (soundFont) module.FS.writeFile('/tmp/' + SOUND_FONT, soundFont);
+      soundFont = null;
+    },
   ],
   print: text => console.log(text),
   printErr: text => console.warn(text),
@@ -315,26 +325,40 @@ function wireBar() {
   sbFiles.panel(Module, document.getElementById('files-toggle'), document.getElementById('files-panel'));
 }
 
-// Fetches the emulator with a progress bar, then starts it.
+// Fetches the emulator and its SoundFont with a progress bar, then starts
+// the emulator.
 async function load() {
   const progress = document.getElementById('cover-progress');
-  try {
-    const response = await fetch('smilebasic.wasm');
-    if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
-    const total = Number(response.headers.get('Content-Length')) || 0;
+  const sizes = {};
+  const fetched = async name => {
+    const response = await fetch(name);
+    if (!response.ok) throw new Error(name + ': ' + response.status + ' ' + response.statusText);
+    sizes[name] = [0, Number(response.headers.get('Content-Length')) || 0];
     const reader = response.body.getReader();
     const chunks = [];
-    let got = 0;
     for (;;) {
       const { done, value } = await reader.read();
       if (done) break;
       chunks.push(value);
-      got += value.length;
-      if (total) progress.value = got / total;
+      sizes[name][0] += value.length;
+      const all = Object.values(sizes);
+      // Once every file has said how large it is.
+      if (all.length === 2 && all.every(size => size[1])) {
+        progress.value = all.reduce((sum, size) => sum + size[0], 0) / all.reduce((sum, size) => sum + size[1], 0);
+      }
     }
+    return new Blob(chunks).arrayBuffer();
+  };
+  try {
+    // Without its SoundFont the emulator still starts, with no music.
+    const font = fetched(SOUND_FONT).then(
+      bytes => { soundFont = new Uint8Array(bytes); },
+      error => { sizes[SOUND_FONT] = [1, 1]; console.warn('no SoundFont: ' + error.message); },
+    );
     // The page compiles the file itself to let go of it afterwards: Emscripten
     // keeps a file it is handed for as long as the page lives.
-    let file = await new Blob(chunks.splice(0)).arrayBuffer();
+    let file = await fetched('smilebasic.wasm');
+    await font;
     Module.instantiateWasm = (imports, started) => {
       WebAssembly.instantiate(file, imports).then(
         made => started(made.instance, made.module),

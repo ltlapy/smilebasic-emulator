@@ -23,11 +23,14 @@ TARGET = "wasm32-unknown-emscripten"
 OUT = REPO / "target" / "web"
 PAGE = ("index.html", "files.js", "pad.js", "page.js")
 BUILT = ("smilebasic.js", "smilebasic.wasm")
+# The browser build leaves the SoundFont out of the program; the page fetches it.
+SOUNDS = REPO / "crates" / "sb-sdl" / "sounds"
+SOUND_FILES = ("GeneralUser-GS.sf2", "GeneralUser-GS-LICENSE.txt")
 
 LINK_ARGS = (
     # What the emulator holds once DIRECT mode shows, so that it starts without growing. A
     # program that fills the graphic pages and its own memory takes it to about 330 MiB.
-    "-sINITIAL_MEMORY=192MB",
+    "-sINITIAL_MEMORY=168MB",
     "-sALLOW_MEMORY_GROWTH=1",
     # A phone's browser closes a page that takes much more.
     "-sMAXIMUM_MEMORY=1GB",
@@ -89,6 +92,8 @@ def build(env: dict[str, str]) -> None:
         shutil.copy2(REPO / "web" / name, OUT / name)
     for name in BUILT:
         shutil.copy2(built / name, OUT / name)
+    for name in SOUND_FILES:
+        shutil.copy2(SOUNDS / name, OUT / name)
     print(f"build_web: wrote {OUT.relative_to(REPO)}", flush=True)
 
 
