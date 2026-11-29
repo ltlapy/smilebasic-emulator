@@ -32,6 +32,7 @@ mod pointer;
 mod popup;
 mod preview;
 mod program_dialog;
+mod project_ui;
 mod projects;
 mod recovery;
 mod settings_window;

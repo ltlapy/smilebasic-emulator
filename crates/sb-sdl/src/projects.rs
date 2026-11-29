@@ -29,6 +29,9 @@ use crate::dialog::{Answer, Dialog};
 use crate::file_dialogs::{self, FilePicker};
 use crate::file_view::Viewer;
 use crate::preview::{self, Content, Picture};
+use crate::project_ui::{
+    BIG_ICON, NAME_RULES, big_icon, draw_name_field, icon_from, small_icon, type_name,
+};
 use crate::text_field::{Keyed, TextField};
 use crate::ui::{
     BACKGROUND, BORDER, CHAR, DISABLED, GO, GO_HOVERED, HIGHLIGHT, LINE, Mark, PAD, Rect, TEXT,
@@ -59,11 +62,6 @@ const CURRENT_BAR_WIDTH: u32 = 4;
 /// The distance that the mouse moves with a file before a drag starts.
 const DRAG_START: i32 = 6;
 pub(crate) const ERROR: u32 = 0xFFFF_8080;
-/// The longest name the name box takes, a little over the limit so that
-/// a name that is too long gets an error rather than being cut short.
-const MOST_TYPED: usize = 40;
-/// The rules of a project name, shown in the name box.
-const NAME_RULES: &str = "Letters, digits, _ - and . (up to 32)";
 /// The info area's height.
 const INFO_HEIGHT: u32 = 136;
 /// The info area's height expanded over the files.
@@ -72,10 +70,7 @@ const INFO_EXPANDED: u32 = 420;
 pub(crate) const PANEL: u32 = 0xFF12_141A;
 /// The background behind text and pictures inside the info area.
 pub(crate) const WELL: u32 = 0xFF0B_0C10;
-/// The project's icon in the info area: the 40-pixel one at twice its
-/// size, each pixel a 2x2 square.
-const BIG_ICON: u32 = 2 * ICON_SIZE as u32;
-/// The gap between that icon and the text beside it.
+/// The gap between the big icon and the text beside it.
 const BIG_ICON_GAP: u32 = 12;
 /// The width of the labels before the fields: "Description" and a gap.
 const LABEL_WIDTH: u32 = 11 * CHAR + PAD;
@@ -417,58 +412,6 @@ impl Listed {
             icon: small_icon(&pixels),
         }
     }
-}
-
-/// Whether an icon has any pixel to show.
-fn shown_icon<T: Copy + Into<u64>>(pixels: &[T]) -> bool {
-    pixels.len() == ICON_SIZE * ICON_SIZE && pixels.iter().any(|&p| p.into() >> 24 & 0xFF != 0)
-}
-
-/// The icon at its own size, as the project list shows it.
-fn small_icon(pixels: &[u32]) -> Option<Picture> {
-    let side = ICON_SIZE as u32;
-    shown_icon(pixels).then(|| Picture::scaled(pixels, (side, side), (side, side)))
-}
-
-/// The icon as large as the info area shows it.
-fn big_icon(pixels: &[u32]) -> Option<Picture> {
-    let side = ICON_SIZE as u32;
-    shown_icon(pixels).then(|| Picture::scaled(pixels, (side, side), (BIG_ICON, BIG_ICON)))
-}
-
-/// Makes an icon of an image: fitted into its square, keeping its shape,
-/// and centered on transparent pixels.
-fn icon_from(img: &image::Image) -> Vec<i32> {
-    let side = ICON_SIZE as u32;
-    let (w, h) = (img.width as u32, img.height as u32);
-    let p = Picture::fitted(&img.pixels, (w, h), (side, side));
-    let (x0, y0) = ((side - p.w) / 2, (side - p.h) / 2);
-    let mut icon = vec![0; ICON_SIZE * ICON_SIZE];
-    for y in 0..p.h {
-        for x in 0..p.w {
-            icon[((y0 + y) * side + x0 + x) as usize] = p.pixels[(y * p.w + x) as usize] as i32;
-        }
-    }
-    icon
-}
-
-/// Adds the characters of `typed` that `keep` accepts to the text of a
-/// name box, up to [`MOST_TYPED`] characters.
-fn type_name(text: &mut String, typed: &str, keep: fn(&char) -> bool) {
-    for c in typed.chars().filter(keep) {
-        if text.chars().count() < MOST_TYPED {
-            text.push(c);
-        }
-    }
-}
-
-/// Draws the field of a name box at `r`: the text in capitals with the
-/// cursor after it, cut to fit.
-fn draw_name_field(fb: &mut Framebuffer, font: &Font, r: Rect, text: &str) {
-    fill(fb, r, 0xFF00_0000);
-    outline(fb, r, BORDER);
-    let shown = fit(&format!("{}_", text.to_ascii_uppercase()), r.w - 2 * PAD);
-    draw_text(fb, font, r.x + PAD, r.y + 4, &shown, TEXT);
 }
 
 /// The parts of the metadata's editor that the keys go to in turn.
