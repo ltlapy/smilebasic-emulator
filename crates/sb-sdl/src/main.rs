@@ -1726,7 +1726,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             machine.set_editor_area(Some(fill.area));
         }
         let renderer = machine.rt.settings.renderer;
-        if paths.follow(&canvas, renderer) {
+        if paths.follow(&canvas, renderer, machine.rt.font()) {
             machine.rt.touch();
         }
         // The editor frame and the screen frame stay unchanged while their

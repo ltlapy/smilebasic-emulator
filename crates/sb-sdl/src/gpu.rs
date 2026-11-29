@@ -54,7 +54,7 @@ use std::time::{Duration, Instant};
 
 use sb_runtime::compose::{Affine, Compose, Placement, page_signs};
 use sb_runtime::filter::{self, BlurKernel, FilterOp, MosaicGrid};
-use sb_runtime::font::FontSize;
+use sb_runtime::font::{Font, FontSize};
 use sb_runtime::framebuffer::Framebuffer;
 use sb_runtime::graphics::{COUNT_BITS, Clip, Dirty, GRP_SIZE, Graphics, PAGES};
 use sb_runtime::page;
@@ -572,8 +572,9 @@ impl Gpu {
     }
 
     /// The path if `SB_GPU`, or else the setting, asks for it and `canvas` can take
-    /// it, and a short note on who draws and why.
-    pub fn start(canvas: &Canvas<Window>, setting: Renderer) -> (Option<Gpu>, String) {
+    /// it, and a short note on who draws and why. The start-up test draws with
+    /// `font`.
+    pub fn start(canvas: &Canvas<Window>, setting: Renderer, font: &Font) -> (Option<Gpu>, String) {
         let spec = match (std::env::var("SB_GPU"), setting) {
             (Ok(spec), _) if spec.is_empty() || spec == "0" => {
                 return (None, "CPU (SB_GPU)".to_string());
@@ -582,7 +583,7 @@ impl Gpu {
             (Err(_), Renderer::Cpu) => return (None, "CPU (setting)".to_string()),
             (Err(_), Renderer::Auto) => "1".to_string(),
         };
-        match Gpu::try_start(canvas, &spec) {
+        match Gpu::try_start(canvas, &spec, font) {
             Ok(gpu) => {
                 let on = format!("GPU ({})", gpu.driver_name(canvas));
                 (Some(gpu), on)
@@ -603,7 +604,7 @@ impl Gpu {
         }
     }
 
-    fn try_start(canvas: &Canvas<Window>, spec: &str) -> Result<Gpu, String> {
+    fn try_start(canvas: &Canvas<Window>, spec: &str, font: &Font) -> Result<Gpu, String> {
         // Drawing triangles there would only be the CPU again, less exact.
         if canvas.renderer_name == "software" {
             return Err("software renderer".to_string());
@@ -628,7 +629,7 @@ impl Gpu {
         let trial = match test.as_str() {
             "off" => Ok(Duration::ZERO),
             "fail" => Err("told to fail".to_string()),
-            _ => gpu_golden::self_test(renderer),
+            _ => gpu_golden::self_test(renderer, font),
         };
         let took = match trial {
             Ok(took) => took,
@@ -2804,14 +2805,15 @@ impl Paths {
     /// Starts the main path again when the `renderer` setting is not the
     /// one it was started by, and drops the paths if they were turned off
     /// or the renderer has refused too many frames. Returns true if it
-    /// started the path. The screens must then be drawn again.
-    pub fn follow(&mut self, canvas: &Canvas<Window>, renderer: Renderer) -> bool {
+    /// started the path. The screens must then be drawn again. `font` is the
+    /// screens' font, for the start-up test.
+    pub fn follow(&mut self, canvas: &Canvas<Window>, renderer: Renderer, font: &Font) -> bool {
         let started = self.applied != Some(renderer);
         if started {
             self.applied = Some(renderer);
             drop(self.main.take());
             (self.sub, self.off) = (None, false);
-            (self.main, self.renderer_text) = Gpu::start(canvas, renderer);
+            (self.main, self.renderer_text) = Gpu::start(canvas, renderer, font);
         }
         let refused = self.main.iter().chain(&self.sub).any(Gpu::given_up);
         if refused {

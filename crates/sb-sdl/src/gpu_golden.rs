@@ -57,25 +57,36 @@ macro_rules! page {
 }
 
 /// The scene the path has to pass at start-up: the blends, tints, compose modes,
-/// FADE, text on a fallback glyph, a turned element, and each filter that works
-/// without a shader. It has no blur, because blur differences are accepted. The
-/// checkers at the far corner of the page are for a GPU whose fragment shaders hold
-/// texture coordinates in 16 bits, as GLES2's mediump may. There such a number can
-/// only tell one texel from the next, and sampling goes wrong, while near the start
-/// of the page it looks right.
+/// FADE, text, a turned element, and each filter that works without a shader. It
+/// has no blur, because blur differences are accepted. The checkers at the far
+/// corner of the page are for a GPU whose fragment shaders hold texture
+/// coordinates in 16 bits, as GLES2's mediump may. There such a number can only
+/// tell one texel from the next, and sampling goes wrong, while near the start of
+/// the page it looks right.
+///
+/// The sprites take their image from the font page, in rows that no glyph uses
+/// (512 to 1023, and the far corner), so that the test needs memory for one page
+/// beside the program's, not two.
 pub const SELF_TEST: Golden = Golden {
     name: "self-test",
-    source: page!(
-        "SPSET 0,0,0,32,32:SPOFS 0,8,8\n\
-         SPSET 1,0,0,32,32,16:SPOFS 1,48,8:SPCOLOR 1,&HC0FF80FF\n\
-         SPSET 2,32,0,32,32:SPOFS 2,88,8:SPSCALE 2,2,2:SPCOLOR 2,&H80FFFFFF\n\
-         SPSET 3,0,0,32,32:SPOFS 3,170,10:SPROT 3,30\n\
-         LAYER 1,1,&HC080FFFF:SPSET 4,0,0,64,32:SPOFS 4,8,60:SPLAYER 4,1\n\
-         LAYER 2,2:SPSET 5,0,0,64,32:SPOFS 5,80,60:SPLAYER 5,2\n\
-         LAYER 3,3:SPSET 6,0,0,64,32:SPOFS 6,152,60:SPLAYER 6,3\n\
-         LAYER 4,4:SPSET 7,0,0,64,32:SPOFS 7,224,60:SPLAYER 7,4\n\
-         SPSET 8,0,0,32,32:SPOFS 8,8,110:SPLAYER 8,5:LFILTER 5,1,4\n\
-         SPSET 9,0,0,32,32:SPOFS 9,48,110:SPLAYER 9,6\n\
+    source: "GTARGET 5\n\
+         GFILL 0,512,31,543,&HFFFF8040\n\
+         GFILL 8,520,23,535,&H8040C0FF\n\
+         GLINE 0,512,31,527,&HFF00FF00\n\
+         GFILL 32,512,63,543,&HFF2040A0\n\
+         GFILL 40,520,47,527,&H00000000\n\
+         BACKCOLOR &HFF203040\n\
+         SPPAGE 5\n\
+         SPSET 0,0,512,32,32:SPOFS 0,8,8\n\
+         SPSET 1,0,512,32,32,16:SPOFS 1,48,8:SPCOLOR 1,&HC0FF80FF\n\
+         SPSET 2,32,512,32,32:SPOFS 2,88,8:SPSCALE 2,2,2:SPCOLOR 2,&H80FFFFFF\n\
+         SPSET 3,0,512,32,32:SPOFS 3,170,10:SPROT 3,30\n\
+         LAYER 1,1,&HC080FFFF:SPSET 4,0,512,64,32:SPOFS 4,8,60:SPLAYER 4,1\n\
+         LAYER 2,2:SPSET 5,0,512,64,32:SPOFS 5,80,60:SPLAYER 5,2\n\
+         LAYER 3,3:SPSET 6,0,512,64,32:SPOFS 6,152,60:SPLAYER 6,3\n\
+         LAYER 4,4:SPSET 7,0,512,64,32:SPOFS 7,224,60:SPLAYER 7,4\n\
+         SPSET 8,0,512,32,32:SPOFS 8,8,110:SPLAYER 8,5:LFILTER 5,1,4\n\
+         SPSET 9,0,512,32,32:SPOFS 9,48,110:SPLAYER 9,6\n\
          DIM R[8,2]:R[3,0]=0.05:R[3,1]=1:R[4,0]=-0.05:R[4,1]=1:R[0,1]=1:R[1,1]=1\n\
          R[2,1]=1:R[5,1]=1:R[6,1]=1:R[7,1]=1:LFILTER 6,3,R,1\n\
          FOR Y=2016 TO 2047:FOR X=2016 TO 2047\n\
@@ -83,8 +94,7 @@ pub const SELF_TEST: Golden = Golden {
          NEXT:NEXT\n\
          SPSET 10,2016,2016,32,32:SPOFS 10,100,110:SPSCALE 10,2,2\n\
          PRINT \"SELF TEST\"\n\
-         FADE &H20102030\n"
-    ),
+         FADE &H20102030\n",
     sub: None,
     typed: None,
     share: SELF_TEST_SHARE,
@@ -418,9 +428,15 @@ fn error_on_console(m: &Machine) -> Option<String> {
         .find(|row| row.contains(" in 0:") || row.contains(" in 1:"))
 }
 
-/// Runs a scene on a separate path on `renderer`. `storage` is where a subprogram is
-/// saved before it starts. The start-up scene has no subprogram and needs no storage.
-pub fn run(renderer: *mut SDL_Renderer, scene: &Golden, storage: Option<PathBuf>) -> Outcome {
+/// Runs a scene on a separate path on `renderer`, with `font`. `storage` is where a
+/// subprogram is saved before it starts. The start-up scene has no subprogram and
+/// needs no storage.
+pub fn run(
+    renderer: *mut SDL_Renderer,
+    scene: &Golden,
+    font: Font,
+    storage: Option<PathBuf>,
+) -> Outcome {
     let start = Instant::now();
     let Some(mut gpu) = Gpu::comparing(renderer) else {
         return Outcome {
@@ -431,7 +447,7 @@ pub fn run(renderer: *mut SDL_Renderer, scene: &Golden, storage: Option<PathBuf>
         };
     };
     let mut sub_gpu = scene.sub.and_then(|_| Gpu::comparing(renderer));
-    let mut rt = Runtime::for_tests(Font::fallback());
+    let mut rt = Runtime::for_tests(font);
     if let Some(storage) = storage {
         rt.storage = Storage::new(storage);
     }
@@ -498,10 +514,12 @@ pub fn run(renderer: *mut SDL_Renderer, scene: &Golden, storage: Option<PathBuf>
     }
 }
 
-/// Runs the start-up scene on a separate path on `renderer`. Returns whether the
-/// path can be trusted, and the message to print if not.
-pub fn self_test(renderer: *mut SDL_Renderer) -> Result<Duration, String> {
-    let outcome = run(renderer, &SELF_TEST, None);
+/// Runs the start-up scene on a separate path on `renderer`, with the font of the
+/// program's screens: another font would leave behind glyph caches that nothing
+/// else reads. Returns whether the path can be trusted, and the message to print
+/// if not.
+pub fn self_test(renderer: *mut SDL_Renderer, font: &Font) -> Result<Duration, String> {
+    let outcome = run(renderer, &SELF_TEST, font.clone(), None);
     match outcome.trouble.is_none() && outcome.main.near(SELF_TEST.share) {
         true => Ok(outcome.took),
         false => Err(format!(
@@ -520,7 +538,8 @@ pub fn report(renderer: *mut SDL_Renderer) -> bool {
         "scene               took     pass  pixels compared, then off by 1, 2, more; most off"
     );
     for scene in SCENES {
-        let outcome = run(renderer, scene, scene.sub.map(|_| dir.clone()));
+        let storage = scene.sub.map(|_| dir.clone());
+        let outcome = run(renderer, scene, Font::fallback(), storage);
         let pass = outcome.passes(scene.share);
         all &= pass;
         println!(
