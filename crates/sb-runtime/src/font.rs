@@ -107,8 +107,9 @@ enum Source {
         /// Each code's GPUTCHRP metrics (see [`Span::from_metrics`]);
         /// 1.x maps have none.
         metrics: Option<Vec<u16>>,
-        /// `PAGE_SIZE` x `PAGE_SIZE` pixels, `0xAARRGGBB`.
-        page: Vec<u32>,
+        /// `PAGE_SIZE` x `PAGE_SIZE` pixels, `0xAARRGGBB`, shared by the
+        /// font's clones, such as the sub interpreter's.
+        page: Rc<[u32]>,
     },
     /// 8x8 cells; the 16-pixel font is drawn from `set`'s bundled
     /// glyphs, and a code they lack takes its 8x8 cell at twice its size.
@@ -723,7 +724,7 @@ impl Font {
             source: Source::Page {
                 glyphs: (0..CODES).map(|c| (c % 4096) as u16).collect(),
                 metrics: None,
-                page: vec![0; (PAGE_SIZE * PAGE_SIZE) as usize],
+                page: vec![0; (PAGE_SIZE * PAGE_SIZE) as usize].into(),
             },
             cache: Cache::default(),
         }
@@ -753,7 +754,7 @@ impl Font {
     pub(crate) fn page_mut(&mut self) -> &mut [u32] {
         self.cache = Cache::default();
         match &mut self.source {
-            Source::Page { page, .. } => page,
+            Source::Page { page, .. } => Rc::get_mut(page).expect("a page of its own"),
             Source::Cells { .. } => unreachable!("tests draw on page fonts"),
         }
     }
