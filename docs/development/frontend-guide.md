@@ -161,6 +161,10 @@ Notes on scenes:
 - A program named `TEST` is the file `TTEST` in its project folder. With
   the wrong name the bench prints "could not run" and the scene shows an
   idle screen.
+- Beside `PERF`, the projects `RUNS` and `STOPS` have a `MAIN.PRG` that
+  ends after 40 frames, by `END` and by an error, for the scenes of
+  `home.rs`. `@PKG@` in a scene stands for a copy of the folder `PKG`,
+  for `package=`.
 - A scene meant for a running program needs one that waits in a `VSYNC`
   loop and shows a still picture. `BUTTON()` without an argument is an
   error, and the program stops there.

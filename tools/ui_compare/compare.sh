@@ -34,11 +34,16 @@ run() { # name binary spec flag
   data=$out/data
   rm -rf "$data"
   mkdir -p "$data/smilebasic-emulator/projects"
-  cp -r "$here/PERF" "$data/smilebasic-emulator/projects/PERF"
+  for project in PERF RUNS STOPS; do
+    cp -r "$here/$project" "$data/smilebasic-emulator/projects/$project"
+  done
   # A file dialog shows when a file was changed.
-  touch -d 2026-01-01T00:00:00Z "$data"/smilebasic-emulator/projects/PERF/*
+  touch -d 2026-01-01T00:00:00Z "$data"/smilebasic-emulator/projects/*/*
+  # A package runs on its own folder, so it gets a copy.
+  cp -r "$here/PKG" "$data/PKG"
+  spec=$(echo "$3" | sed "s|@PKG@|$data/PKG|g")
   XDG_DATA_HOME=$data SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
-    SB_UI_BENCH="$3,shot=$out/$1,novsync,frames=200" timeout 60 "$2" $4 > "$out/$1.txt" 2>&1
+    SB_UI_BENCH="$spec,shot=$out/$1,novsync,frames=200" timeout 60 "$2" $4 > "$out/$1.txt" 2>&1
   # A scene that quits leaves no shot.
   [ -f "$out/$1-main.pam" ] || { echo "quit$(grep -c "could not" "$out/$1.txt")"; return; }
   m=$(python3 "$here/shothash.py" "$out/$1-main.pam")$(grep "^drawn by" "$out/$1.txt" | md5sum | cut -c1-3)
