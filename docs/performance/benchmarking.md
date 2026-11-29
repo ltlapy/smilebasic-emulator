@@ -715,6 +715,7 @@ frame.
 | `settle=N` | Runs N iterations before the timing begins (60 by default), to get past what a program sets up |
 | `run=PROJECT/PROGRAM` | Runs a program of a project from the start. `PROGRAM` defaults to `MAIN.PRG` |
 | `load=PROJECT/PROGRAM` | Loads a program of a project into PRG0 without running it |
+| `package=FOLDER` | Hands FOLDER, a project in SmileBASIC 4's files, over as a project package, the same as the browser's page does with one opened from a link. It checks that window and the isolated run without a browser |
 | `end` | Stops timing when the program ends, however many iterations that took |
 | `novsync` | Presents without waiting for vsync, regardless of View > "Wait for vsync" |
 | `stop` | Stops the program a second in, the same as the Break key does |

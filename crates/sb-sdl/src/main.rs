@@ -25,6 +25,7 @@ mod layer;
 mod menu;
 mod overlays;
 mod pacing;
+mod package;
 mod pad_repeat;
 mod placement;
 mod pointer;
@@ -70,6 +71,7 @@ use keyhint::KeyHint;
 use layer::Layer;
 use menu::{Action, Click, Context, MenuBar};
 use overlays::Overlays;
+use package::Package;
 use placement::{Mapping, display_rect, from_corner, screen_place, windows_rect};
 use popup::Popup;
 use program_dialog::ProgramView;
@@ -418,6 +420,10 @@ struct Screens {
     /// The screen shown over the list the first time the Simple UI starts.
     /// It takes all input except what goes to a dialog.
     welcome: Option<Welcome>,
+    /// A project package from the browser's page, while its window shows
+    /// or while it runs isolated. Its window takes all input except what
+    /// goes to a dialog or the welcome screen.
+    package: Option<Package>,
 }
 
 impl Screens {
@@ -432,6 +438,7 @@ impl Screens {
             || self.game_list.is_some()
             || self.pause_menu.is_some()
             || self.welcome.is_some()
+            || self.package_shown()
     }
 
     /// Shows the question that a command of the program or of DIRECT mode
@@ -447,6 +454,17 @@ impl Screens {
             (Some((_, Asking::Command(_))), None) => self.dialog = None,
             _ => {}
         }
+    }
+
+    /// Whether the window of a project package shows.
+    fn package_shown(&self) -> bool {
+        self.package.as_ref().is_some_and(Package::shown)
+    }
+
+    /// Whether a project package runs on its own storage, in place of the
+    /// user's.
+    fn package_isolated(&self) -> bool {
+        self.package.as_ref().is_some_and(Package::isolated)
     }
 
     /// Whether the menu bar, if `bar` is shown, the pause menu or the
@@ -987,6 +1005,12 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 toasts.push("A notice".to_string());
             }
         }
+        // A package's program that ended shows the package's window, before
+        // anything below takes the end.
+        if let Some(open) = &mut screens.package {
+            let outcome = open.follow(machine, (display_w, display_h), simple_ui);
+            events::package_outcome(outcome, &mut screens, &mut ran_from_list, &mut toasts);
+        }
         // The program that Projects ran has ended: back to Projects. If the
         // manager was opened some other way, a wait for a button ends.
         if screens.manager.is_some() {
@@ -1012,6 +1036,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 && screens.pause_menu.is_none()
                 && !machine.is_running()
                 && !machine.home_waiting()
+                && !screens.package_isolated()
             {
                 let size = (display_w, display_h);
                 screens.game_list = Some(GameList::new(&machine.rt.storage, size, &list_memory));
@@ -1513,7 +1538,8 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                         button: Button::East,
                         ..
                     } => {
-                        if machine.home_press() {
+                        // A package's program ends in its own window.
+                        if machine.home_press() && !screens.package_isolated() {
                             if simple_ui {
                                 machine.tidy();
                             }
@@ -1592,6 +1618,11 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             }
             if screens.welcome.is_some() {
                 events::welcome(&event, &mut screens, cx!());
+                continue;
+            }
+            if screens.package_shown() {
+                let ran = &mut ran_from_list;
+                events::package(&event, &mut screens, ran, cx!(), to_display);
                 continue;
             }
             if let (Some(open), false) = (&mut program_dialog, from_editor)
@@ -2111,6 +2142,12 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             );
         }
         if quit {
+            // The quit question is about the user's programs.
+            if screens.package_isolated()
+                && let Some(mut open) = screens.package.take()
+            {
+                open.leave(machine);
+            }
             let unsaved = machine.unsaved_slots();
             if unsaved.is_empty() {
                 break 'running;
@@ -2226,6 +2263,14 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             if save && web::IN_BROWSER {
                 web::download(&path, "editor-colors.txt");
             }
+        }
+        // A package waits while another runs.
+        if (web::IN_BROWSER || bench.on())
+            && !screens.package_isolated()
+            && let Some((folder, source)) = web::package_asked()
+        {
+            let size = (display_w, display_h);
+            screens.package = Some(Package::new(folder, source, size, simple_ui));
         }
         if web::IN_BROWSER && web::settings_asked() {
             screens.settings_window = Some(SettingsWindow::new((display_w, display_h)));
@@ -2576,8 +2621,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         }
         // The colors window leaves the editor behind it bright, to show
         // its colors.
-        let dims =
-            screens.dialog.is_some() || screens.manager.is_some() || screens.pause_menu.is_some();
+        let dims = screens.dialog.is_some()
+            || screens.manager.is_some()
+            || screens.pause_menu.is_some()
+            || screens.package_shown();
         // A running program shows the mouse cursor only if it asks to,
         // unless the emulator's own screens or the editor's window need
         // it, or Select has the right stick for the pointer. The Simple

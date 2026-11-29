@@ -25,6 +25,7 @@ use crate::dialog::{Answer, Dialog};
 use crate::file_dialogs::FilePicker;
 use crate::inputs::Inputs;
 use crate::menu::{Action, MenuBar};
+use crate::package::{self, Input};
 use crate::program_dialog::{KeyResult, ProgramView};
 use crate::projects::{Memory, Outcome, ProjectManager, Transfer};
 use crate::settings_window::SettingsWindow;
@@ -183,6 +184,78 @@ pub fn welcome(event: &Event, screens: &mut Screens, cx: Ctx) {
         if let Some(swap) = chosen {
             settings.swap_ab_xy = swap;
         }
+    }
+}
+
+/// A project package's window: it takes all input except what goes to a
+/// dialog or the welcome screen. `ran` keeps the program it runs, for the
+/// Simple UI's Restart.
+pub fn package(
+    event: &Event,
+    screens: &mut Screens,
+    ran: &mut Option<String>,
+    cx: Ctx,
+    to_display: impl Fn(f32, f32) -> (i32, i32),
+) {
+    let Ctx {
+        machine,
+        toasts,
+        quit,
+        ..
+    } = cx;
+    let Some(open) = &mut screens.package else {
+        return;
+    };
+    let input = match *event {
+        Event::Quit { .. } => {
+            *quit = true;
+            return;
+        }
+        Event::MouseMotion { x, y, .. } => Input::Move(to_display(x, y)),
+        Event::MouseButtonDown {
+            mouse_btn: MouseButton::Left,
+            x,
+            y,
+            ..
+        } => Input::Click(to_display(x, y)),
+        Event::KeyDown {
+            keycode: Some(key), ..
+        } => Input::Key(key),
+        Event::GamepadButtonDown { button, .. } => Input::Pad(button),
+        Event::TextInput { ref text, .. } => Input::Text(text),
+        _ => return,
+    };
+    let outcome = open.input(input, machine);
+    package_outcome(outcome, screens, ran, toasts);
+}
+
+/// Does what a project package's window asks for, after an input or at
+/// the end of its program. The screens that show the storage close
+/// whenever the storage changes, and open again on the right one.
+pub fn package_outcome(
+    outcome: package::Outcome,
+    screens: &mut Screens,
+    ran: &mut Option<String>,
+    toasts: &mut Toasts,
+) {
+    let changed = !matches!(outcome, package::Outcome::Stay | package::Outcome::Closed);
+    match outcome {
+        package::Outcome::Stay => {}
+        package::Outcome::Closed => screens.package = None,
+        package::Outcome::Notice(text) => {
+            toasts.push(text);
+            screens.package = None;
+        }
+        package::Outcome::Started { ran: program } => *ran = program,
+        package::Outcome::Ended => screens.pause_menu = None,
+        package::Outcome::Left => (screens.package, *ran) = (None, None),
+        package::Outcome::Imported { name, ran: program } => {
+            toasts.push(format!("Imported {name}"));
+            (screens.package, *ran) = (None, program);
+        }
+    }
+    if changed {
+        (screens.manager, screens.game_list, screens.file_dialog) = (None, None, None);
     }
 }
 
@@ -764,7 +837,11 @@ pub fn pause_hotkeys(
             Event::GamepadButtonDown {
                 button: Button::East,
                 ..
-            } => inputs.hotkeys.a_down(true, select) && screens.welcome.is_none(),
+            } => {
+                inputs.hotkeys.a_down(true, select)
+                    && screens.welcome.is_none()
+                    && !screens.package_shown()
+            }
             Event::GamepadButtonDown {
                 button: Button::Start,
                 ..
@@ -776,7 +853,7 @@ pub fn pause_hotkeys(
                 keycode: Some(Keycode::F8),
                 repeat: false,
                 ..
-            } => screens.welcome.is_none(),
+            } => screens.welcome.is_none() && !screens.package_shown(),
             _ => false,
         };
         if toggled {
@@ -855,7 +932,11 @@ pub fn pause_menu(
         Some(simple_ui::Choice::List) => {
             screens.pause_menu = None;
             simple_ui_leave(machine);
-            screens.game_list = Some(GameList::new(&machine.rt.storage, size, memory));
+            // A package's program ends in its own window, which leaves its
+            // storage for the user's.
+            if !screens.package_isolated() {
+                screens.game_list = Some(GameList::new(&machine.rt.storage, size, memory));
+            }
         }
         Some(simple_ui::Choice::Quit) => {
             screens.pause_menu = None;

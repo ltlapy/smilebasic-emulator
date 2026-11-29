@@ -33,6 +33,7 @@ thread_local! {
     static WAITING: RefCell<HashMap<u32, Then>> = RefCell::new(HashMap::new());
     static NEXT: Cell<u32> = const { Cell::new(1) };
     static SETTINGS_ASKED: Cell<bool> = const { Cell::new(false) };
+    static PACKAGE: RefCell<Option<(PathBuf, String)>> = const { RefCell::new(None) };
 }
 
 fn next_id() -> u32 {
@@ -71,6 +72,25 @@ pub fn download(path: &Path, name: &str) {
 /// call.
 pub fn settings_asked() -> bool {
     SETTINGS_ASKED.with(|asked| asked.replace(false))
+}
+
+/// The longest text about a package's source that is kept, in
+/// characters.
+const MOST_SOURCE: usize = 512;
+
+/// Queues a project package for the frontend: the folder at `path`, with
+/// `source`, the text that says where it came from. A newer request
+/// replaces one not yet taken. The bench calls this too, to check the
+/// windows without a browser.
+pub fn ask_package(path: PathBuf, source: &str) {
+    let source = source.chars().take(MOST_SOURCE).collect();
+    PACKAGE.with(|package| *package.borrow_mut() = Some((path, source)));
+}
+
+/// The project package the browser's page handed over since the last
+/// call, with the text that says where it came from.
+pub fn package_asked() -> Option<(PathBuf, String)> {
+    PACKAGE.with(|package| package.borrow_mut().take())
 }
 
 /// `text` as a JavaScript string literal.
@@ -142,9 +162,51 @@ pub extern "C" fn sb_web_settings() {
     SETTINGS_ASKED.with(|asked| asked.set(true));
 }
 
+/// The browser's page hands over a project package that it unpacked into
+/// the folder at `path`, with `source`, the text that says where it came
+/// from, such as the link. The frontend shows it before anything runs.
+/// Called by `web/page.js`.
+///
+/// # Safety
+///
+/// `path` and `source` are NUL-terminated strings, valid for the call, or
+/// null.
+#[cfg(target_os = "emscripten")]
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sb_web_package(
+    path: *const std::ffi::c_char,
+    source: *const std::ffi::c_char,
+) {
+    if path.is_null() {
+        return;
+    }
+    // SAFETY: the caller's promise, and `path` is not null.
+    let path = unsafe { std::ffi::CStr::from_ptr(path) };
+    let source = match source.is_null() {
+        true => String::new(),
+        // SAFETY: the caller's promise, and `source` is not null.
+        false => unsafe { std::ffi::CStr::from_ptr(source) }
+            .to_string_lossy()
+            .into_owned(),
+    };
+    if let Ok(path) = path.to_str() {
+        ask_package(PathBuf::from(path), &source);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_package_is_taken_once_and_its_source_is_cut() {
+        ask_package(PathBuf::from("/tmp/a"), "old");
+        ask_package(PathBuf::from("/tmp/b"), &"x".repeat(2000));
+        let (path, source) = package_asked().unwrap();
+        assert_eq!(path, PathBuf::from("/tmp/b"), "the newer one");
+        assert_eq!(source.chars().count(), MOST_SOURCE);
+        assert_eq!(package_asked(), None);
+    }
 
     #[test]
     fn strings_cannot_leave_their_quotes() {

@@ -123,6 +123,9 @@ impl Ui<'_> {
         if let (true, Some(open)) = (i == ui && over, &self.screens.game_list) {
             open.draw(fb, font);
         }
+        if let (true, Some(open)) = (i == ui && over, &self.screens.package) {
+            open.draw(fb, font);
+        }
         if let (true, Some(open)) = (i == ui && over, &self.screens.welcome) {
             open.draw(fb, font);
         }

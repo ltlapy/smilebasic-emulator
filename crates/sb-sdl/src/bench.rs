@@ -18,6 +18,9 @@
 //!   get past what a program sets up;
 //! - `run=PROJECT/PROGRAM`: runs a program of a project from the start;
 //! - `load=PROJECT/PROGRAM`: loads a program of a project into PRG0;
+//! - `package=FOLDER`: hands the folder over as a project package, the
+//!   same as the browser's page does with one opened from a link, to check
+//!   its windows without a browser;
 //! - `end`: stops timing when the program ends, however many iterations
 //!   that took;
 //! - `novsync`: presents without waiting for vsync;
@@ -294,6 +297,7 @@ pub struct Bench {
     settle: u32,
     run: Option<(String, String)>,
     load: Option<(String, String)>,
+    package: Option<std::path::PathBuf>,
     stop: bool,
     typed: Option<String>,
     until_end: bool,
@@ -412,6 +416,7 @@ impl Bench {
                     let (project, program) = path.split_once('/').unwrap_or((path, "MAIN.PRG"));
                     bench.load = Some((project.to_string(), program.to_string()));
                 }
+                Some(("package", folder)) => bench.package = Some(folder.into()),
                 Some(("run", path)) => {
                     let (project, program) = path.split_once('/').unwrap_or((path, "MAIN.PRG"));
                     bench.run = Some((project.to_string(), program.to_string()));
@@ -459,6 +464,9 @@ impl Bench {
                     if !loaded {
                         eprintln!("SB_UI_BENCH: could not load {project}/{program}");
                     }
+                }
+                if let Some(folder) = self.package.take() {
+                    crate::web::ask_package(folder, "SB_UI_BENCH, for a test");
                 }
                 if let Some((project, program)) = &self.run {
                     let started = machine.rt.storage.set_project(project).is_ok()

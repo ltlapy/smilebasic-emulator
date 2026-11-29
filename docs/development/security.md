@@ -60,6 +60,17 @@ runs on an open system and has to do it itself.
   A bug in it, or in Cranelift, could be memory unsafety that an untrusted
   program can reach. As with `unchecked-vars`, leave the feature off in
   any build you hand to others. A default build contains none of it.
+- **Project packages from a link.** In the browser build, the page can
+  hand the emulator a project that it downloaded from a link. Nothing runs
+  until the user chooses Run or Import and Run in the window that shows
+  the project's metadata (`crates/sb-sdl/src/package.rs`). The emulator
+  refuses a package over 50 MB, over 4096 files or 8 levels of folders,
+  whatever the page checked. Run puts a separate storage, whose only
+  project is the package folder, in place of the user's
+  (`Machine::isolate`), so the program cannot read or change the user's
+  projects. Leaving it puts back the user's storage, programs and
+  breakpoints, and forgets the program and the sub interpreter, so that
+  neither CONT nor a tool can run its code on the user's storage.
 - **File names.** Every name goes through the checks in
   `crates/sb-runtime/src/storage.rs`: a limited set of characters, 32 at
   most, no leading dot. Symbolic links are not followed.

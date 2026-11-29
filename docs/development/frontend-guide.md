@@ -32,7 +32,7 @@ struct fits.
 
 | Struct | Module | Holds |
 |---|---|---|
-| `Screens` | `main.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen |
+| `Screens` | `main.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
 | `Inputs` | `inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
 | `Debugger` | `main.rs` | The debugger's panel, its menu, the stop it last showed |
 | `SidePanel` | `main.rs` | The help or the index beside the editor |
