@@ -38,10 +38,10 @@ uses no threads.
 
 - **One loop, kept as it is.** The window's loop never returns, and a page must give the
   browser its turn. Asyncify does that at each present and each wait.
-- **The page sizes the window.** The canvas takes the page under the bar and follows the
+- **The page sizes the window.** The canvas takes the page above the bar and follows the
   browser window's size. The menus leave out Quit, Open projects folder, the window sizes
   and the separate editor window.
-- **A bar above the screen** has what only the page can do, and a few keys as buttons: Run
+- **A bar below the screen** has what only the page can do, and a few keys as buttons: Run
   (F5), Stop (Pause) and Projects (F12), which a browser may keep for itself, then Files,
   Restart and Fullscreen. The emulator's own menu bar is still there.
 - **No second thread.** The frames that the standby thread runs while the main thread is
