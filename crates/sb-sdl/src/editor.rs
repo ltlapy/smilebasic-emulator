@@ -6,3 +6,4 @@ pub mod debugger;
 pub mod editor_layout;
 pub mod help;
 pub mod index;
+pub mod side_panel;

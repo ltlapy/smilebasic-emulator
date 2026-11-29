@@ -38,8 +38,9 @@ use crate::windows::simple_ui::{
     welcome::Welcomed,
 };
 use crate::{
-    Asking, Side, SidePanel, choose_extra_font, choose_sound_font, editor::help, editor::index,
-    frontend::screens::Screens, frontend::window::toggle_fullscreen, side_outcome, use_instruments,
+    Asking, choose_extra_font, choose_sound_font, editor::help, editor::index,
+    editor::side_panel::Side, editor::side_panel::SidePanel, editor::side_panel::side_outcome,
+    frontend::screens::Screens, frontend::window::toggle_fullscreen, use_instruments,
     windows::colors, windows::file_dialogs, windows::file_dialogs::FileDialog,
     windows::file_dialogs::load_edited, windows::file_dialogs::save_edited,
     windows::settings_window, windows::shortcuts,

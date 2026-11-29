@@ -21,7 +21,8 @@ use crate::ui::toast::Toasts;
 use crate::ui::{self, Rect};
 use crate::windows::program_dialog::ProgramView;
 use crate::{
-    Side, SidePanel, frontend::screens::Screens, ui::corner, windows::file_dialogs::FileDialog,
+    editor::side_panel::Side, editor::side_panel::SidePanel, frontend::screens::Screens,
+    ui::corner, windows::file_dialogs::FileDialog,
 };
 
 /// The debugger's panel as an iteration shows it: where it is, what it
