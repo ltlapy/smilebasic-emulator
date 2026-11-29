@@ -28,9 +28,10 @@ use sdl3::keyboard::Keycode;
 
 use crate::preview::{Picture, size_text};
 use crate::program_dialog::{centered, draw_buttons, draw_window, wrap};
+use crate::project_ui::{NAME_RULES, big_icon, draw_name_field, small_icon, type_name};
 use crate::projects::{ERROR, FOLDER, fit};
 use crate::ui::{
-    BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, fill, image, outline, text_width,
+    BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, image, outline, text_width,
 };
 
 /// The most that a package's files may take together.
@@ -41,9 +42,6 @@ const MOST_ENTRIES: usize = 4096;
 const MOST_DEPTH: usize = 8;
 /// The program that Run runs.
 const MAIN: &str = "MAIN.PRG";
-/// The longest name the name box takes, a little over the limit so that a
-/// name that is too long gets an error rather than being cut short.
-const MOST_TYPED: usize = 40;
 /// The window's width on a display wide enough.
 const WIDTH: u32 = 720;
 /// The most lines of the description shown.
@@ -227,15 +225,7 @@ fn read_about(folder: &Path) -> Result<About, String> {
         (storage.open_folder(folder)).map_err(|e| format!("Could not read the package: {e}"))?;
     let meta = project_meta(&project, |name| storage.read_file_in(&project, name).ok());
     let pixels: Vec<u32> = meta.icon.iter().map(|&p| p as u32).collect();
-    let shown = pixels.len() == ICON_SIZE * ICON_SIZE && pixels.iter().any(|p| p >> 24 != 0);
-    let side = ICON_SIZE as u32;
-    let icons = shown.then(|| {
-        let small = Picture::scaled(&pixels, (side, side), (side, side));
-        (
-            small,
-            Picture::scaled(&pixels, (side, side), (2 * side, 2 * side)),
-        )
-    });
+    let icons = small_icon(&pixels).zip(big_icon(&pixels));
     Ok(About {
         name: transfer::import_name(folder),
         title: String::from_utf16_lossy(&meta.title),
@@ -440,7 +430,7 @@ impl Package {
                 notes.push((question.to_string(), TEXT));
             }
             Stage::Naming { message, .. } => {
-                notes.push(("Letters, digits, _ - and . (up to 32).".to_string(), TEXT));
+                notes.push((format!("{NAME_RULES}."), TEXT));
                 notes.extend(message.iter().map(|m| (m.clone(), ERROR)));
             }
             Stage::Running => {}
@@ -577,12 +567,10 @@ impl Package {
             }
             Input::Click(at) => self.layout().buttons.iter().position(|r| r.contains(at)),
             Input::Text(text) => {
+                // Unlike in Projects, a space or a letter outside ASCII is
+                // typed, and the check of the name refuses it.
                 if let Stage::Naming { text: typed, .. } = &mut self.stage {
-                    for c in text.chars().filter(|c| !c.is_control()) {
-                        if typed.chars().count() < MOST_TYPED {
-                            typed.push(c);
-                        }
-                    }
+                    type_name(typed, text, |c| !c.is_control());
                 }
                 None
             }
@@ -919,10 +907,7 @@ impl Package {
             draw_text(fb, font, f.x + 2 * PAD, y, line, *c);
         }
         if let (Some(r), Stage::Naming { text, .. }) = (layout.field, &self.stage) {
-            fill(fb, r, 0xFF00_0000);
-            outline(fb, r, BORDER);
-            let shown = fit(&format!("{}_", text.to_ascii_uppercase()), r.w - 2 * PAD);
-            draw_text(fb, font, r.x + PAD, r.y + 4, &shown, TEXT);
+            draw_name_field(fb, font, r, text);
         }
         let labels = self.buttons().into_iter().map(|b| b.label(self.simple_ui));
         draw_buttons(fb, font, labels.zip(layout.buttons), self.focus, self.hover);
