@@ -1326,7 +1326,7 @@ impl ProjectManager {
         match &mut self.mode {
             Mode::Name(name) => {
                 for c in text.chars().filter(char::is_ascii_graphic) {
-                    if name.text.len() < MAX_TYPED {
+                    if name.text.chars().count() < MAX_TYPED {
                         name.text.push(c);
                     }
                 }
