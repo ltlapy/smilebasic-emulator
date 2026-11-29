@@ -744,7 +744,7 @@ fn print_jit_stats(when: &str) {
     let s = sb_runtime::jit::stats();
     let us = |nanos: u64| nanos as f64 / 1000.0;
     println!(
-        "jit {when} candidates {} attach_us {:.1} regions {} entries {} bytes {} refused {} capped {} compile_us {:.1} most_us {:.1} setup_us {:.1}",
+        "jit {when} candidates {} attach_us {:.1} regions {} entries {} bytes {} refused {} capped {} compile_us {:.1} most_us {:.1} setup_us {:.1} failures {} given_up {}",
         s.candidates,
         us(s.attach_nanos),
         s.regions,
@@ -754,7 +754,9 @@ fn print_jit_stats(when: &str) {
         s.capped,
         us(s.nanos),
         us(s.most_nanos),
-        us(s.setup_nanos)
+        us(s.setup_nanos),
+        s.failures,
+        s.given_up
     );
 }
 

@@ -108,6 +108,10 @@ pub struct Stats {
     pub refused: u64,
     /// Hot loops not compiled because their program reached a cap.
     pub capped: u64,
+    /// Calls of compiled code that ended in a failure, and regions that
+    /// failed so often that native code gave them up.
+    pub failures: u64,
+    pub given_up: u64,
     /// Time to work out hot loops' native forms and compile them, in
     /// nanoseconds, and the longest for one loop.
     pub nanos: u64,
@@ -331,10 +335,24 @@ impl Native {
             j::EXIT => Entered::Ran { pc: to, left: rest },
             _ => {
                 region.failures.set(failures + 1);
+                count_failure(failures + 1, runs + 1);
                 Entered::Failed { pc: to, left: rest }
             }
         }
     }
+}
+
+/// Counts a failure of a region in [`Stats`], and the region as given up
+/// if it now has failed often enough: a region given up is not entered
+/// again, so this is the only time it crosses the line.
+#[cold]
+fn count_failure(failures: u64, runs: u64) {
+    let mut stats = stats();
+    stats.failures += 1;
+    if failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs {
+        stats.given_up += 1;
+    }
+    STATS.with(|s| s.set(stats));
 }
 
 /// Compiles the loop of head `h`, once: its code, or `None` if it does not
@@ -1810,9 +1828,17 @@ mod tests {
             let native = &vm.program().native;
             (native.runs(), native.failures())
         };
+        let before = stats();
         assert_eq!(counts(LOOPS[0]), (1, 0));
+        assert_eq!(
+            (stats().failures, stats().given_up),
+            (before.failures, before.given_up)
+        );
         let (runs, failures) = counts(LOOPS[5]);
         assert_eq!((runs, failures), (MOST_FAILURES, MOST_FAILURES));
+        let after = stats();
+        assert_eq!(after.failures - before.failures, MOST_FAILURES);
+        assert_eq!(after.given_up - before.given_up, 1);
     }
 
     /// An entry that costs nothing has no native form.
