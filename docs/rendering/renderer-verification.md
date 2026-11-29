@@ -38,8 +38,8 @@ written ([Test batches A to G](#test-batches-a-to-g)).
 Still open:
 
 - An inverted cell on the console: the sum (`inverted_texel`, marked
-  UNVERIFIED in `raster/text.rs`). For larger font types, the corner of the font
-  page that it reads is marked UNVERIFIED there too.
+  UNVERIFIED in `graphics/raster/text.rs`). For larger font types, the
+  corner of the font page that it reads is marked UNVERIFIED there too.
 - Ties at angles other than multiples of 90 degrees (R5).
 - The look of DIRECT mode's selected text, and LINPUT's selection.
 - GSAVE and GLOAD: negative sizes, and the error past memory.
@@ -55,14 +55,14 @@ Still open:
 |---|---|---|
 | One rounding per draw: products and blends are exact (each 8-bit value is k/255) and rounded to nearest once when stored: element to layer (or frame), layer to frame, frame to display | `compose::Paint` | C: TEST49 (every sample within 1, the rest is rounding by the host GPU); see pitfalls, "Colors and blending" |
 | Normal blend of an element: `light + d*(1-a)`, one rounding | `compose::Over1`, `Over3`, `Over5` | C: TEST49; TTEST16 |
-| Frames and composed layers hold premultiplied color, alpha as coverage (SmileBASIC 4 keeps transmittance, 255 minus it); a layer starts clear; an additive element in a composed layer adds light without coverage | `compose.rs` header | C: pitfalls "An additive sprite inside a composed layer..." |
+| Frames and composed layers hold premultiplied color, alpha as coverage (SmileBASIC 4 keeps transmittance, 255 minus it); a layer starts clear; an additive element in a composed layer adds light without coverage | `graphics/compose.rs` header | C: pitfalls "An additive sprite inside a composed layer..." |
 | Additive element: `d + light`, the light `t*c*a` exact and rounded once, with saturation, destination alpha kept | `compose::Lit` | C (R1): TEST49 |
 | Sprite color (SPCOLOR) multiplies each channel, alpha included, unrounded, inside the one rounding of the draw | `graphics::Tint`, `compose::Over3` | C (R2): TEST49. A child's link color `floor(a*b/255)`, alpha too, applied parent first (`multiply`): C, TEST56, no misses |
 | Text color (cell color, then TCOLOR) the same, unrounded | `compose::Mixed`, `Over5` | C (R2): TEST49. |
 | An inverted cell, attribute bit 7: see below | `inverted_texel`, `attr::INVERT`, `TextScreen::inverts` | U on the console. C elsewhere: TEST56. Not the INPUT cursor (TEST50) |
 | TLOAD, TUPDATE and TCOPY keep all 16 attribute bits; TSAVE, TARRAY and CHKCHR read them | `Cell` | C: TEST56 parts 1 and 4 |
 | Tint is applied to the page pixel before blending | `raster::sprite::draw` | C (R2): TEST49 |
-| Relative color animation `"C+"`: product / 256, rounded down | `anim.rs` | C: pitfalls |
+| Relative color animation `"C+"`: product / 256, rounded down | `graphics/anim.rs` | C: pitfalls |
 | LAYER mode 0 draws straight onto the frame, layer color ignored | `Runtime::render` | C: pitfalls; TTEST16 |
 | Modes 1-4: the layer color scales light (`P = p*c*ca`) and coverage (`A = la*ca`), unrounded | `compose::compose_tinted` | C (R3): TEST49, colors `C0806040`, `7F40C0FF`, `FFC08040`, `80FFFFFF`, white |
 | The sum of each mode: see below | `compose::compose` | C (R3): TEST49. TEST56: modes 3 and 4 make the whole subprogram's screen opaque |
@@ -90,7 +90,7 @@ keeps it, and modes 3 and 4 make it opaque.
 | Coverage: a pixel is drawn when its center, nudged right then up, is on the image, at any rotation. An edge through the center includes the pixel if it is the left or bottom edge on the frame | `Placement::frame_to_image` | C (R5): TEST50, no coverage miss in any part, text included (consistent with a rasterizer's top-left rule on a target drawn flipped) |
 | A sample point exactly between texels, at a multiple of 90 degrees: see below | `Placement::texel_tie`, `page_signs`, `texel`, `Source::wrap` | C on a Switch 2, 3831 sprites (TEST63); the first case without a miss on the exact shots, the second about 9 in 10 of what it covers; see below |
 | The same at other angles (only 45-degree multiples can tie): image x higher, image y lower; kept on the image | `Placement::texel_tie` | U (R5): TEST50, no misses but 21 pixels reading the row above the image |
-| SPCHR W and H are the size as shown (turned size rule) | `sp.rs` | C: pitfalls; TEST45, TEST46 |
+| SPCHR W and H are the size as shown (turned size rule) | `commands/sp.rs` | C: pitfalls; TEST45, TEST46 |
 | GRP-1 is white everywhere; GSAMPLE 1 repeats the page, 0 is transparent off it | `sprites::sample`, `Source` | C: manual (SPPAGE, GSAMPLE) |
 | A linked child's offset turns and scales with the parent; the flags decide the child's own image | `Sprites::pose` | C: pitfalls |
 | Children without link bit 0 stay where they showed, Z included, when the parent is cleared | `Sprites::clear` | C: pitfalls ("Z included") |
@@ -124,7 +124,7 @@ Ties at a multiple of 90 degrees, for a sample point exactly between texels:
 | On a composed layer the cursor has no coverage, so it adds | `LineCursor::composed` | C: TEST56 part 1, `E0F0FF` |
 | Only DIRECT mode's line selects (`LineEdit::selects`), drawn inverted in the console's color, staying after Enter | `LineEdit::draw`, `finish` | C that INPUT does not: TEST56. U: the look, and LINPUT's |
 | Text animations: as for sprites | `impl Animated for TextScreen` | C: pitfalls; TEST47 (R7) |
-| TBLEND 1 is additive, as for sprites | `screen.rs` | C: manual (TBLEND); arithmetic as R1 |
+| TBLEND 1 is additive, as for sprites | `graphics/screen.rs` | C: manual (TBLEND); arithmetic as R1 |
 
 ### Priorities and Z order
 
@@ -140,14 +140,14 @@ Ties at a multiple of 90 degrees, for a sample point exactly between texels:
 | Rule | Where | Status |
 |---|---|---|
 | `LCLIP` corners inclusive | `Clip` | C: pitfalls; TEST50 part 2 at XSCREEN sample 2: grows to whole fine pixels, `[2a, 2b+1]` |
-| `LMATRIX layer,hx,hy` moves the layer by minus the home point | `screen.rs` | C: pitfalls |
-| The 2D LMATRIX form: `Affine::place(pos, home, rot, scale)` like a sprite: scale, then turn clockwise, x and y outside; after the element's own placement | `screen.rs` | C (R11): pitfalls; TEST53 part 1 |
+| `LMATRIX layer,hx,hy` moves the layer by minus the home point | `graphics/screen.rs` | C: pitfalls |
+| The 2D LMATRIX form: `Affine::place(pos, home, rot, scale)` like a sprite: scale, then turn clockwise, x and y outside; after the element's own placement | `graphics/screen.rs` | C (R11): pitfalls; TEST53 part 1 |
 | 4x4 LMATRIX: `(x,y,0,1)` to clip space, X right, Y up, column-major, perspective divide | `compose::homography` | C: pitfalls; TTEST26, TTEST27 |
 | Sprites and text screens on a 4x4 layer show whole, also off-screen parts | `project_image`, `scene::flat_area` | C: pitfalls; TTEST36 (text bounded: [differences.md](../using/differences.md)) |
 | 4x4: a sprite's Z is not used; shown where W > 0 and Z/W is from -1 to 1 | `compose::project`, `project_image` | C (R12): pitfalls; TEST53 part 2 |
 | 4x4: sampled without smoothing | `compose::project` | C (R12): pitfalls; TEST53 part 2 |
 | LCLIP on a 4x4 layer is in frame pixels, after projection, inclusive, Y from the top | `project(..., clip)` | C (R13): pitfalls; TEST53 part 3 |
-| Errors for a bad 16-element array | `screen.rs` | U, not rendering (skip) |
+| Errors for a bad 16-element array | `graphics/screen.rs` | U, not rendering (skip) |
 
 ### Filters
 
@@ -214,8 +214,8 @@ Ties at a multiple of 90 degrees, for a sample point exactly between texels:
 | GPUTCHRP drawing scales the spacing the same as the width | `put_chars_proportional` | C: pitfalls; TEST47 (R30) |
 | GLOAD palette indexes past the palette leave the page's pixel | `load_rect` | C: pitfalls; TEST47 (R31) |
 | GSAVE/GLOAD rectangles off the page read as empty | `save_rect`, `load_rect` | C: pitfalls |
-| GSAVE/GLOAD width and height: any, 0 included, up to what memory holds | `grp.rs` (`MOST_PIXELS`) | C: pitfalls; TEST48. U: negative sizes (Out of range, from the code), and the error past memory (Out of range in the emulator, see differences.md) |
-| TSAVE and TLOAD width and height: 0 or more, like GSAVE | `txt.rs` (`MOST_CELLS`) | U (R31): from the code; the error past memory is a stand-in, as for GSAVE |
+| GSAVE/GLOAD width and height: any, 0 included, up to what memory holds | `commands/grp.rs` (`MOST_PIXELS`) | C: pitfalls; TEST48. U: negative sizes (Out of range, from the code), and the error past memory (Out of range in the emulator, see differences.md) |
+| TSAVE and TLOAD width and height: 0 or more, like GSAVE | `commands/txt.rs` (`MOST_CELLS`) | U (R31): from the code; the error past memory is a stand-in, as for GSAVE |
 | GARRAY/GUPDATE: GPGET sees array writes immediately; the screen after GUPDATE | `Graphics::update` | C: pitfalls ([differences.md](../using/differences.md) for the omission) |
 
 ## Ties: TEST63 results

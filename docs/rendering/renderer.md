@@ -39,8 +39,8 @@ All of it lives in `Runtime` (`crates/sb-runtime/src/runtime.rs`):
 | GRP0-GRP5 | `Graphics` (`graphics.rs`) | See below. |
 | GRP5 font page | `text::FONT_PAGE`, `Runtime::with_font_page` | The imported font is copied into GRP5 at start-up, where programs can change it. Glyphs with no place on GRP5 come from `Font::pixel` (`font.rs`). |
 | GRP4 sprite page | `text::SPRITE_PAGE`, `Runtime::set_sprite_page` | Default sprite image, imported from the user's copy. |
-| Sprites 0-4095 | `Sprites` (`sprites.rs`) | `Sprite` holds U, V, W, H, attributes, home, position, Z, rotation, scale, color, page, layer, link. Sprite 4095 (`#GSPRITE`) shows GRP0. |
-| Text screens 0-4 | `TextScreen` (`text.rs`) | Cells (code, color, ATTR), font type, char size, TOFS/THOME/TROT/TSCALE/TCOLOR, TBLEND, TLAYER, TPAGE. Screen 4 is the console. |
+| Sprites 0-4095 | `Sprites` (`graphics/sprites.rs`) | `Sprite` holds U, V, W, H, attributes, home, position, Z, rotation, scale, color, page, layer, link. Sprite 4095 (`#GSPRITE`) shows GRP0. |
+| Text screens 0-4 | `TextScreen` (`graphics/text.rs`) | Cells (code, color, ATTR), font type, char size, TOFS/THOME/TROT/TSCALE/TCOLOR, TBLEND, TLAYER, TPAGE. Screen 4 is the console. |
 | Layers 0-7 | `compose::Layer` | `LAYER` compose mode and color, `LCLIP`, 2D `LMATRIX` (`Affine`), 4x4 `LMATRIX` (`projection: Option<[f64; 16]>`, values stored at single precision). |
 | Filters 0-7 | `filter::Filter` | `LFILTER`: mosaic, blur, raster (holds a copy of the program's array, taken at `LFILTER`), color. |
 | BACKCOLOR, FADE | `Runtime::back_color`, `screen::Fade` | |
@@ -51,9 +51,9 @@ only once something is drawn on it (`Graphics::is_blank`). Each page has a
 change counter (`Graphics::changes`). GARRAY arrays mirror pages; the shown page
 takes their writes on `GUPDATE`.
 
-`page::Page` (`page.rs`) owns a page's buffer. Its rows are `page::STRIDE`
-pixels apart, 2112, so that the same column of successive rows does not fall
-in one set of a small cache
+`page::Page` (`graphics/page.rs`) owns a page's buffer. Its rows are
+`page::STRIDE` pixels apart, 2112, so that the same column of successive rows
+does not fall in one set of a small cache
 ([benchmark-results.md](../performance/benchmark-results.md#grp-rows-padded)).
 That makes a page 16.5 MiB (2048 x 2112 x 4 bytes) instead of 16 MiB. The 64
 pixels after each row are never written or read. Code takes rows from `Page`
@@ -78,17 +78,17 @@ subprogram runs, then calls `Runtime::render`. The window uses
 
 1. **Redraw-on-change gate.** See [Change tracking](#change-tracking). The last
    frame is kept if nothing changed.
-2. **Scene.** `Scene::build` (`scene.rs`) turns the state into plain data, in
-   vectors it keeps from frame to frame. Each shown sprite (its pose from
-   `Sprites::pose`) and visible text screen gets an item and a packed `u64` sort
-   key: layer (7 first), Z (larger first), kind (text screens before sprites),
+2. **Scene.** `Scene::build` (`graphics/scene.rs`) turns the state into plain
+   data, in vectors it keeps from frame to frame. Each shown sprite (its pose
+   from `Sprites::pose`) and visible text screen gets an item and a packed `u64`
+   sort key: layer (7 first), Z (larger first), kind (text screens before sprites),
    id (higher first). `Layer::fine` scales each layer's 2D matrix and LCLIP by
    the sample magnification. A layer gets a `LayerPass` if it has items, or a
    filter on a direct (mode 0) layer.
 3. **Backend.** A `SceneBackend` gets the scene first. If it returns false, or
    there is none, the CPU draws. A frame the backend holds is drawn again on the
    CPU for any caller that wants it in the framebuffer.
-4. **Drawing.** `CpuRasterizer::draw` (`raster/mod.rs`) clears the frame to
+4. **Drawing.** `CpuRasterizer::draw` (`graphics/raster.rs`) clears the frame to
    `Scene::back`. For a sub interpreter's frame (`env_type != 0`), that color is
    premultiplied and its alpha is the coverage (255 less SmileBASIC 4's
    transmittance). A clear BACKCOLOR lets the main screen show through, and an
@@ -104,8 +104,8 @@ subprogram runs, then calls `Runtime::render`. The window uses
      `compose::source_bounds`), then projected with `compose::project`. That
      is why text screens reach at most one screen past each edge (see
      [differences.md](../using/differences.md)).
-   - `FilterOp::apply` (`filter.rs`) runs on the target. A raster filter on a
-     direct layer then makes the frame opaque again.
+   - `FilterOp::apply` (`graphics/filter.rs`) runs on the target. A raster
+     filter on a direct layer then makes the frame opaque again.
    - For modes 1-4, `compose::compose` puts `scratch` over the frame, multiplied
      by the layer color.
 6. **FADE.** `screen::cover` mixes the fade color over every pixel. It also
@@ -195,7 +195,7 @@ the position, scaled and then turned clockwise. The layer's matrix follows
   the layer color applied to light and coverage, each one rounding of the exact
   sum (`compose_tinted`). Mode 0 (`Direct`) never reaches this code. White layer
   color takes fast paths that give the same pixels.
-- **Filters** (`filter.rs`):
+- **Filters** (`graphics/filter.rs`):
   - mosaic: the frame sampled bilinearly into a small part of a half-size frame,
     then drawn back with nearest. Blocks are n frame pixels, and a block of even
     n is the mean of its middle four;
@@ -220,8 +220,8 @@ The split has these aims:
   backend.
 - The scene allocates nothing per frame: its vectors are kept and cleared.
 
-`crates/sb-runtime/src/scene.rs` holds the scene, built each frame that the
-redraw gate lets through. In short (the source has the rest):
+`crates/sb-runtime/src/graphics/scene.rs` holds the scene, built each frame
+that the redraw gate lets through. In short (the source has the rest):
 
 ```rust
 pub struct Scene {
@@ -295,9 +295,9 @@ The largest scene, 4096 sprites and five screens of 14400 empty cells, builds in
 that it allocates nothing once grown. On a run of SPROT, `Scene::build` is
 below 0.2% of the samples. Measured on one x86-64 desktop, release build.
 
-The rasterizer traits are in `raster/mod.rs`, with dispatch at most once per
-frame. `Runtime` holds a `CpuRasterizer` directly, and takes a backend as an
-optional `dyn SceneBackend`:
+The rasterizer traits are in `graphics/raster.rs`, with dispatch at most once
+per frame. `Runtime` holds a `CpuRasterizer` directly, and takes a backend as
+an optional `dyn SceneBackend`:
 
 ```rust
 pub struct RasterInput<'a> {        // what a scene refers to and does not copy
@@ -311,10 +311,11 @@ pub trait Rasterizer {
 }
 ```
 
-`scene.rs`, `sprites.rs` and `text.rs` (making items) decide what shows, and
-`raster/` decides how: path choice, ties (`Placement::texel_tie`), `Tint` and
-the glyph tables. `compose.rs` and `filter.rs` hold pixel arithmetic that only
-`raster/` and GRP drawing use.
+`graphics/scene.rs`, `graphics/sprites.rs` and `graphics/text.rs` (making
+items) decide what shows, and `graphics/raster/` decides how: path choice, ties
+(`Placement::texel_tie`), `Tint` and the glyph tables. `graphics/compose.rs`
+and `graphics/filter.rs` hold pixel arithmetic that only `graphics/raster/` and
+GRP drawing use.
 
 ## Change tracking
 

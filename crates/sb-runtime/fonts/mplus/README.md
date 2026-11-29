@@ -14,7 +14,7 @@ imported, and the first font of the default (antialiased) set of bundled
 # M PLUS Code Latin 50 Bold
 
 Half-width glyphs of the smooth font for the emulator's menus and windows
-(`ui_font=smooth`, see `src/ui_glyphs.rs`).
+(`ui_font=smooth`, see `src/font/ui_glyphs.rs`).
 
 - Source: `fonts/MPLUSCodeLatin/ttf/MPLUSCodeLatin50-Bold.ttf` from
   [MPLUS_FONTS](https://github.com/coz-m/MPLUS_FONTS), by the M+ FONTS

@@ -27,4 +27,4 @@ Unifont JP (`fonts/unifont`) comes after it.
   while keeping one-pixel gaps open. Where the regular glyph leaves
   column 0 of the cell empty, the bold glyph does too, so neighbors do not
   touch; a stroke in column 1 grows into column 2 instead (see
-  `src/dot_bold.rs` and `BOLD_EDGE`).
+  `src/font/dot_bold.rs` and `BOLD_EDGE`).

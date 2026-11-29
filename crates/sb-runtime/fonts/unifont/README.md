@@ -19,4 +19,4 @@ as half-width katakana.
   side the glyph leaves free, keeping one-pixel gaps open. A glyph drawn
   against column 0 with column 15 empty first moves one pixel right, so it
   sits in the same position as Izumi's kanji. The half-width forms stay
-  unchanged (see `src/dot_bold.rs` and `BOLD_EDGE`).
+  unchanged (see `src/font/dot_bold.rs` and `BOLD_EDGE`).

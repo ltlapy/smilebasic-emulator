@@ -42,9 +42,9 @@ SmileBASIC 4's own projects. Numbers are little-endian.
 SmileBASIC 4 shows the date in local time.
 
 The signature is the HMAC-SHA1 of the header and body, with the key that
-SmileBASIC 3 used too (`SIGNING_KEY` in `crates/sb-runtime/src/sbfile.rs`).
-SmileBASIC 4 loads files signed this way; whether it refuses unsigned
-ones has not been tried.
+SmileBASIC 3 used too (`SIGNING_KEY` in
+`crates/sb-runtime/src/storage/sbfile.rs`). SmileBASIC 4 loads files signed
+this way; whether it refuses unsigned ones has not been tried.
 
 SmileBASIC 4.4.9 writes each file with these values:
 

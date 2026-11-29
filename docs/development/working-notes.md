@@ -161,11 +161,27 @@ In the commit or the hand-over, say what you checked and what you did not.
 
 ### sb-runtime
 
+`crates/sb-runtime/src` has `runtime.rs` (the `Host` that programs run
+against, and the command table), `machine.rs` (DIRECT mode, the slots and
+the frame), `sub.rs` (the sub interpreter), `settings.rs`, `speed.rs` (the
+console's speed) and `error_lines.rs`, and these folders. A folder is a
+module: `graphics.rs` beside `graphics/` lists its files.
+
+| Folder | What it holds |
+|---|---|
+| `commands/` | The BASIC command families (`grp.rs`, `sp.rs`, `snd.rs`, `txt.rs` and the rest), the controllers' state (`input.rs`) and the stand-ins for hardware the emulator lacks (`devices.rs`) |
+| `graphics/` | The GRP pages (`graphics.rs` itself), the text screens, sprites and their animations and collisions, the scene, composition and the filters, and the CPU rasterizer (`raster.rs`, `raster/`) |
+| `font/` | The system font (`font.rs` itself), the bundled glyphs for the editor and the emulator's windows, and the glyphs put on the font page |
+| `editor/` | The editor (`editor.rs` itself), completion, argument hints, the in-game help, the colors, and the line typed in DIRECT mode |
+| `storage/` | Files and projects (`storage.rs` itself), SmileBASIC 4's file container, moving projects to and from SmileBASIC 4, the imported resources, and the questions before file operations |
+| `sound/` | BGM, BEEP, PCM streams, TALK, the synthesizers and the effector (`sound.rs` mixes them) |
+
 - A command is a `Command` and a name in `COMMANDS` (`runtime.rs`). A new
   one also needs: its place in `Command::unseen` or `Runtime::sight` if it
   never changes the picture (otherwise every call redraws the frame, which
   is correct and slow); its cost in `speed::command_cost`, for the speeds
-  that stand for a console; its name in `syntax.rs`'s sorted list, for the editor.
+  that stand for a console; its name in `editor/syntax.rs`'s sorted list,
+  for the editor.
 - The screens are drawn again only when something marked them changed
   ([renderer.md](../rendering/renderer.md), "Change tracking"). A command that changes
   what shows without marking it leaves a stale frame; this is the first
