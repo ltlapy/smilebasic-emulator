@@ -97,9 +97,12 @@
   @media (orientation: portrait) {
     body.touch #stage { flex: none; height: calc(100vw * 9 / 16); }
     body.touch #pad { top: calc(100vw * 9 / 16); }
+    /* There is room to keep the two sides level. */
+    #pad [data-button=R] { bottom: calc(var(--u) * 5.5); }
+    #pad [data-button=ZR] { bottom: calc(var(--u) * 6.55); }
   }
   #files-panel {
-    display: none; position: fixed; bottom: 38px; right: 8px; z-index: 2;
+    display: none; position: fixed; bottom: 38px; right: 8px; z-index: 5;
     padding: 10px; width: 260px; background: #222; border: 1px solid #666; border-radius: 4px;
   }
   #files-panel.open { display: block; }
@@ -107,13 +110,13 @@
   #files-panel p { margin: 6px 0 0; color: #bbb; }
   #files-status:empty { display: none; }
   #cover {
-    position: absolute; inset: 0; z-index: 1; display: flex; flex-direction: column;
+    position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column;
     gap: 12px; align-items: center; justify-content: center; text-align: center;
     padding: 16px; background: #000c;
   }
   #cover[hidden], #chooser[hidden] { display: none; }
   #chooser {
-    position: absolute; inset: 0; z-index: 1; display: flex;
+    position: fixed; inset: 0; z-index: 5; display: flex;
     align-items: center; justify-content: center; background: #000c;
   }
   #chooser div {
