@@ -250,6 +250,16 @@ fn tanim_moves_text_screens() {
 }
 
 #[test]
+fn tanim_does_not_read_the_keys_of_uv_and_i() {
+    let out = play(concat!(
+        "DIM A[1]\n",
+        "TANIM 0,\"UV\",1:TANIM 0,\"I\",A,0,0:TANIM 0,\"uv+\",\"@NONE\"\n",
+        "?TCHK(0)",
+    ));
+    assert_eq!(out, ["0"]);
+}
+
+#[test]
 fn tvar_and_tanim_v() {
     let out = play(concat!(
         "TVAR 0,\"A\",5:TVAR 0,1,\"S\"\n",

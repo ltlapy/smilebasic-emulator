@@ -8,7 +8,7 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
-use crate::anim::{Anim, Target, Track};
+use crate::anim::{Anim, Mode, Target, Track};
 use crate::grp::{array_colors, numeric_array, store_ints};
 use crate::runtime::{Command, Runtime, checking, no_form, screen_id, with_screen};
 use crate::sp::{VarsOf, anim_id, var_value, with_var_key};
@@ -312,6 +312,12 @@ impl Runtime {
             }
             (Command::Tanim, Want::Outs(0), _) => {
                 let id = screen_id(&args[0])?;
+                // SmileBASIC 4 leaves before it reads the keys of a target
+                // that a text screen does not have, so wrong keys are no
+                // error there.
+                if matches!(Mode::parse(&args[1])?.target, Target::Uv | Target::I) {
+                    return Ok(vec![]);
+                }
                 let anim = self.anim_args(&args[1..])?;
                 self.start_text_anim(id, anim);
                 Ok(vec![])
