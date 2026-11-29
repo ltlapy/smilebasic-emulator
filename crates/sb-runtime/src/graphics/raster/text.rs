@@ -531,17 +531,13 @@ impl TextItem {
                 };
                 let (start, end) = (start as usize, end as usize);
                 let (line, cols) = (&mut line[start..end], &cols[start..end]);
-                let put = |dst: &mut u32, texel: i32| match data[at + texel as usize] {
-                    0 => {}
-                    solid if solid >> 24 == 0xFF => *dst = solid,
-                    n => *dst = paints[n as usize - 1].put(*dst),
-                };
+                let glyph = data.get(at..).unwrap_or_default();
                 // Not turned a quarter: the row of the character is the
                 // same all along the cell.
                 if let ((false, k), (true, r)) = (p, q) {
                     let row = rat[r] * stride;
                     for (dst, &(_, cat)) in line.iter_mut().zip(cols) {
-                        put(dst, row + cat[k]);
+                        put_texel(glyph, paints, dst, row + cat[k]);
                     }
                     continue;
                 }
@@ -550,10 +546,23 @@ impl TextItem {
                     false => cat[k],
                 };
                 for (dst, (_, cat)) in line.iter_mut().zip(cols) {
-                    put(dst, coord(q, cat) * stride + coord(p, cat));
+                    put_texel(glyph, paints, dst, coord(q, cat) * stride + coord(p, cat));
                 }
             }
         }
+    }
+}
+
+/// Puts texel `texel` of `glyph` on `dst`; one outside the glyph's data
+/// puts nothing. Once per pixel of text: as a call it was a sixth of a
+/// frame of text, and whether the compiler inlines it by itself changes
+/// with where other code sits.
+#[inline(always)]
+fn put_texel(glyph: &[u32], paints: &[Mixed], dst: &mut u32, texel: i32) {
+    match glyph.get(texel as usize).copied().unwrap_or(0) {
+        0 => {}
+        solid if solid >> 24 == 0xFF => *dst = solid,
+        n => *dst = paints[n as usize - 1].put(*dst),
     }
 }
 

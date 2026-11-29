@@ -33,6 +33,10 @@ perf stat -e instructions:u -- smilebasic-check --bench --fixed 400 PROJECT PROG
   console and every 60th screen. With `SB_BENCH_SOUND` set, a fixed run also
   prints a checksum of the sound mixed, to the bit. `--wav FILE` saves that
   sound to listen to (see [hardware-tests.md](../smilebasic4/hardware-tests.md#recording-sound)).
+- The checksum also depends on the data folder: with imported SmileBASIC 4
+  resources the font and the default sprites differ, and so do the screens.
+  Checksums written down in these docs are from an empty data folder (on
+  Linux, `XDG_DATA_HOME` set to an empty directory).
 - Run it with `FRAMES` 0 to see what start-up costs, and subtract that from
   both counts, so that loading the font and sounds does not dilute the change.
 - Take times as well: instruction counts do not see cache misses or slow
