@@ -200,13 +200,18 @@ struct Region {
     views: RefCell<Box<[j::View]>>,
 }
 
-/// A loop's head: where [`FastOp::Native`] stands.
+/// Where [`FastOp::Native`] stands: a loop's head, or a resume point, an
+/// entry of a loop that follows a call the interpreter makes, where the
+/// loop's code is entered again.
 struct Head {
     /// The entry it replaced, which runs where native code does not.
     original: Fast,
     /// Its address, and the last entry that goes back to it.
     pc: usize,
     end: usize,
+    /// The head of the loop whose code runs from here: a head's own
+    /// number, or the number of a resume point's loop.
+    of: u32,
     /// Runs left before the loop is compiled; 0 once it has been, or has
     /// failed to.
     countdown: Cell<u32>,
@@ -253,6 +258,14 @@ const SLOW: Fast = Fast {
     need: 0,
 };
 
+/// The VM's stack, for [`Native::enter`]: its values, and how many of them
+/// are those of the running DEF or program, above where its call or the
+/// EXEC that started it left the stack.
+pub(crate) struct Stack<'a> {
+    pub values: &'a mut Vec<Value>,
+    pub above: usize,
+}
+
 /// The result of entering native code.
 pub(crate) enum Entered<'a> {
     /// It ran up to `pc`, where the interpreter continues.
@@ -292,12 +305,23 @@ impl Native {
 
     /// Returns the number of loop heads.
     pub fn heads(&self) -> usize {
-        self.all_heads().len()
+        let heads = self.all_heads().iter().enumerate();
+        heads.filter(|(i, h)| h.of as usize == *i).count()
+    }
+
+    /// Returns the number of resume points: the entries after calls where
+    /// a loop's code can be entered again.
+    pub fn resumes(&self) -> usize {
+        self.all_heads().len() - self.heads()
     }
 
     /// Runs the loop of head `head`, at `pc`, with `left` of the budget, on
     /// the variables `vars` sees; or compiles it first if it has now run
-    /// often enough. Out of line: inlined into `run_fused`, it made the
+    /// often enough. A resume point runs its loop's code from its own
+    /// entry, if the loop has code, taking the numbers the code expects
+    /// off `stack`, of which `above` are those of the running DEF or
+    /// program. What native code leaves on the stack is pushed back when
+    /// it returns. Out of line: inlined into `run_fused`, it made the
     /// interpreter's entries 1 to 2% more instructions with native code
     /// off, once it called helpers; a call per entry into a region costs
     /// less.
@@ -307,10 +331,14 @@ impl Native {
         program: &Compiled,
         head: u32,
         vars: &mut Vars,
-        stack: &mut Vec<Value>,
+        stack: Stack,
         pc: usize,
         left: u64,
     ) -> Entered<'_> {
+        let Stack {
+            values: stack,
+            above,
+        } = stack;
         let Some(table) = self.table.as_deref() else {
             return Entered::Interpret(&SLOW);
         };
@@ -322,9 +350,10 @@ impl Native {
         if h.pc != pc {
             return Entered::Interpret(&SLOW);
         }
-        let region = match h.code.get() {
-            Some(r) => r,
-            None => {
+        let resumes = h.of != head;
+        let region = match (resumes, h.code.get()) {
+            (false, Some(r)) => r,
+            (false, None) => {
                 let runs = h.countdown.get();
                 if runs > 1 {
                     h.countdown.set(runs - 1);
@@ -334,15 +363,47 @@ impl Native {
                     return Entered::Interpret(&h.original);
                 }
                 h.countdown.set(0);
-                match make(program, table, h) {
+                match make(program, table, head, h) {
                     Some(r) => r,
                     None => return Entered::Interpret(&h.original),
                 }
             }
+            // A resume point waits for its loop's head to compile the loop.
+            (true, _) => match table.heads.get(h.of as usize).and_then(|l| l.code.get()) {
+                Some(r) => r,
+                None => return Entered::Interpret(&h.original),
+            },
         };
         if region.given_up.get() {
             return Entered::Interpret(&h.original);
         }
+        // Where the code starts, and how many stack values it takes there.
+        // A resume point's are on the VM's stack: the numbers its loop left
+        // there before the call and the call's results. Anything else
+        // there (a string a function gave, a stack of another depth than
+        // the lowering worked out) leaves the entry to the interpreter.
+        let (start, depth) = match resumes {
+            false => (0, 0),
+            true => {
+                let point = u32::try_from(pc).ok().and_then(|pc| region.code.point(pc));
+                let Some((start, depth)) = point else {
+                    return Entered::Interpret(&h.original);
+                };
+                let depth = usize::from(depth);
+                let taken = stack
+                    .len()
+                    .checked_sub(depth)
+                    .and_then(|at| stack.get(at..));
+                let numbers = |v: &[Value]| {
+                    v.iter()
+                        .all(|v| matches!(v, Value::Int(_) | Value::Real(_)))
+                };
+                if above != depth || depth > j::MOST_STACK || !taken.is_some_and(numbers) {
+                    return Entered::Interpret(&h.original);
+                }
+                (start, depth)
+            }
+        };
         let [(globals, globals_len), (locals, locals_len)] = vars.native_tables();
         let need = region.code.need();
         if globals_len < need[0] || locals_len < need[1] {
@@ -357,10 +418,28 @@ impl Native {
             left,
             views.as_mut_ptr(),
         );
+        ctx.entry = start;
+        ctx.depth = depth as u32;
+        let from = stack.len() - depth;
+        for (to, value) in ctx.stack.iter_mut().zip(stack.drain(from..)) {
+            *to = match value {
+                Value::Int(n) => j::Number {
+                    tag: u32::from(INT_TAG),
+                    bits: n as i64 as u64,
+                },
+                Value::Real(x) => j::Number {
+                    tag: u32::from(REAL_TAG),
+                    bits: x.to_bits(),
+                },
+                _ => unreachable!("checked above to be numbers"),
+            };
+        }
         // SAFETY: the tables are the ones `vars` holds the only borrows of
         // for the duration of this call, and each has at least the places
         // the code names, checked just above. `Value` is laid out as
-        // `layout()` says, which the tests below check. The views are as
+        // `layout()` says, which the tests below check. The entry point is
+        // one `Code::point` gave for this code, and the first `depth`
+        // stack values are numbers, made just above. The views are as
         // many as the code uses, empty, and borrowed here alone
         // (`empty_views`). The viewer, `helpers::view`, fills a view from
         // the array's own `Vec`, which nothing can resize or drop during
@@ -448,7 +527,7 @@ fn give_up(region: &Region) {
 /// compile or its program has reached a cap.
 #[cold]
 #[inline(never)]
-fn make<'a>(program: &Compiled, table: &Table, h: &'a Head) -> Option<&'a Region> {
+fn make<'a>(program: &Compiled, table: &Table, head: u32, h: &'a Head) -> Option<&'a Region> {
     let started = Instant::now();
     let mut stats = stats();
     let limits = table.limits;
@@ -457,7 +536,7 @@ fn make<'a>(program: &Compiled, table: &Table, h: &'a Head) -> Option<&'a Region
             stats.capped += 1;
             break 'made None;
         }
-        let Some(region) = gather(program, table, h) else {
+        let Some(region) = gather(program, table, head, h) else {
             stats.refused += 1;
             break 'made None;
         };
@@ -582,6 +661,7 @@ pub(crate) fn attach(program: &mut Compiled) {
             original: program.fast[head],
             pc: head,
             end: from,
+            of: 0,
             countdown: Cell::new(hot),
             code: OnceCell::new(),
         });
@@ -589,13 +669,45 @@ pub(crate) fn attach(program: &mut Compiled) {
     // A head whose loop cannot come back to it natively would only add a
     // call to each iteration of its loop.
     let (mut tried, mut queue) = (Vec::new(), VecDeque::new());
-    heads.retain(|h| closes(program, h, &mut tried, &mut queue));
+    heads.retain(|h| closes(program, h, &mut tried, &mut queue, None));
     heads.truncate(limits.heads);
+    let loops = heads.len();
+    for (i, h) in heads.iter_mut().enumerate() {
+        h.of = i as u32;
+    }
+    // The resume points of each loop, the shortest loops first, so that
+    // an entry of two loops resumes the inner one. An address has one
+    // record.
+    let mut inner_first: Vec<usize> = (0..loops).collect();
+    inner_first.sort_by_key(|&i| heads[i].end - heads[i].pc);
+    let mut taken: Vec<usize> = heads.iter().map(|h| h.pc).collect();
+    let mut found = Vec::new();
+    for i in inner_first {
+        found.clear();
+        closes(program, &heads[i], &mut tried, &mut queue, Some(&mut found));
+        for &pc in &found {
+            if heads.len() >= limits.heads {
+                break;
+            }
+            if taken.contains(&pc) {
+                continue;
+            }
+            taken.push(pc);
+            heads.push(Head {
+                original: program.fast[pc],
+                pc,
+                end: pc,
+                of: i as u32,
+                countdown: Cell::new(0),
+                code: OnceCell::new(),
+            });
+        }
+    }
     for (i, h) in heads.iter().enumerate() {
         // Fewer than `MOST_HEADS`, so the index fits.
         program.fast[h.pc].op = FastOp::Native(i as u32);
     }
-    stats.candidates += heads.len() as u64;
+    stats.candidates += loops as u64;
     stats.attach_nanos += started.elapsed().as_nanos() as u64;
     STATS.with(|s| s.set(stats));
     if !heads.is_empty() {
@@ -695,79 +807,220 @@ fn reach(tried: &mut Vec<(usize, u8)>, to: usize, depth: u8) -> Option<bool> {
     }
 }
 
+/// Where the call at `pc` leads, with the stack `depth` deep before it, and
+/// the depth there: a host command or a builtin that is not pure, which
+/// the interpreter makes (`run_fast`), takes its `argc` arguments off the
+/// stack and leaves as many results as `want` says, or raises an error
+/// (`host_call`, `push_results`). `None` for any other entry.
+fn call_after(program: &Compiled, pc: usize, depth: u8) -> Option<(usize, u8)> {
+    let fast = program.fast.get(pc).filter(|f| f.len > 0)?;
+    let (argc, want) = match fast.op {
+        FastOp::Host { argc, want, .. } | FastOp::Call { argc, want, .. } => (argc, want),
+        _ => return None,
+    };
+    let results = u8::try_from(want.count()).ok()?;
+    let out = depth.checked_sub(argc)?.checked_add(results)?;
+    (usize::from(out) <= j::MOST_STACK).then_some((pc + usize::from(fast.len), out))
+}
+
+/// Whether the stack at `pc` is as deep as at the loop's head, `head`,
+/// whatever led there: at the start of a statement, and at a jump to one
+/// or to the head (a NEXT's or a WEND's jump back, an ELSE's jump over),
+/// which changes nothing on the stack.
+/// `op` is the entry there, or the one a [`FastOp::Native`] replaced.
+fn level(program: &Compiled, head: usize, pc: usize, op: Option<FastOp>) -> bool {
+    let starts = |pc: usize| program.starts.get(pc) == Some(&true);
+    match op {
+        _ if starts(pc) => true,
+        Some(FastOp::Jump(to)) => to as usize == head || starts(to as usize),
+        _ => false,
+    }
+}
+
+/// The most calls in a row that [`closes`] and [`gather`] follow to a
+/// resume point.
+const CALLS_IN_A_ROW: usize = 4;
+
 /// Whether the region [`gather`] would make for head `h` comes back to the
-/// head, found as `gather` finds its entries, but without lowering them.
-/// `tried` and `queue` are its scratch space, kept from head to head.
+/// head, found as `gather` finds its entries, but without lowering them:
+/// through entries with native forms, and through calls to the entries
+/// after them. With `resumes`, it lists those entries, the loop's resume
+/// points, and looks at the whole loop. `tried` and `queue` are its
+/// scratch space, kept from head to head.
 fn closes(
     program: &Compiled,
     h: &Head,
     tried: &mut Vec<(usize, u8)>,
     queue: &mut VecDeque<(usize, u8)>,
+    mut resumes: Option<&mut Vec<usize>>,
 ) -> bool {
     let (head, end) = (h.pc, h.end);
     tried.clear();
     queue.clear();
     tried.push((head, 0));
     queue.push_back((head, 0));
+    let native = |pc: usize, depth: u8| goes_to(program, pc, depth, &mut |_, _| {});
     let (mut entries, mut back, mut apart) = (0, false, false);
-    while let Some((pc, depth)) = queue.pop_front() {
+    // Where to look for the next statement to start from.
+    let mut scan = head;
+    loop {
+        let Some((pc, depth)) = queue.pop_front() else {
+            // What the walk has not reached lies behind entries the
+            // interpreter keeps. The next statement there starts with the
+            // stack as deep as at the head, so the code can be entered
+            // again at it: a resume point too.
+            let op = |pc: usize| program.fast.get(pc).map(|f| f.op);
+            let starts = |pc: &usize| level(program, head, *pc, op(*pc));
+            let fresh = |pc: &usize| !tried.iter().any(|t| t.0 == *pc) && native(*pc, 0);
+            let room = entries + 1 < MOST_ENTRIES;
+            let next = (scan..=end).filter(|_| room).filter(starts).find(fresh);
+            let Some(pc) = next else {
+                break;
+            };
+            scan = pc + 1;
+            tried.push((pc, 0));
+            queue.push_back((pc, 0));
+            if let Some(resumes) = resumes.as_deref_mut() {
+                resumes.push(pc);
+            }
+            continue;
+        };
         entries += 1;
-        goes_to(program, pc, depth, &mut |to, depth| {
+        goes_to(program, pc, depth, &mut |mut to, mut depth| {
+            let mut called = false;
+            for _ in 0..CALLS_IN_A_ROW {
+                if !(head..=end).contains(&to) || native(to, depth) {
+                    break;
+                }
+                let Some(after) = call_after(program, to, depth) else {
+                    break;
+                };
+                ((to, depth), called) = (after, true);
+            }
             back |= to == head;
             if !(head..=end).contains(&to) || entries + queue.len() >= MOST_ENTRIES {
                 return;
             }
-            match reach(tried, to, depth) {
-                Some(true) if goes_to(program, to, depth, &mut |_, _| {}) => {
-                    queue.push_back((to, depth));
+            let is_new = match reach(tried, to, depth) {
+                Some(is_new) => is_new,
+                None => {
+                    apart = true;
+                    return;
                 }
-                Some(_) => {}
-                None => apart = true,
+            };
+            if !native(to, depth) {
+                return;
+            }
+            if is_new {
+                queue.push_back((to, depth));
+            }
+            if let Some(resumes) = resumes.as_deref_mut().filter(|_| called && to != head) {
+                resumes.push(to);
             }
         });
         if apart {
             return false;
         }
-        if back {
+        if back && resumes.is_none() {
             return true;
         }
     }
-    false
+    back
 }
 
-/// The region of head `h`'s loop: the entries with native forms it reaches
-/// up to the last that goes back to the head, at most [`MOST_ENTRIES`];
-/// `None` if none of them goes back to the head, because a region that does
-/// not come back saves less than entering native code costs, or if an
-/// entry is reached with the stack at two depths. Only the entries
-/// reached get their native forms.
-fn gather(program: &Compiled, table: &Table, h: &Head) -> Option<j::Region> {
+/// The region of loop `number`, head `h`: the entries with native forms
+/// it reaches up to the last that goes back to the head, at most
+/// [`MOST_ENTRIES`], also through calls to its resume points; `None` if
+/// none of them goes back to the head, because a region that does not
+/// come back saves less than entering native code costs, or if an entry
+/// is reached with the stack at two depths. Only the entries reached get
+/// their native forms.
+fn gather(program: &Compiled, table: &Table, number: u32, h: &Head) -> Option<j::Region> {
     let (head, end) = (h.pc, h.end);
     let first = lower(program, table, head, 0)?;
     // Entries looked at, with or without a native form.
     let mut tried = vec![(head, 0)];
     let mut queue = VecDeque::from([first]);
     let mut entries = Vec::new();
+    let mut resumes = Vec::new();
     let mut closes = false;
-    while let Some(l) = queue.pop_front() {
-        closes |= l.next.iter().any(|n| n.0 == head);
+    // Whether this loop's code can be entered at `pc`: `attach` put a
+    // resume point of the loop there.
+    let resumes_here = |pc: usize| match program.fast.get(pc).map(|f| f.op) {
+        Some(FastOp::Native(k)) => {
+            k != number && table.heads.get(k as usize).is_some_and(|r| r.of == number)
+        }
+        _ => false,
+    };
+    let mut scan = head;
+    loop {
+        let Some(l) = queue.pop_front() else {
+            // As in `closes`: on from the next statement that has a
+            // resume point of this loop and has not been reached.
+            let replaced = |pc: usize| match program.fast.get(pc).map(|f| f.op) {
+                Some(FastOp::Native(k)) => table.heads.get(k as usize).map(|r| r.original.op),
+                op => op,
+            };
+            let starts = |pc: &usize| level(program, head, *pc, replaced(*pc));
+            let fresh = |pc: &usize| !tried.iter().any(|t| t.0 == *pc) && resumes_here(*pc);
+            let room = entries.len() + 1 < MOST_ENTRIES;
+            let next = (scan..=end).filter(|_| room).filter(starts).find(fresh);
+            let Some(pc) = next else {
+                break;
+            };
+            scan = pc + 1;
+            tried.push((pc, 0));
+            if let Some(l) = lower(program, table, pc, 0) {
+                queue.push_back(l);
+                resumes.push(u32::try_from(pc).ok()?);
+            }
+            continue;
+        };
         entries.push(l.entry);
         for &(to, depth) in &l.next {
-            if !(head..=end).contains(&to) {
+            let (mut to, mut depth, mut called) = (to, depth, false);
+            let mut lowered = None;
+            for _ in 0..=CALLS_IN_A_ROW {
+                if !(head..=end).contains(&to) {
+                    break;
+                }
+                lowered = lower(program, table, to, depth);
+                if lowered.is_some() {
+                    break;
+                }
+                let Some(after) = call_after(program, to, depth) else {
+                    break;
+                };
+                ((to, depth), called) = (after, true);
+            }
+            // A call leads back into the code only where it can be
+            // entered: at the head or at a resume point.
+            let enters = !called || to == head || resumes_here(to);
+            closes |= to == head && enters;
+            if !(head..=end).contains(&to) || !enters {
                 continue;
             }
             if entries.len() + queue.len() >= MOST_ENTRIES {
                 break;
             }
-            if reach(&mut tried, to, depth)? {
-                queue.extend(lower(program, table, to, depth));
+            let is_new = reach(&mut tried, to, depth)?;
+            let Some(l) = lowered else {
+                continue;
+            };
+            if is_new {
+                queue.push_back(l);
+            }
+            if called && to != head && !resumes.contains(&(to as u32)) {
+                resumes.push(u32::try_from(to).ok()?);
             }
         }
     }
+    // An entry point must be an entry: one past the cap is none.
+    resumes.retain(|&pc| entries.iter().any(|e| e.pc == pc));
     let viewer = Some(helpers::view_address());
     closes.then_some(j::Region {
         entries,
-        resumes: Vec::new(),
+        resumes,
         viewer,
     })
 }
@@ -2355,6 +2608,82 @@ mod tests {
         }
     }
 
+    /// A resume point takes the numbers its code expects off the stack and
+    /// runs on from its entry. With a stack of another depth than the
+    /// lowering worked out, or anything but a number where it expects
+    /// one, it leaves the stack alone and hands back the entry it
+    /// replaced.
+    #[test]
+    fn a_resume_point_takes_only_the_stack_it_expects() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let mut host = crate::host::TextHost::default();
+        // Enough work between the calls for the region to earn them.
+        let source = "DIM M%[400]\nFOR I=1 TO 300\nB=B+I*3:C=C+B*2:D=D+C-B:E=E+D*2-C\n\
+                      F=F+E-D*3:G=G+F*2-E:H=H+G-F\nA=POP(M%)+7\nNEXT";
+        let program = crate::compile(source, &host).expect("compiles");
+        set_hot_after(1);
+        let mut vm = crate::vm::Vm::new(program);
+        set_hot_after(HOT_AFTER);
+        while let Ok(crate::vm::Status::Running) = vm.run(&mut host, 1_000_000) {}
+        let program = vm.program();
+        let table = program.native.table.as_deref().expect("a table");
+        assert_eq!((program.native.heads(), program.native.regions()), (1, 1));
+        // The entry after POP, which takes the 7 pushed before the call
+        // and the call's result: two stack values.
+        let region = table.heads[0].code.get().expect("the loop's code");
+        let depth_at = |pc: usize| region.code.point(pc as u32).map(|p| p.1);
+        let (at, head) = (program.fast.iter().enumerate())
+            .find_map(|(pc, f)| match f.op {
+                FastOp::Native(k) if depth_at(pc) == Some(2) => Some((pc, k)),
+                _ => None,
+            })
+            .expect("a resume point that takes two values");
+        assert_ne!(table.heads[head as usize].of, head);
+        let places = crate::fuse::global_places(&program);
+        let below = Value::str("BELOW");
+        // `Value` has no `==`: values are compared as they print.
+        let show = |v: &[Value]| format!("{v:?}");
+        let enter = |top: Value, above: usize| {
+            let mut globals = vec![Value::Int(0); places];
+            let mut locals = Vec::new();
+            let mut vars = Vars::new(&mut globals, &mut locals, places);
+            let mut stack = vec![below.clone(), Value::Int(7), top];
+            let runs = program.native.runs();
+            let native = &program.native;
+            let on = Stack {
+                values: &mut stack,
+                above,
+            };
+            let got = native.enter(&program, head, &mut vars, on, at, 1000);
+            let entered = !matches!(got, Entered::Interpret(_));
+            assert_eq!(native.runs() - runs, u64::from(entered));
+            (entered, stack, globals)
+        };
+        let a = (program.globals.iter())
+            .position(|g| g.name == "A")
+            .expect("A");
+        // The number is taken, 7 added and stored; what the loop pushes
+        // before its next call is handed back above what was below.
+        let (entered, stack, globals) = enter(Value::Int(5), 2);
+        assert!(entered);
+        assert_eq!(show(&globals[a..=a]), show(&[Value::Int(12)]));
+        assert_eq!(show(&stack[..1]), show(std::slice::from_ref(&below)));
+        assert!(stack[1..].iter().all(|v| matches!(v, Value::Int(_))));
+        for (top, above) in [
+            (Value::Int(5), 1),
+            (Value::Int(5), 3),
+            (Value::str("S"), 2),
+            (Value::Default, 2),
+        ] {
+            let (entered, stack, globals) = enter(top.clone(), above);
+            assert!(!entered, "{top:?} {above}");
+            assert_eq!(show(&stack), show(&[below.clone(), Value::Int(7), top]));
+            assert_eq!(show(&globals[a..=a]), show(&[Value::Int(0)]));
+        }
+    }
+
     /// Native code that stops where it started, as it does with less of the
     /// budget than its head costs (which `run_fused` never gives it), hands
     /// back the head's own entry rather than being entered again without end.
@@ -2382,7 +2711,13 @@ mod tests {
         let mut locals = Vec::new();
         let mut vars = Vars::new(&mut globals, &mut locals, places);
         let mut stack = Vec::new();
-        let got = (program.native).enter(&program, head, &mut vars, &mut stack, at, len - 1);
+        let got = {
+            let stack = Stack {
+                values: &mut stack,
+                above: 0,
+            };
+            (program.native).enter(&program, head, &mut vars, stack, at, len - 1)
+        };
         assert!(matches!(
             got,
             Entered::Interpret(f) if f.len == program.fast[at].len

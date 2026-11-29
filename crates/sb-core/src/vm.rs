@@ -1716,6 +1716,8 @@ impl Vm {
             executed,
             def_calls,
             call_idx,
+            #[cfg(feature = "jit")]
+            execs,
             ..
         } = self;
         let slot = *slot;
@@ -1813,7 +1815,18 @@ impl Vm {
                 // chain's failure.
                 #[cfg(feature = "jit")]
                 FastOp::Native(head) => {
-                    match program.native.enter(program, head, &mut vars, stack, pc, left) {
+                    // The stack of the running DEF or program starts where
+                    // its call, or the EXEC that started it, left it.
+                    let base = match (execs.last(), frames.last()) {
+                        (Some(e), _) if frames.len() <= e.frames => e.stack,
+                        (_, Some(f)) => f.stack_base,
+                        (_, None) => 0,
+                    };
+                    let on = crate::jit::Stack {
+                        above: stack.len().saturating_sub(base),
+                        values: stack,
+                    };
+                    match program.native.enter(program, head, &mut vars, on, pc, left) {
                         crate::jit::Entered::Ran { pc: to, left: rest } => {
                             (pc, left) = (to, rest);
                             continue 'run;

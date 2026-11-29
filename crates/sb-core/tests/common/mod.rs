@@ -22,6 +22,19 @@ pub fn native_runs(vm: &Vm) -> u64 {
     }
 }
 
+/// The number of entries after calls where native code can be entered
+/// again in the running program of `vm`: 0 without the `jit` feature.
+#[allow(dead_code)]
+pub fn native_resumes(vm: &Vm) -> usize {
+    #[cfg(feature = "jit")]
+    return vm.program().native.resumes();
+    #[cfg(not(feature = "jit"))]
+    {
+        let _ = vm;
+        0
+    }
+}
+
 /// How many of `vm`'s running program's loops have been compiled: 0
 /// without the `jit` feature.
 #[allow(dead_code)]

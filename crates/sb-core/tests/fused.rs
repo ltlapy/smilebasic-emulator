@@ -1641,6 +1641,40 @@ const HOST_PROGRAMS: &[&str] = &[
     "A=1\nFOR I=0 TO 2\nPUT I OUT X\nNEXT",
     "DEF G A OUT B\nPUT A:B=GET()\nEND\nFOR I=0 TO 3:G I OUT C:?C:NEXT:G -1 OUT C",
     "DEF H(A)\nPAIR A OUT B,C\nRETURN B*C\nEND\nFOR I=0 TO 3:?H(I)+H(I+1):NEXT",
+    // Loops that native code leaves for a call and enters again after it.
+    // Arguments of every stack form: variables, constants, elements,
+    // elements indexed by elements, operators either way round, unary
+    // operators, a pure builtin, a value a chain pushes.
+    "VAR A=5,B=-3,X#=2.5\nDIM M%[9],N%[9],R#[9]\nFOR I=0 TO 8:N%[I]=8-I:R#[I]=I*0.5:M%[I]=I*I:NEXT\n\
+     FOR I=0 TO 8\nPUT I,M%[I],R#[I]+2,M%[N%[I]],A+I,9-M%[I],!I,ABS(B)+I,(A+I)*(X#+I)+1,MAX(I,4),I*2+1>7\nNEXT",
+    // Results taken natively: a function's value, OUT variables, an
+    // element, a comparison of a result, results under other values.
+    "DIM M%[9]\nFOR I=0 TO 8\nA=GET():M%[I]=GET()+I\nPAIR I OUT B,C\nIF GET()>20 THEN D=D+1\n\
+     E=I-GET()*2:F=M%[I]+B*C\nPUT A,B,C,D,E+1000,F\nNEXT",
+    "FOR I=0 TO 8\nPUT I+GET(),GET()+I,I*GET()\nGET I:GET OUT K:PUT K\nNEXT",
+    // `&&`, `||` and IF around calls, and a call as the last statement.
+    "FOR I=0 TO 11\nIF I>3 && GET()<30 THEN PUT I\nIF I<2 || I>9 THEN PUT 100+I ELSE GET 2\nNEXT:PUT GET()",
+    "WHILE GET()<40\nA=A+1:IF A AND 1 THEN PUT A\nWEND:PUT A\nREPEAT:B=B+3:PUT B:UNTIL B>30 || GET()>90",
+    // In a DEF, on its locals, called several times, and nested loops.
+    "DEF F N\nVAR I,S\nFOR I=0 TO N\nS=S+GET():PUT S,I\nNEXT\nEND\nF 6:F 0:F 9",
+    "FOR J=0 TO 3\nFOR I=0 TO 4\nPUT I,J,GET()\nNEXT\nGET J\nNEXT",
+    // What ends a loop early: an error in the n-th call, an argument that
+    // is no number, a result that is no number, a command that waits, a
+    // function that gives nothing.
+    "FOR I=9 TO -3 STEP -1\nA=A+I:PUT I,A+100\nNEXT",
+    "S$=\"T\"\nFOR I=0 TO 20\nIF I<6 THEN PUT I ELSE PUT I,S$\nB=B+I\nNEXT",
+    "FOR I=0 TO 20\nS$=NOTE$():A=A+LEN(S$):PUT A\nNEXT",
+    "FOR I=0 TO 9\nA=A+I:HOLD:PUT A\nNEXT",
+    "FOR I=0 TO 9\nA=A+I:IF I==7 THEN B=BAD()\nPUT A\nNEXT",
+    // Builtins that are calls, on strings and arrays, between native
+    // reads and writes of the same arrays: a view must not outlive them.
+    "DIM M%[4]\nFOR I=0 TO 30\nM%[I AND 3]=M%[I AND 3]+I\nPUSH M%,I:A=A+M%[LEN(M%)-1]+M%[0]\nM%[LEN(M%)-1]=A AND 255\nNEXT\nPUT A,LEN(M%),M%[20]",
+    "DIM M%[40]\nFOR I=0 TO 30\nM%[0]=I:A=A+POP(M%)+M%[0]:M%[LEN(M%)-1]=A AND 63\nNEXT\nPUT A,LEN(M%)",
+    "DIM M%[8],N%[8]\nFOR I=0 TO 30\nN%[I AND 7]=I*3:COPY M%,N%:A=A+M%[I AND 7]:M%[(I+1) AND 7]=A AND 15\n\
+     FILL N%,I:B=B+N%[3]+M%[2]\nNEXT\nPUT A,B",
+    "DIM M%[8]\nFOR I=0 TO 30\nIF (I AND 7)<LEN(M%) THEN M%[I AND 7]=I\nIF I==9 THEN M%=ARRAY%(3)\nIF I==15 THEN M%=ARRAY#(20)\n\
+     IF I==21 THEN RESIZE M%,2\nA=A+LEN(M%):IF (I AND 7)<LEN(M%) THEN A=A+M%[I AND 7]\nNEXT\nPUT A",
+    "DIM M%[8]\nFOR I=0 TO 20\nM%[I AND 7]=I:SORT M%:A=A+M%[7]-M%[0]\nB=B+LEN(STR$(A))+M%[I AND 7]+ASC(MID$(\"ABCDEF\",I AND 3,2))\nNEXT\nPUT A,B",
 ];
 
 /// Host calls made fused leave the same stops, output, errors and counts as
@@ -1672,6 +1706,29 @@ fn host_calls_run_the_same_fused_or_not() {
                 "{program} in {budget}"
             );
         }
+    }
+}
+
+/// With the feature, the loops of [`HOST_PROGRAMS`] with calls are
+/// entered again after their calls: each has resume points, and native
+/// code runs in it more often than once per loop.
+#[test]
+fn loops_continue_natively_after_calls() {
+    if !cfg!(feature = "jit") || cfg!(miri) {
+        return;
+    }
+    common::hot_after(1);
+    let from = (HOST_PROGRAMS.iter())
+        .position(|p| p.contains("M%[N%[I]]"))
+        .expect("the first of the loops with calls");
+    for source in &HOST_PROGRAMS[from..] {
+        let mut host = CmdHost::default();
+        let program = sb_core::compile(source, &host).unwrap();
+        let mut vm = Vm::new(program).in_slot(0);
+        while !matches!(vm.run(&mut host, 1_000_000), Ok(Status::Ended) | Err(_)) {}
+        let (runs, resumes) = (common::native_runs(&vm), common::native_resumes(&vm));
+        assert!(resumes > 0, "{source}: no resume point");
+        assert!(runs > 2, "{source}: native code ran {runs} times");
     }
 }
 
