@@ -326,7 +326,7 @@ speed leaves plenty of time for. Unlimited counts nothing and runs exactly as
 before.
 
 The costs come from TPERF's scenes and the loops of TEST65, TEST67, TEST68,
-TEST69 to TEST76 on 4.4.9 (in `crates/sb-runtime/src/speed.rs`).
+TEST69 to TEST76 on 4.4.9 (in `crates/sb-runtime/src/speed/consoles.rs`).
 TEST67 times single commands at several sizes, which splits their cost into
 a base and a cost per row and pixel. TPERF's `WORK` in ms, run with
 `smilebasic-check --speed` and `--play`:
@@ -391,8 +391,8 @@ TEST67's rows land within 10% on both consoles, the loop's own `INC` and
 `EMPTY` passes and `RGB` on a Switch 1 at the edge. TEST65's loops go from 13%
 fast (`CASE` on a Switch 1) and 23% fast (`GOTO` on a Switch 2) to 16% slow
 (`R%[K%[A]]` on a Switch 1); its RV32 core runs 7% fast on a Switch 1 and 3% on
-a Switch 2. The costs of commands no test times are guesses, and `speed.rs`
-marks them UNVERIFIED.
+a Switch 2. The costs of commands no test times are guesses, and `speed.rs` and
+`speed/consoles.rs` mark them UNVERIFIED.
 
 TEST68 timed a Hangul library on a Switch 2 only. Its rows in ms on a
 Switch 2, docked:
