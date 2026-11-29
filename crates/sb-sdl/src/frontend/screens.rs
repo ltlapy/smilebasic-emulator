@@ -9,7 +9,7 @@ use crate::windows::package::Package;
 use crate::windows::projects::ProjectManager;
 use crate::windows::settings_window::SettingsWindow;
 use crate::windows::shortcuts::ShortcutsWindow;
-use crate::windows::simple_ui::{GameList, PauseMenu, Welcome};
+use crate::windows::simple_ui::{game_list::GameList, pause_menu::PauseMenu, welcome::Welcome};
 use crate::{Asking, windows::file_dialogs::FileDialog};
 
 /// Each of the emulator's own screens, declared in the order in which the

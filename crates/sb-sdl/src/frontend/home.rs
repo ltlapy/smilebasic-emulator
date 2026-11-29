@@ -14,7 +14,7 @@ use crate::frontend::screens::Screens;
 use crate::input::keys::function_key;
 use crate::ui::toast::Toasts;
 use crate::windows::projects::{Memory, ProjectManager};
-use crate::windows::simple_ui::{self, GameList};
+use crate::windows::simple_ui::{self, game_list::GameList};
 
 /// The screen that the end of a program run by one of the screens leads
 /// to. It follows what shows when the program ends, not what ran it.
@@ -44,7 +44,7 @@ pub struct Home {
     /// Where Projects were when Run left them.
     pub projects: Memory,
     /// Where the game list was left.
-    pub list: simple_ui::Memory,
+    pub list: simple_ui::game_list::Memory,
     /// The program that the game list, the command line or a package ran
     /// last, for the pause menu's Restart.
     pub ran: Option<String>,

@@ -78,7 +78,7 @@ use windows::program_dialog::ProgramView;
 use windows::projects::{Memory, Transfer};
 use windows::settings_window::SettingsWindow;
 use windows::simple_ui;
-use windows::simple_ui::Welcome;
+use windows::simple_ui::welcome::Welcome;
 
 const USAGE: &str = "usage:
   smilebasic                    start in DIRECT mode
@@ -481,7 +481,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
     }
     let mut home = Home {
         projects: Memory::default(),
-        list: simple_ui::Memory::default(),
+        list: simple_ui::game_list::Memory::default(),
         ran: restart,
     };
     screens.welcome = (simple_ui && !machine.rt.settings.simple_ui_welcome_shown)

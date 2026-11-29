@@ -33,7 +33,10 @@ use crate::windows::file_dialogs::FilePicker;
 use crate::windows::package::{self, Input};
 use crate::windows::program_dialog::{KeyResult, ProgramView};
 use crate::windows::projects::{Memory, Outcome, Transfer};
-use crate::windows::simple_ui::{self, GameList, MenuSettings, PauseMenu, Welcome, Welcomed};
+use crate::windows::simple_ui::{
+    self, game_list::GameList, pause_menu::MenuSettings, pause_menu::PauseMenu, welcome::Welcome,
+    welcome::Welcomed,
+};
 use crate::{
     Asking, Side, SidePanel, choose_extra_font, choose_sound_font, editor::help, editor::index,
     frontend::screens::Screens, frontend::window::toggle_fullscreen, side_outcome, use_instruments,
@@ -264,7 +267,7 @@ pub fn package_outcome(
 pub fn game_list(
     event: &Event,
     screens: &mut Screens,
-    memory: &mut simple_ui::Memory,
+    memory: &mut simple_ui::game_list::Memory,
     ran: &mut Option<String>,
     cx: Ctx,
 ) {
@@ -281,18 +284,18 @@ pub fn game_list(
     let outcome = match *event {
         Event::Quit { .. } => {
             *quit = true;
-            simple_ui::Outcome::Stay
+            simple_ui::game_list::Outcome::Stay
         }
         Event::KeyDown {
             keycode: Some(key), ..
         } => open.key(key, storage),
         Event::GamepadButtonDown { button, .. } => open.pad(button, storage),
-        _ => simple_ui::Outcome::Stay,
+        _ => simple_ui::game_list::Outcome::Stay,
     };
     match outcome {
-        simple_ui::Outcome::Stay => {}
-        simple_ui::Outcome::Notice(text) => toasts.push(text),
-        simple_ui::Outcome::Run { project, file } => {
+        simple_ui::game_list::Outcome::Stay => {}
+        simple_ui::game_list::Outcome::Notice(text) => toasts.push(text),
+        simple_ui::game_list::Outcome::Run { project, file } => {
             *memory = open.memory();
             let unsaved = machine.unsaved_slots();
             if !unsaved.is_empty() {
@@ -968,7 +971,7 @@ pub fn pause_hotkeys(
 pub fn pause_menu(
     event: Event,
     screens: &mut Screens,
-    memory: &simple_ui::Memory,
+    memory: &simple_ui::game_list::Memory,
     ran: &Option<String>,
     cx: Ctx,
 ) {
@@ -982,7 +985,7 @@ pub fn pause_menu(
         return;
     };
     let chosen = match event {
-        Event::Quit { .. } => Some(simple_ui::Choice::Quit),
+        Event::Quit { .. } => Some(simple_ui::pause_menu::Choice::Quit),
         Event::KeyDown {
             keycode: Some(key), ..
         } => open.key(key),
@@ -994,15 +997,15 @@ pub fn pause_menu(
     // program sees neither: the menu has the controls.
     let settings = open.settings();
     match chosen {
-        Some(simple_ui::Choice::Resume) => screens.pause_menu = None,
+        Some(simple_ui::pause_menu::Choice::Resume) => screens.pause_menu = None,
         Some(
-            simple_ui::Choice::Filter
-            | simple_ui::Choice::UiSize
-            | simple_ui::Choice::Swap
-            | simple_ui::Choice::FrameSkip
-            | simple_ui::Choice::Vsync,
+            simple_ui::pause_menu::Choice::Filter
+            | simple_ui::pause_menu::Choice::UiSize
+            | simple_ui::pause_menu::Choice::Swap
+            | simple_ui::pause_menu::Choice::FrameSkip
+            | simple_ui::pause_menu::Choice::Vsync,
         ) => settings.apply(&mut machine.rt.settings),
-        Some(simple_ui::Choice::Restart) => {
+        Some(simple_ui::pause_menu::Choice::Restart) => {
             screens.pause_menu = None;
             if let Some(file) = ran {
                 simple_ui_leave(machine);
@@ -1011,7 +1014,7 @@ pub fn pause_menu(
                 }
             }
         }
-        Some(simple_ui::Choice::List) => {
+        Some(simple_ui::pause_menu::Choice::List) => {
             screens.pause_menu = None;
             simple_ui_leave(machine);
             // The pause menu is the Simple UI's. A package's program ends
@@ -1020,7 +1023,7 @@ pub fn pause_menu(
                 screens.game_list = Some(GameList::new(&machine.rt.storage, size, memory));
             }
         }
-        Some(simple_ui::Choice::Quit) => {
+        Some(simple_ui::pause_menu::Choice::Quit) => {
             screens.pause_menu = None;
             *quit = true;
         }
