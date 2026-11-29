@@ -25,14 +25,17 @@
 //! operator of the native code on a table of values both ways.
 //!
 //! Array elements of one or two indexes, in chain steps and in
-//! `FastOp::Index1Store`, are calls of the helpers in [`helpers`], which
-//! run the interpreter's own element functions.
+//! `FastOp::Index1Store`, are read and written by native code through a
+//! view of each array, which [`helpers::view`] fills the first time a call
+//! uses it. The tests in this file check them against the interpreter's
+//! element functions.
 //!
 //! PROTOTYPE LIMITS, each needed by the full version:
 //! - only loops in which every entry is a chain or a stack-free entry are
 //!   compiled: no builtins, DEF calls, GOSUBs, host calls or stack
 //!   entries, so no array elements of three or four indexes;
-//! - each array element is a call, which looks the array up again;
+//! - a view lives for one call of native code, so a loop entered often
+//!   for few iterations fills its views each time;
 //! - a FOR's NEXT has a native form for integers only;
 //! - a loop that keeps failing is left to the interpreter permanently;
 //! - a head counts its entries, not the time spent in its loop, so a long
@@ -40,7 +43,7 @@
 
 mod helpers;
 
-use std::cell::{Cell, OnceCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::VecDeque;
 use std::rc::Rc;
 use std::time::Instant;
@@ -160,6 +163,9 @@ struct Region {
     code: j::Code,
     runs: Cell<u64>,
     failures: Cell<u64>,
+    /// The views of a call, [`j::Code::views`] of them, emptied before
+    /// each call.
+    views: RefCell<Box<[j::View]>>,
 }
 
 /// A loop's head: where [`FastOp::Native`] stands.
@@ -310,20 +316,31 @@ impl Native {
         if globals_len < need[0] || locals_len < need[1] {
             return Entered::Interpret(&h.original);
         }
+        let Some(mut views) = empty_views(region) else {
+            return Entered::Interpret(&h.original);
+        };
         let mut ctx = j::Ctx {
             tables: [globals.cast(), locals.cast()],
             pc: pc as u64,
             left,
             out: j::Number::default(),
+            views: views.as_mut_ptr(),
         };
         // SAFETY: the tables are the ones `vars` holds the only borrows of
         // for the duration of this call, and each has at least the places
         // the code names, checked just above. `Value` is laid out as
-        // `layout()` says, which the tests below check. The code touches
-        // nothing else (sb_jit) but through the helpers of `helpers`, which
-        // `lower_micro` and `shape` call with the arguments each takes, and
-        // which catch panics, so nothing unwinds through it.
+        // `layout()` says, which the tests below check. The views are as
+        // many as the code uses, empty, and borrowed here alone
+        // (`empty_views`). The viewer, `helpers::view`, fills a view from
+        // the array's own `Vec`, which nothing can resize or drop during
+        // the call: no entry with a native form touches an array but
+        // through its elements, and a write over a place that holds one
+        // fails. The code touches nothing else (sb_jit) but through the
+        // helpers of `helpers`, which `lower_micro` and `shape` call with
+        // the arguments each takes, and which catch panics, so nothing
+        // unwinds through it.
         let status = unsafe { helpers::run(&region.code, &mut ctx) };
+        drop(views);
         region.runs.set(runs + 1);
         let (to, rest) = (ctx.pc as usize, ctx.left);
         match status {
@@ -340,6 +357,18 @@ impl Native {
             }
         }
     }
+}
+
+/// The views of a call of `region`, each emptied: `None` if they are
+/// borrowed already or fewer than its code uses, which leaves the region to
+/// the interpreter.
+fn empty_views(region: &Region) -> Option<std::cell::RefMut<'_, Box<[j::View]>>> {
+    let mut views = region.views.try_borrow_mut().ok()?;
+    if views.len() < region.code.views() {
+        return None;
+    }
+    views.fill(j::View::EMPTY);
+    Some(views)
 }
 
 /// Counts a failure of a region in [`Stats`], and the region as given up
@@ -393,10 +422,12 @@ fn make<'a>(program: &Compiled, table: &Table, h: &'a Head) -> Option<&'a Region
     stats.most_nanos = stats.most_nanos.max(nanos);
     STATS.with(|s| s.set(stats));
     let code = made?;
+    let views = vec![j::View::EMPTY; code.views()].into_boxed_slice();
     let region = Region {
         code,
         runs: Cell::new(0),
         failures: Cell::new(0),
+        views: RefCell::new(views),
     };
     // Only this call sets it, after `countdown` went to 0.
     h.code.set(region).ok()?;
@@ -613,7 +644,8 @@ fn gather(program: &Compiled, table: &Table, h: &Head) -> Option<j::Region> {
             queue.extend(lower(program, table, to));
         }
     }
-    closes.then_some(j::Region { entries })
+    let viewer = Some(helpers::view_address());
+    closes.then_some(j::Region { entries, viewer })
 }
 
 /// The operands and results of one program's entries, as native code names
@@ -1007,71 +1039,43 @@ fn lower_micro(p: &Places, m: &Micro) -> Option<j::Step> {
             charged: u32::from(charged),
         }),
         M::Index1 { base, i, to } => index1(p, base, i, to),
-        M::Index2 { base, i, j, to } => helper_call(
-            helpers::index2_address(),
-            &[array(p, base)?, number(p, i)?, number(p, j)?],
-            Some(p.dest(to)?),
-        ),
-        M::StoreIndex1 { value, base, i } => helper_call(
-            helpers::store1_address(),
-            &[array(p, base)?, number(p, i)?, number(p, value)?],
-            None,
-        ),
-        M::StoreIndex2 { value, base, i, j } => helper_call(
-            helpers::store2_address(),
-            &[
-                array(p, base)?,
-                number(p, i)?,
-                number(p, j)?,
-                number(p, value)?,
-            ],
-            None,
-        ),
+        M::Index2 { base, i, j, to } => Some(j::Step::Load {
+            array: array(p, base)?,
+            index: j::Index::Two(p.operand(i)?, p.operand(j)?),
+            to: p.dest(to)?,
+        }),
+        M::StoreIndex1 { value, base, i } => Some(j::Step::Store {
+            array: array(p, base)?,
+            index: j::Index::One(p.operand(i)?),
+            value: p.operand(value)?,
+        }),
+        M::StoreIndex2 { value, base, i, j } => Some(j::Step::Store {
+            array: array(p, base)?,
+            index: j::Index::Two(p.operand(i)?, p.operand(j)?),
+            value: p.operand(value)?,
+        }),
         // PROTOTYPE LIMIT: builtins need helpers of their own, and a pushed
         // value needs the stack.
         M::Builtin { .. } | M::Push(_) => None,
     }
 }
 
-/// The place of an array, which a helper reads where it is: a variable,
+/// The place of an array, which the viewer reads where it is: a variable,
 /// never a hidden place or a constant, which hold no arrays.
-fn array(p: &Places, v: Var) -> Option<j::Arg> {
+fn array(p: &Places, v: Var) -> Option<j::Place> {
     match p.operand(v)? {
-        j::Operand::Place(place) => Some(j::Arg::Address(place)),
+        j::Operand::Place(place) => Some(place),
         _ => None,
     }
 }
 
-/// An index or a stored value, passed as a number: native code fails on
-/// anything else before the call, where the interpreter's element
-/// functions fail too.
-fn number(p: &Places, v: Var) -> Option<j::Arg> {
-    Some(j::Arg::Number(p.operand(v)?))
-}
-
-/// The call of `helper` with `args`, which must be what it takes.
-fn helper_call(helper: usize, args: &[j::Arg], to: Option<j::Dest>) -> Option<j::Step> {
-    let mut all = [None; j::MOST_ARGS];
-    if args.len() > all.len() {
-        return None;
-    }
-    for (slot, arg) in all.iter_mut().zip(args) {
-        *slot = Some(*arg);
-    }
-    Some(j::Step::Call {
-        helper,
-        args: all,
-        to,
-    })
-}
-
 /// `base[i]` to `to`, for `Micro::Index1` and `FastOp::Index1Store`.
 fn index1(p: &Places, base: Var, i: Var, to: Var) -> Option<j::Step> {
-    helper_call(
-        helpers::index1_address(),
-        &[array(p, base)?, number(p, i)?],
-        Some(p.dest(to)?),
-    )
+    Some(j::Step::Load {
+        array: array(p, base)?,
+        index: j::Index::One(p.operand(i)?),
+        to: p.dest(to)?,
+    })
 }
 
 #[cfg(test)]
@@ -1189,23 +1193,19 @@ mod tests {
     /// Runs one entry on `table`: `Ok` with the address the interpreter
     /// continues at, `Err` with where it failed.
     fn run_entry(steps: Vec<j::Step>, table: &mut [Value]) -> Result<u32, (u64, u64)> {
-        let region = j::Region {
-            entries: vec![j::Entry {
-                pc: 0,
-                len: 4,
-                body: j::Body::Steps { steps, next: 100 },
-            }],
-        };
-        let code = j::compile(&region, &layout()).expect("compiles");
+        let code = one_entry(steps);
         assert!(code.need()[0] <= table.len());
         let mut empty: [Value; 0] = [];
+        let mut views = vec![j::View::EMPTY; code.views()];
         let mut ctx = j::Ctx {
             tables: [table.as_mut_ptr().cast(), empty.as_mut_ptr().cast()],
             pc: 0,
             left: 10,
             out: j::Number::default(),
+            views: views.as_mut_ptr(),
         };
-        // SAFETY: test only: the table holds every place the steps name.
+        // SAFETY: test only: the table holds every place the steps name,
+        // and the views are as many as the code uses, empty.
         let status = unsafe { code.run(&mut ctx) };
         match status {
             j::EXIT => {
@@ -1275,24 +1275,9 @@ mod tests {
                                 target: 50,
                                 when: true,
                             }];
-                            let region = j::Region {
-                                entries: vec![j::Entry {
-                                    pc: 0,
-                                    len: 4,
-                                    body: j::Body::Steps { steps, next: 100 },
-                                }],
-                            };
-                            let code = j::compile(&region, &layout()).unwrap();
-                            let mut ctx = j::Ctx {
-                                tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
-                                pc: 0,
-                                left: 10,
-                                out: j::Number::default(),
-                            };
-                            // SAFETY: test only, as in `run_entry`.
-                            let status = unsafe { code.run(&mut ctx) };
-                            let jumped = match status {
-                                j::EXIT => Some(ctx.pc == 50),
+                            let code = one_entry(steps);
+                            let jumped = match run_on(&code, &mut table) {
+                                (j::EXIT, pc, _) => Some(pc == 50),
                                 _ => None,
                             };
                             let truth = want.as_ref().map(|w| matches!(w, Value::Int(1)));
@@ -1334,7 +1319,8 @@ mod tests {
         }
     }
 
-    /// Compiles one entry of `steps` at address 0, costing 4, then on to 100.
+    /// Compiles one entry of `steps` at address 0, costing 4, then on to
+    /// 100, with the viewer of `helpers`.
     fn one_entry(steps: Vec<j::Step>) -> j::Code {
         let region = j::Region {
             entries: vec![j::Entry {
@@ -1342,6 +1328,7 @@ mod tests {
                 len: 4,
                 body: j::Body::Steps { steps, next: 100 },
             }],
+            viewer: Some(helpers::view_address()),
         };
         j::compile(&region, &layout()).expect("compiles")
     }
@@ -1350,14 +1337,18 @@ mod tests {
     /// budget left.
     fn run_on(code: &j::Code, table: &mut [Value]) -> (u32, u64, u64) {
         assert!(code.need()[0] <= table.len() && code.need()[1] == 0);
+        let mut views = vec![j::View::EMPTY; code.views()];
         let mut ctx = j::Ctx {
             tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
             pc: 0,
             left: 10,
             out: j::Number::default(),
+            views: views.as_mut_ptr(),
         };
         // SAFETY: test only: the table holds every place the code names,
-        // checked above, and it names none of the other table.
+        // checked above, and it names none of the other table. The views
+        // are as many as the code uses, empty, and the viewer is the one
+        // of `helpers`.
         let status = unsafe { code.run(&mut ctx) };
         (status, ctx.pc, ctx.left)
     }
@@ -1426,6 +1417,9 @@ mod tests {
         vec![
             array(ElemType::Int, vec![4]),
             array(ElemType::Real, vec![4]),
+            // One element: an access of the wrong width would read past it.
+            array(ElemType::Int, vec![1]),
+            array(ElemType::Real, vec![1]),
             array(ElemType::Str, vec![2]),
             array(ElemType::Int, vec![3, 4]),
             array(ElemType::Real, vec![2, 3]),
@@ -1469,41 +1463,45 @@ mod tests {
         }
     }
 
-    fn call(helper: usize, args: &[j::Arg], to: Option<j::Dest>) -> j::Step {
-        helper_call(helper, args, to).expect("few enough arguments")
+    fn load(index: j::Index, to: j::Dest) -> j::Step {
+        j::Step::Load {
+            array: at(0),
+            index,
+            to,
+        }
     }
 
-    /// Native reads of `base[i]` and `base[i,j]`, through the helpers, on
-    /// every base and every pair of the 29 values as indexes, from places
-    /// and carried as constants: the same number to the bit as `element1`
-    /// and `element2` give, or a failure where they fail, before anything
-    /// is written.
+    fn store(index: j::Index, value: j::Operand) -> j::Step {
+        j::Step::Store {
+            array: at(0),
+            index,
+            value,
+        }
+    }
+
+    /// Native reads of `base[i]` and `base[i,j]` on every base and every
+    /// pair of the 29 values as indexes, from places and carried as
+    /// constants: the same number to the bit as `element1` and `element2`
+    /// give, or a failure where they fail, before anything is written.
     #[test]
     fn native_element_reads_agree_with_the_interpreter() {
         if !j::SUPPORTED {
             return;
         }
-        use j::{Arg, Dest, Operand};
+        use j::{Dest, Index, Operand};
         let values = values();
-        let base = Arg::Address(at(0));
-        let from = |k: u32| Arg::Number(Operand::Place(at(k)));
-        let read1 = |i: Arg| {
+        let from = |k: u32| Operand::Place(at(k));
+        let read1 = |i: Operand| {
             one_entry(vec![
-                call(helpers::index1_address(), &[base, i], Some(Dest::Hidden(0))),
+                load(Index::One(i), Dest::Hidden(0)),
                 j::Step::Move {
                     from: Operand::Hidden(0),
                     to: Dest::Place(at(3)),
                 },
             ])
         };
-        let read2 = |i: Arg, jx: Arg| {
-            let args = [base, i, jx];
-            one_entry(vec![call(
-                helpers::index2_address(),
-                &args,
-                Some(Dest::Place(at(3))),
-            )])
-        };
+        let read2 =
+            |i: Operand, jx: Operand| one_entry(vec![load(Index::Two(i, jx), Dest::Place(at(3)))]);
         let placed = [read1(from(1)), read2(from(1), from(2))];
         for b in &bases() {
             for i in &values {
@@ -1513,8 +1511,8 @@ mod tests {
                         (&placed[1], crate::vm::element2(b, i, jx)),
                     ];
                     let carried_code = carried(i).map(|ci| {
-                        let cj = carried(jx).map(|cj| read2(Arg::Number(ci), Arg::Number(cj)));
-                        (read1(Arg::Number(ci)), cj)
+                        let cj = carried(jx).map(|cj| read2(ci, cj));
+                        (read1(ci), cj)
                     });
                     if let Some((r1, r2)) = &carried_code {
                         forms.push((r1, crate::vm::element1(b, i)));
@@ -1542,7 +1540,8 @@ mod tests {
     }
 
     /// Native writes of `base[i]=v` and `base[i,j]=v` on every base, every
-    /// index and every stored value of the 29: the array afterwards is the
+    /// index and every stored value of the 29, the value from a place and,
+    /// for one index, carried as a constant: the array afterwards is the
     /// same to the bit as after `set_element1` and `set_element2`, and
     /// native code fails exactly where those decline, with the array
     /// unchanged.
@@ -1551,17 +1550,14 @@ mod tests {
         if !j::SUPPORTED {
             return;
         }
-        use j::{Arg, Operand};
+        use j::{Index, Operand};
         let values = values();
-        let from = |k: u32| Arg::Number(Operand::Place(at(k)));
-        let base = Arg::Address(at(0));
-        let store1 = one_entry(vec![call(
-            helpers::store1_address(),
-            &[base, from(1), from(2)],
-            None,
-        )]);
-        let args = [base, from(1), from(2), from(3)];
-        let store2 = one_entry(vec![call(helpers::store2_address(), &args, None)]);
+        let from = |k: u32| Operand::Place(at(k));
+        let store1 = one_entry(vec![store(Index::One(from(1)), from(2))]);
+        let carried1: Vec<Option<j::Code>> = (values.iter())
+            .map(|v| carried(v).map(|c| one_entry(vec![store(Index::One(from(1)), c)])))
+            .collect();
+        let store2 = one_entry(vec![store(Index::Two(from(1), from(2)), from(3))]);
         // Two indexes over fewer values, so that the run stays short; the
         // reals among them truncate in and out of range.
         let few: Vec<Value> = [0, 1, 3, 4, 5, 15, 16, 17, 22, 24, 25, 27, 28]
@@ -1571,20 +1567,22 @@ mod tests {
         for b in &bases() {
             let before = contents(b);
             for i in &values {
-                for v in &values {
-                    let (mine, theirs) = (deep(b), deep(b));
-                    let mut table = [mine.clone(), i.clone(), v.clone()];
-                    let done = crate::vm::set_element1(&theirs, i, v);
-                    let what = format!("{b:?} [{i:?}] = {v:?}");
-                    match run_on(&store1, &mut table) {
-                        (j::EXIT, 100, 6) => assert!(done, "{what}"),
-                        (j::FAIL, 0, 10) => {
-                            assert!(!done, "{what}");
-                            assert_eq!(contents(&mine), before, "{what}");
+                for (v, carried) in values.iter().zip(&carried1) {
+                    for code in std::iter::once(&store1).chain(carried) {
+                        let (mine, theirs) = (deep(b), deep(b));
+                        let mut table = [mine.clone(), i.clone(), v.clone()];
+                        let done = crate::vm::set_element1(&theirs, i, v);
+                        let what = format!("{b:?} [{i:?}] = {v:?}");
+                        match run_on(code, &mut table) {
+                            (j::EXIT, 100, 6) => assert!(done, "{what}"),
+                            (j::FAIL, 0, 10) => {
+                                assert!(!done, "{what}");
+                                assert_eq!(contents(&mine), before, "{what}");
+                            }
+                            other => panic!("{what}: {other:?}"),
                         }
-                        other => panic!("{what}: {other:?}"),
+                        assert_eq!(contents(&mine), contents(&theirs), "{what}");
                     }
-                    assert_eq!(contents(&mine), contents(&theirs), "{what}");
                 }
                 for jx in &few {
                     for v in &values {
@@ -1604,18 +1602,51 @@ mod tests {
         }
     }
 
-    /// An array borrowed elsewhere while native code reads it makes the
-    /// interpreter's function panic in the helper: the panic comes out of
-    /// `helpers::run` after native code, and does not abort.
+    /// Two places that name one array share its data: a store through one
+    /// between two reads through the other shows in the second read, and
+    /// not in the first.
     #[test]
-    fn an_element_of_a_borrowed_array_panics_outside_native_code() {
+    fn a_store_through_one_name_shows_through_the_other() {
         if !j::SUPPORTED {
             return;
         }
-        let code = one_entry(vec![call(
-            helpers::index1_address(),
-            &[j::Arg::Address(at(0)), j::Arg::Number(j::Operand::Int(1))],
-            Some(j::Dest::Place(at(1))),
+        use j::{Dest, Index, Operand};
+        let read = |to: Dest| j::Step::Load {
+            array: at(1),
+            index: Index::One(Operand::Int(1)),
+            to,
+        };
+        let code = one_entry(vec![
+            read(Dest::Hidden(0)),
+            store(Index::One(Operand::Int(1)), Operand::Int(9)),
+            read(Dest::Place(at(2))),
+            j::Step::Move {
+                from: Operand::Hidden(0),
+                to: Dest::Place(at(3)),
+            },
+        ]);
+        let a = bases().swap_remove(0);
+        let mut table = [a.clone(), a.clone(), Value::Int(0), Value::Int(0)];
+        assert_eq!(run_on(&code, &mut table), (j::EXIT, 100, 6));
+        assert!(matches!(table[2], Value::Int(9)), "{:?}", table[2]);
+        assert!(matches!(table[3], Value::Int(-1)), "{:?}", table[3]);
+        assert!(matches!(
+            crate::vm::element1(&a, &Value::Int(1)),
+            Some(Num::Int(9))
+        ));
+    }
+
+    /// An array borrowed elsewhere gets a view every access misses: native
+    /// code fails with nothing written, and the interpreter then meets the
+    /// borrow itself.
+    #[test]
+    fn an_element_of_a_borrowed_array_is_left_to_the_interpreter() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let code = one_entry(vec![load(
+            j::Index::One(j::Operand::Int(1)),
+            j::Dest::Place(at(1)),
         )]);
         let array = bases().swap_remove(0);
         let Value::Array(a) = &array else {
@@ -1623,19 +1654,46 @@ mod tests {
         };
         let held = a.borrow_mut();
         let mut table = [array.clone(), Value::Int(0)];
-        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut ctx = j::Ctx {
-                tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
-                pc: 0,
-                left: 10,
-                out: j::Number::default(),
-            };
-            // SAFETY: test only: the table holds the places the code names.
-            unsafe { helpers::run(&code, &mut ctx) }
-        }));
+        assert_eq!(run_on(&code, &mut table), (j::FAIL, 0, 10));
         drop(held);
-        assert!(caught.is_err());
         assert!(matches!(table[1], Value::Int(0)));
+        assert_eq!(run_on(&code, &mut table), (j::EXIT, 100, 6));
+        assert!(matches!(table[1], Value::Int(-1)));
+    }
+
+    /// A region's views are refused when they are fewer than its code
+    /// uses or borrowed already, and emptied before each call otherwise.
+    #[test]
+    fn views_are_checked_and_emptied_before_each_call() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let code = one_entry(vec![load(
+            j::Index::One(j::Operand::Int(0)),
+            j::Dest::Hidden(0),
+        )]);
+        assert_eq!(code.views(), 1);
+        let dirty = j::View {
+            ints: 1 << 40,
+            filled: 1,
+            ..j::View::EMPTY
+        };
+        let region = |views: Vec<j::View>| Region {
+            code: one_entry(vec![load(
+                j::Index::One(j::Operand::Int(0)),
+                j::Dest::Hidden(0),
+            )]),
+            runs: Cell::new(0),
+            failures: Cell::new(0),
+            views: RefCell::new(views.into_boxed_slice()),
+        };
+        assert!(empty_views(&region(Vec::new())).is_none());
+        let r = region(vec![dirty; 2]);
+        let views = empty_views(&r).expect("enough views");
+        assert!(views.iter().all(|v| *v == j::View::EMPTY));
+        assert!(empty_views(&r).is_none(), "borrowed");
+        drop(views);
+        assert!(empty_views(&r).is_some());
     }
 
     /// A helper's panic comes out of `helpers::run` once native code has
@@ -1656,6 +1714,7 @@ mod tests {
             pc: 0,
             left: 10,
             out: j::Number::default(),
+            views: std::ptr::null_mut(),
         };
         let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
             // SAFETY: test only: the code names no place and calls only

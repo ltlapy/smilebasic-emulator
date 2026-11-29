@@ -20,8 +20,8 @@ use cranelift_codegen::settings::{self, Configurable};
 use cranelift_frontend::{FunctionBuilder, FunctionBuilderContext, Variable};
 
 use crate::{
-    Arg, BinOp, Body, Code, Cond, Ctx, Dest, Entry, HELPER_OK, Layout, Number, Operand, Place,
-    Region, SUPPORTED, Step, UnOp, exec,
+    Arg, BinOp, Body, Code, Cond, Ctx, Dest, Entry, HELPER_OK, Index, Layout, MOST_VIEWS, Number,
+    Operand, Place, Region, SUPPORTED, Step, UnOp, View, exec,
 };
 
 thread_local! {
@@ -69,7 +69,7 @@ pub fn compile(region: &Region, layout: &Layout) -> Result<Code, String> {
     check_layout(layout)?;
     ISA.with(|isa| {
         let isa = isa.as_ref().map_err(Clone::clone)?;
-        let (func, need) = build(region, layout, isa)?;
+        let (func, need, views) = build(region, layout, isa)?;
         let mut ctx = cranelift_codegen::Context::for_function(func);
         let compiled = ctx
             .compile(&**isa, &mut ControlPlane::default())
@@ -79,7 +79,7 @@ pub fn compile(region: &Region, layout: &Layout) -> Result<Code, String> {
             return Err("code with relocations".into());
         }
         let mem = exec::Mem::new(compiled.code_buffer())?;
-        Ok(Code { mem, need })
+        Ok(Code { mem, need, views })
     })
 }
 
@@ -133,10 +133,24 @@ struct Gen<'f, 'c> {
     exit: Block,
     fail: Block,
     need: [usize; 2],
+    /// The pointer to the call's views, the view of each place that holds
+    /// an array, and the helper that fills a view.
+    views_at: Value,
+    views: HashMap<Place, u32>,
+    viewer: Option<usize>,
     hidden: HashMap<u8, Val>,
     /// The budget before the running entry.
     left_before: Value,
     restart: Restart,
+}
+
+/// An element being reached: see [`Gen::element_start`].
+struct ElementAt {
+    place: Value,
+    view: Value,
+    flat: Value,
+    top: Block,
+    miss: Block,
 }
 
 /// The point the interpreter continues from after a failure.
@@ -161,12 +175,37 @@ const CTX_PC: i32 = offset_of!(Ctx, pc) as i32;
 const CTX_LEFT: i32 = offset_of!(Ctx, left) as i32;
 const CTX_OUT_TAG: i32 = (offset_of!(Ctx, out) + offset_of!(Number, tag)) as i32;
 const CTX_OUT_BITS: i32 = (offset_of!(Ctx, out) + offset_of!(Number, bits)) as i32;
+const CTX_VIEWS: i32 = offset_of!(Ctx, views) as i32;
+
+// The fields of `View`.
+const VIEW_DATA: i32 = offset_of!(View, data) as i32;
+const VIEW_INTS: i32 = offset_of!(View, ints) as i32;
+const VIEW_REALS: i32 = offset_of!(View, reals) as i32;
+const VIEW_ROWS: i32 = offset_of!(View, rows) as i32;
+const VIEW_COLS: i32 = offset_of!(View, cols) as i32;
+const VIEW_FILLED: i32 = offset_of!(View, filled) as i32;
+
+/// The two kinds of element, and the width of each.
+#[derive(Clone, Copy)]
+enum Width {
+    Int,
+    Real,
+}
+
+/// The real bounds of an index, both excluded: the reals that truncate
+/// into an `i32`.
+const INDEX_ABOVE: f64 = -2147483649.0;
+const INDEX_BELOW: f64 = 2147483648.0;
+/// The real bounds of a real stored into an array of `i32`s, both
+/// included.
+const STORED_LOWEST: f64 = -2147483648.0;
+const STORED_HIGHEST: f64 = 2147483647.0;
 
 fn build(
     region: &Region,
     layout: &Layout,
     isa: &OwnedTargetIsa,
-) -> Result<(ir::Function, [usize; 2]), String> {
+) -> Result<(ir::Function, [usize; 2], usize), String> {
     let Some(head) = region.entries.first() else {
         return Err("empty region".into());
     };
@@ -190,6 +229,7 @@ fn build(
         b.ins().load(ptr, FLAGS, ctx, CTX_TABLES[1]),
     ];
     let left0 = b.ins().load(types::I64, FLAGS, ctx, CTX_LEFT);
+    let views_at = b.ins().load(ptr, FLAGS, ctx, CTX_VIEWS);
     let left = b.declare_var(types::I64);
     b.def_var(left, left0);
     let mut blocks = HashMap::new();
@@ -220,6 +260,9 @@ fn build(
         exit: exit.0,
         fail: fail.0,
         need: [0; 2],
+        views_at,
+        views: HashMap::new(),
+        viewer: region.viewer,
         hidden: HashMap::new(),
         left_before: left0,
         restart: Restart {
@@ -238,9 +281,9 @@ fn build(
         g.b.ins().return_(&[status]);
     }
     g.b.seal_all_blocks();
-    let need = g.need;
+    let (need, views) = (g.need, g.views.len());
     g.b.finalize(isa.frontend_config());
-    Ok((func, need))
+    Ok((func, need, views))
 }
 
 fn int_cc(op: BinOp) -> IntCC {
@@ -825,8 +868,220 @@ impl Gen<'_, '_> {
             }
             Step::Commit { to, charged } => self.restart = Restart { pc: to, charged },
             Step::Call { helper, args, to } => self.call(helper, &args, to)?,
+            Step::Load { array, index, to } => {
+                let v = self.load_element(array, index)?;
+                self.write(to, v)?;
+            }
+            Step::Store {
+                array,
+                index,
+                value,
+            } => self.store_element(array, index, value)?,
         }
         Ok(())
+    }
+
+    /// The pointer to the view of the array in `p`, given a slot the first
+    /// time `p` is named.
+    fn view(&mut self, p: Place) -> Result<Value, String> {
+        let next = self.views.len() as u32;
+        let slot = *self.views.entry(p).or_insert(next);
+        if slot as usize >= MOST_VIEWS {
+            return Err("too many arrays".into());
+        }
+        let offset = slot as i64 * size_of::<View>() as i64;
+        Ok(self.b.ins().iadd_imm_s(self.views_at, offset))
+    }
+
+    /// An index as an unsigned 64-bit number, the same as `as u32 as u64`
+    /// on the `i32` it truncates to; anything but an integer or a real in
+    /// the range of [`Index`] fails.
+    fn index(&mut self, op: Operand) -> Result<Value, String> {
+        let v = self.read(op)?;
+        let n = match self.expect_number(v) {
+            Val::Int(x) => x,
+            Val::Real(x) => {
+                let fits = self.real_within(x, FloatCC::GreaterThan, INDEX_ABOVE, INDEX_BELOW);
+                self.fail_unless(fits);
+                self.b.ins().fcvt_to_sint_sat(types::I32, x)
+            }
+            Val::Dyn { tag, int, real, .. } => {
+                let is = self.is_tag(tag, self.layout.int_tag);
+                let fits = self.real_within(real, FloatCC::GreaterThan, INDEX_ABOVE, INDEX_BELOW);
+                let ok = self.b.ins().bor(is, fits);
+                self.fail_unless(ok);
+                let cut = self.b.ins().fcvt_to_sint_sat(types::I32, real);
+                self.b.ins().select(is, int, cut)
+            }
+        };
+        Ok(self.b.ins().uextend(types::I64, n))
+    }
+
+    /// Whether `x` is above (or at, for `low_cc` `>=`) `low` and below (or
+    /// at) `high`, by ordered comparisons, so that a NaN is not.
+    fn real_within(&mut self, x: Value, low_cc: FloatCC, low: f64, high: f64) -> Value {
+        let high_cc = match low_cc {
+            FloatCC::GreaterThan => FloatCC::LessThan,
+            _ => FloatCC::LessThanOrEqual,
+        };
+        let (lo, hi) = (self.b.ins().f64const(low), self.b.ins().f64const(high));
+        let above = self.b.ins().fcmp(low_cc, x, lo);
+        let below = self.b.ins().fcmp(high_cc, x, hi);
+        self.b.ins().band(above, below)
+    }
+
+    /// The indexes of an element, and the view of its array: then a block
+    /// `top` that the code jumps to, where the flat index is worked out,
+    /// and a block `miss` where an index out of the view's range goes. The
+    /// caller fills `top` from where this leaves it and then calls
+    /// [`Gen::refill`] on `miss`.
+    fn element_start(&mut self, array: Place, index: Index) -> Result<ElementAt, String> {
+        let indexes = match index {
+            Index::One(i) => (self.index(i)?, None),
+            Index::Two(i, j) => (self.index(i)?, Some(self.index(j)?)),
+        };
+        let place = self.address(array)?;
+        let view = self.view(array)?;
+        let (top, miss) = (self.b.create_block(), self.b.create_block());
+        self.b.ins().jump(top, &[]);
+        self.b.switch_to_block(top);
+        let flat = match indexes {
+            (i, None) => i,
+            (i, Some(j)) => {
+                let rows = self.b.ins().load(types::I64, FLAGS, view, VIEW_ROWS);
+                let cols = self.b.ins().load(types::I64, FLAGS, view, VIEW_COLS);
+                let in_rows = self.b.ins().icmp(IntCC::UnsignedLessThan, i, rows);
+                let in_cols = self.b.ins().icmp(IntCC::UnsignedLessThan, j, cols);
+                let inside = self.b.ins().band(in_rows, in_cols);
+                let on = self.b.create_block();
+                self.b.ins().brif(inside, on, &[], miss, &[]);
+                self.b.switch_to_block(on);
+                let row = self.b.ins().imul(i, cols);
+                self.b.ins().iadd(row, j)
+            }
+        };
+        Ok(ElementAt {
+            place,
+            view,
+            flat,
+            top,
+            miss,
+        })
+    }
+
+    /// The address of element `flat` of `width` in `view`, the only
+    /// address of an element that native code computes: in the generated
+    /// code, `flat` is first compared with the view's length for that
+    /// width, and goes to `no` unless it is below. Continues in a new block
+    /// where it is.
+    fn element(&mut self, view: Value, flat: Value, width: Width, no: Block) -> Value {
+        let (len_at, shift) = match width {
+            Width::Int => (VIEW_INTS, 2),
+            Width::Real => (VIEW_REALS, 3),
+        };
+        let len = self.b.ins().load(types::I64, FLAGS, view, len_at);
+        let inside = self.b.ins().icmp(IntCC::UnsignedLessThan, flat, len);
+        let on = self.b.create_block();
+        self.b.ins().brif(inside, on, &[], no, &[]);
+        self.b.switch_to_block(on);
+        let data = self.b.ins().load(types::I64, FLAGS, view, VIEW_DATA);
+        let offset = self.b.ins().ishl_imm_u(flat, shift);
+        self.b.ins().iadd(data, offset)
+    }
+
+    /// The block `miss` of an element: fails if the view is filled, and
+    /// otherwise marks it filled, calls the viewer and goes back to `top`.
+    /// Marking it before the call means a viewer that misbehaves cannot
+    /// make the code loop.
+    fn refill(&mut self, at: &ElementAt) -> Result<(), String> {
+        let viewer = self.viewer.ok_or("array elements without a viewer")?;
+        self.b.switch_to_block(at.miss);
+        let filled = self.b.ins().load(types::I64, FLAGS, at.view, VIEW_FILLED);
+        let done = self.b.ins().icmp_imm_s(IntCC::NotEqual, filled, 0);
+        self.fail_if(done);
+        let one = self.b.ins().iconst(types::I64, 1);
+        self.b.ins().store(FLAGS, one, at.view, VIEW_FILLED);
+        let ptr = types::I64;
+        let mut sig = Signature::new(self.call_conv);
+        sig.params.extend([AbiParam::new(ptr); 3]);
+        sig.returns.push(AbiParam::new(types::I32));
+        let sig = self.b.import_signature(sig);
+        let address = i64::try_from(viewer).map_err(|e| e.to_string())?;
+        let callee = self.b.ins().iconst(ptr, address);
+        let args = [self.ctx, at.place, at.view];
+        let call = self.b.ins().call_indirect(sig, callee, &args);
+        let status = self.b.inst_results(call)[0];
+        let failed = (self.b.ins()).icmp_imm_s(IntCC::NotEqual, status, i64::from(HELPER_OK));
+        self.fail_if(failed);
+        self.b.ins().jump(at.top, &[]);
+        Ok(())
+    }
+
+    /// [`Step::Load`]'s element, as a number of the array's kind.
+    fn load_element(&mut self, array: Place, index: Index) -> Result<Val, String> {
+        let at = self.element_start(array, index)?;
+        let (meet, v) = self.meeting();
+        let reals = self.b.create_block();
+        let l = *self.layout;
+        let address = self.element(at.view, at.flat, Width::Int, reals);
+        let n = self.b.ins().load(types::I32, FLAGS, address, 0);
+        let tag = self.b.ins().iconst(types::I8, i64::from(l.int_tag));
+        let zero = self.b.ins().f64const(0.0);
+        self.b
+            .ins()
+            .jump(meet, &[tag, n, zero].map(BlockArg::Value));
+        self.b.switch_to_block(reals);
+        let address = self.element(at.view, at.flat, Width::Real, at.miss);
+        let x = self.b.ins().load(types::F64, FLAGS, address, 0);
+        self.jump_real(meet, x);
+        self.refill(&at)?;
+        self.b.switch_to_block(meet);
+        Ok(v)
+    }
+
+    /// [`Step::Store`]'s write. Everything that can fail is checked before
+    /// the element is written.
+    fn store_element(&mut self, array: Place, index: Index, value: Operand) -> Result<(), String> {
+        let v = self.read(value)?;
+        let v = self.expect_number(v);
+        let at = self.element_start(array, index)?;
+        let (done, reals) = (self.b.create_block(), self.b.create_block());
+        let address = self.element(at.view, at.flat, Width::Int, reals);
+        let n = self.stored_int(v);
+        self.b.ins().store(FLAGS, n, address, 0);
+        self.b.ins().jump(done, &[]);
+        self.b.switch_to_block(reals);
+        let address = self.element(at.view, at.flat, Width::Real, at.miss);
+        let x = self.real(v);
+        self.b.ins().store(FLAGS, x, address, 0);
+        self.b.ins().jump(done, &[]);
+        self.refill(&at)?;
+        self.b.switch_to_block(done);
+        Ok(())
+    }
+
+    /// A number as it goes into an array of `i32`s: an integer unchanged,
+    /// a real from -2147483648 to 2147483647 truncated toward zero, and a
+    /// failure for any other real. Only for a value checked by
+    /// [`Gen::expect_number`].
+    fn stored_int(&mut self, v: Val) -> Value {
+        let within = FloatCC::GreaterThanOrEqual;
+        match v {
+            Val::Int(x) => x,
+            Val::Real(x) => {
+                let fits = self.real_within(x, within, STORED_LOWEST, STORED_HIGHEST);
+                self.fail_unless(fits);
+                self.b.ins().fcvt_to_sint_sat(types::I32, x)
+            }
+            Val::Dyn { tag, int, real, .. } => {
+                let is = self.is_tag(tag, self.layout.int_tag);
+                let fits = self.real_within(real, within, STORED_LOWEST, STORED_HIGHEST);
+                let ok = self.b.ins().bor(is, fits);
+                self.fail_unless(ok);
+                let cut = self.b.ins().fcvt_to_sint_sat(types::I32, real);
+                self.b.ins().select(is, int, cut)
+            }
+        }
     }
 
     /// A number's tag as an `i32` and its payload as an `i64`, the form of
@@ -1031,24 +1286,32 @@ mod tests {
     /// Runs one entry of `steps` (address 0, cost 4, then 100) on `table`
     /// with a budget of 10: the status, `pc` and the budget left.
     fn run(steps: Vec<Step>, table: &mut [Slot]) -> (u32, u64, u64) {
+        run_viewed(steps, table, None)
+    }
+
+    /// [`run`] with the viewer at address `viewer`.
+    fn run_viewed(steps: Vec<Step>, table: &mut [Slot], viewer: Option<usize>) -> (u32, u64, u64) {
         let region = Region {
             entries: vec![Entry {
                 pc: 0,
                 len: 4,
                 body: Body::Steps { steps, next: 100 },
             }],
+            viewer,
         };
         let code = compile(&region, &LAYOUT).expect("compiles");
         assert!(code.need()[0] <= table.len());
+        let mut views = vec![View::EMPTY; code.views()];
         let mut ctx = Ctx {
             tables: [table.as_mut_ptr().cast(), std::ptr::null_mut()],
             pc: 0,
             left: 10,
             out: Number::default(),
+            views: views.as_mut_ptr(),
         };
         // SAFETY: test only: the table holds every place the code names,
-        // laid out as LAYOUT says, and the helpers below take what the
-        // calls pass.
+        // laid out as LAYOUT says, the views are as many as the code uses
+        // and empty, and the helpers below take what the calls pass.
         let status = unsafe { code.run(&mut ctx) };
         (status, ctx.pc, ctx.left)
     }
@@ -1120,7 +1383,8 @@ mod tests {
         assert_eq!(CTX_LEFT as usize, 24);
         assert_eq!(CTX_OUT_TAG as usize, 32);
         assert_eq!(CTX_OUT_BITS as usize, 40);
-        assert_eq!(size_of::<Ctx>(), 48);
+        assert_eq!(CTX_VIEWS as usize, 48);
+        assert_eq!(size_of::<Ctx>(), 56);
         let add = add as extern "C" fn(*mut Ctx, *const Slot, u32, u64) -> u32 as usize;
         let echo = echo as extern "C" fn(*mut Ctx, u32, u64) -> u32 as usize;
         for (b, want) in [
@@ -1216,5 +1480,162 @@ mod tests {
                 assert_eq!(CALLS.load(Ordering::Relaxed), before, "{step:?}");
             }
         }
+    }
+
+    thread_local! {
+        /// The arrays the test viewer shows, and the viewer's calls.
+        static INTS: std::cell::RefCell<Vec<i32>> = const { std::cell::RefCell::new(Vec::new()) };
+        static REALS: std::cell::RefCell<Vec<f64>> = const { std::cell::RefCell::new(Vec::new()) };
+        static VIEWED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// Shows [`INTS`] for a place holding the integer 1, [`REALS`] as 3
+    /// rows for 2, and nothing for anything else.
+    extern "C" fn viewer(_ctx: *mut Ctx, place: *const Slot, view: *mut View) -> u32 {
+        VIEWED.with(|v| v.set(v.get() + 1));
+        // SAFETY: test only: native code passes a place of the table and
+        // a view of the call.
+        let (place, view) = unsafe { (&*place, &mut *view) };
+        match (place.tag, place.int) {
+            (1, 1) => INTS.with(|a| {
+                let mut a = a.borrow_mut();
+                (view.data, view.ints) = (a.as_mut_ptr().cast(), a.len() as u64);
+            }),
+            (1, 2) => REALS.with(|a| {
+                let mut a = a.borrow_mut();
+                (view.data, view.reals) = (a.as_mut_ptr().cast(), a.len() as u64);
+                (view.rows, view.cols) = (3, a.len() as u64 / 3);
+            }),
+            _ => {}
+        }
+        HELPER_OK
+    }
+
+    /// Does nothing to the view, and says it did its work.
+    extern "C" fn lazy_viewer(_ctx: *mut Ctx, _place: *const Slot, _view: *mut View) -> u32 {
+        VIEWED.with(|v| v.set(v.get() + 1));
+        HELPER_OK
+    }
+
+    /// Elements are read and written through views: an integer and a real
+    /// array, one and two indexes, an integer stored into reals, a real
+    /// into integers truncated, every index past the end failing before
+    /// anything is written, and each view filled once per call.
+    #[test]
+    fn elements_go_through_views() {
+        if !SUPPORTED {
+            return;
+        }
+        INTS.with(|a| *a.borrow_mut() = vec![10, 20, 30]);
+        REALS.with(|a| *a.borrow_mut() = vec![0.5, 1.5, 2.5, 3.5, 4.5, 5.5]);
+        let viewer = viewer as extern "C" fn(*mut Ctx, *const Slot, *mut View) -> u32 as usize;
+        let place = |k: u32| Operand::Place(at(k));
+        let one = |k: u32| Index::One(place(k));
+        // Places: 0 the integer array, 1 the real array, 2 and 3 indexes,
+        // 4 a value, 5 a result.
+        let table = |i: Slot, j: Slot, v: Slot| [int(1), int(2), i, j, v, int(-7)];
+        let steps = vec![
+            Step::Load {
+                array: at(0),
+                index: one(2),
+                to: Dest::Place(at(5)),
+            },
+            Step::Store {
+                array: at(1),
+                index: Index::Two(place(2), place(3)),
+                value: place(4),
+            },
+            Step::Store {
+                array: at(0),
+                index: one(3),
+                value: place(4),
+            },
+            Step::Load {
+                array: at(0),
+                index: one(3),
+                to: Dest::Place(at(4)),
+            },
+        ];
+        VIEWED.with(|v| v.set(0));
+        let mut t = table(real(2.75), int(1), real(-1.5));
+        assert_eq!(
+            run_viewed(steps.clone(), &mut t, Some(viewer)),
+            (EXIT, 100, 6)
+        );
+        assert_eq!((t[5].tag, t[5].int), (1, 30));
+        assert_eq!((t[4].tag, t[4].int), (1, -1));
+        assert_eq!(VIEWED.with(|v| v.get()), 2);
+        assert_eq!(INTS.with(|a| a.borrow().clone()), [10, -1, 30]);
+        assert_eq!(REALS.with(|a| a.borrow()[5]), -1.5);
+        // An integer into the reals, at [0, 1].
+        let mut t = table(int(0), int(1), int(4));
+        assert_eq!(
+            run_viewed(steps.clone(), &mut t, Some(viewer)),
+            (EXIT, 100, 6)
+        );
+        assert_eq!(REALS.with(|a| a.borrow()[1]), 4.0);
+        assert_eq!((t[5].tag, t[5].int), (1, 10));
+        // Past the end of each, a negative index, a real out of range, and
+        // a real too large for the integers: nothing is written.
+        let store = vec![steps[2]];
+        for (i, j, v, steps) in [
+            (int(3), int(0), int(0), &steps),
+            (int(0), int(2), int(0), &steps),
+            (int(3), int(0), int(0), &steps),
+            (int(-1), int(0), int(0), &steps),
+            (int(1), int(-1), int(0), &steps),
+            (real(2147483648.0), int(0), int(0), &steps),
+            (real(f64::NAN), int(0), int(0), &steps),
+            (int(1), int(0), real(2147483648.0), &store),
+            (int(1), int(0), real(f64::NAN), &store),
+        ] {
+            let before = (
+                INTS.with(|a| a.borrow().clone()),
+                REALS.with(|a| a.borrow().clone()),
+            );
+            let mut t = table(i, j, v);
+            let got = run_viewed(steps.clone(), &mut t, Some(viewer));
+            assert_eq!(got, (FAIL, 0, 10), "{i:?} {j:?} {v:?}");
+            let after = (
+                INTS.with(|a| a.borrow().clone()),
+                REALS.with(|a| a.borrow().clone()),
+            );
+            assert_eq!(before, after, "{i:?} {j:?} {v:?}");
+        }
+        // A viewer that leaves the view empty makes every access fail,
+        // once: the view counts as filled.
+        let lazy = lazy_viewer as extern "C" fn(*mut Ctx, *const Slot, *mut View) -> u32 as usize;
+        VIEWED.with(|v| v.set(0));
+        let mut t = table(int(0), int(0), int(0));
+        assert_eq!(run_viewed(steps, &mut t, Some(lazy)), (FAIL, 0, 10));
+        assert_eq!(VIEWED.with(|v| v.get()), 1);
+    }
+
+    /// A region with elements and no viewer does not compile, and neither
+    /// does one with more arrays than [`MOST_VIEWS`].
+    #[test]
+    fn elements_need_a_viewer_and_few_arrays() {
+        if !SUPPORTED {
+            return;
+        }
+        let load = |k: u32| Step::Load {
+            array: at(k),
+            index: Index::One(Operand::Int(0)),
+            to: Dest::Hidden(0),
+        };
+        let region = |steps: Vec<Step>, viewer| Region {
+            entries: vec![Entry {
+                pc: 0,
+                len: 4,
+                body: Body::Steps { steps, next: 100 },
+            }],
+            viewer,
+        };
+        assert!(compile(&region(vec![load(0)], None), &LAYOUT).is_err());
+        let many = (0..=MOST_VIEWS as u32).map(load).collect();
+        assert!(compile(&region(many, Some(1)), &LAYOUT).is_err());
+        let most = (0..MOST_VIEWS as u32).map(load).collect();
+        let code = compile(&region(most, Some(1)), &LAYOUT).expect("compiles");
+        assert_eq!(code.views(), MOST_VIEWS);
     }
 }

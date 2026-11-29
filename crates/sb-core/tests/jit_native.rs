@@ -295,3 +295,42 @@ fn array_loops_run_natively() {
     }
     assert!(left.is_empty(), "{}", left.join("\n\n"));
 }
+
+/// Native code sees an array through a view that lasts one call. Between
+/// calls the program changes what its variables hold: an array grown by
+/// PUSH (which moves its elements), a variable that names another array
+/// or a number, a DEF's local array made again on each call. Each loop
+/// here enters native code many times, and prints the same as the
+/// interpreter. Within a call, two names of one array see each other's
+/// stores.
+#[test]
+fn views_last_one_call() {
+    if !cfg!(feature = "jit") || cfg!(miri) {
+        return;
+    }
+    let sources = [
+        // PUSH between calls.
+        "DIM A%[1]\nFOR K=1 TO 60\nN=LEN(A%)-1\nFOR I=0 TO N\nA%[I]=A%[I]+I\nNEXT\nPUSH A%,K\nNEXT\n\
+         ?LEN(A%),A%[0],A%[30],A%[59]",
+        // A variable that names an integer array, a real one, a shorter
+        // one and a number in turn.
+        "DIM P%[8],Q#[8],S%[2]\nFOR K=1 TO 40\nM=K MOD 4:Z=7\nIF M==0 THEN B=P%\n\
+         IF M==1 THEN B=Q#\nIF M==2 THEN B=S%:Z=1\nIF M==3 THEN B=K\nFOR I=0 TO 7\n\
+         IF M<3 THEN B[I AND Z]=B[I AND Z]+K*0.75\nNEXT\nNEXT\n\
+         ?P%[3],Q#[3],S%[1]",
+        // A DEF's local array, made again on each call.
+        "DEF F(N)\nVAR L%[N],S\nFOR I=0 TO N-1\nL%[I]=I*N\nNEXT\nFOR I=0 TO N-1\nS=S+L%[I]\nNEXT\n\
+         RETURN S\nEND\nFOR K=1 TO 50\nT=T+F(K AND 15)+1\nNEXT\n?T",
+        // Two names of one array, a store between two reads.
+        "DIM W[16]\nW2=W\nFOR I=0 TO 99\nJ=I AND 15\nA=W[J]\nW2[J]=A+1\nB=W[J]\nC=C+B-A\nNEXT\n\
+         ?C,W[3]",
+    ];
+    for (k, source) in sources.iter().enumerate() {
+        let (plain, _) = run(source, false, false);
+        let (native, runs) = run(source, true, true);
+        assert_eq!(native, plain, "{source}");
+        // The last loop runs to its end in one call.
+        let least = if k == 3 { 1 } else { 10 };
+        assert!(runs >= least, "{source}: entered {runs} times");
+    }
+}

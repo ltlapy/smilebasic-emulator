@@ -1,14 +1,9 @@
-//! The functions native code calls for array elements.
+//! The functions native code calls.
 //!
-//! Each helper is an `extern "C"` function that native code calls with a
-//! pointer to its [`j::Ctx`], the address of the place that holds the
-//! array, and its indexes and value as numbers in the form of
-//! [`j::Arg::Number`]. It does its work with the interpreter's own
-//! functions ([`element1`], [`element2`], [`set_element1`],
-//! [`set_element2`]), so the rules for kinds, shapes, ranges and
-//! conversions stay in `vm.rs`. Where those decline, the helper returns
-//! [`DECLINED`] and native code fails the region: `step` then runs the
-//! statement and raises the error.
+//! [`view`] fills the [`j::View`] of an array the first time a call of
+//! native code uses it: native code then reads and writes the array's
+//! elements itself. The tests in `jit.rs` check those accesses against the
+//! interpreter's element functions.
 //!
 //! A panic must not unwind into native code, and an `extern "C"`
 //! function aborts on one that escapes it. Each helper runs its body in
@@ -22,11 +17,9 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use sb_jit as j;
 
-use super::{INT_TAG, REAL_TAG};
-use crate::value::{Num, Value};
-use crate::vm::{element1, element2, set_element1, set_element2};
+use crate::value::{ArrayData, Value};
 
-/// The status of a helper whose interpreter function declined the work.
+/// The status of a helper that declined the work.
 pub(super) const DECLINED: u32 = 1;
 /// The status of a helper that panicked, with the panic kept.
 pub(super) const PANICKED: u32 = 2;
@@ -73,109 +66,66 @@ fn guarded(body: impl FnOnce() -> bool) -> u32 {
     }
 }
 
-/// The number native code passes as a tag and payload bits.
-#[inline(always)]
-fn number(tag: u32, bits: u64) -> Option<Value> {
-    match tag {
-        t if t == u32::from(INT_TAG) => Some(Value::Int(bits as i32)),
-        t if t == u32::from(REAL_TAG) => Some(Value::Real(f64::from_bits(bits))),
-        _ => None,
-    }
+/// The view of the array in `place`, for the rest of one call of native
+/// code: its data, its length as integers or reals, and its rows and
+/// columns when it has two dimensions. Anything but an integer or real
+/// array, and an array borrowed elsewhere, gets a view every access misses,
+/// so that the interpreter does the work and raises the error.
+pub(super) extern "C" fn view(_ctx: *mut j::Ctx, place: *const Value, view: *mut j::View) -> u32 {
+    guarded(|| {
+        // SAFETY: native code passes the address of a place of the tables,
+        // which `j::Code::need` bounds and `Native::enter` checked against
+        // their lengths, and a view of the call's buffer, which `enter`
+        // made at least `j::Code::views` long. The tables are borrowed for
+        // the call by `run_fused`'s view, native code writes nothing while
+        // the helper runs, and the view is used by nothing else.
+        let (place, view) = unsafe { (&*place, &mut *view) };
+        *view = j::View {
+            filled: view.filled,
+            ..describe(place)
+        };
+        true
+    })
 }
 
-/// A number in the form native code reads back from [`j::Ctx::out`].
-#[inline(always)]
-fn out(n: Num) -> j::Number {
-    match n {
-        Num::Int(n) => j::Number {
-            tag: u32::from(INT_TAG),
-            bits: n as i64 as u64,
+/// The view of `value`, filled from the array's own `Vec`, so that its
+/// pointer and length belong together. The pointer stays valid while the
+/// `Vec` is neither resized nor dropped: within one call of native code,
+/// nothing can do either (docs/performance/jit-design.md, "Memory
+/// safety").
+fn describe(value: &Value) -> j::View {
+    let Value::Array(a) = value else {
+        return j::View::EMPTY;
+    };
+    // A borrow held elsewhere is left to the interpreter, which raises the
+    // same panic it would without native code.
+    let Ok(mut a) = a.try_borrow_mut() else {
+        return j::View::EMPTY;
+    };
+    let a = &mut *a;
+    let len = a.len();
+    let (rows, cols) = match *a.dims.as_slice() {
+        [rows, cols] if rows.checked_mul(cols) == Some(len) => (rows as u64, cols as u64),
+        _ => (0, 0),
+    };
+    let shape = j::View {
+        rows,
+        cols,
+        ..j::View::EMPTY
+    };
+    match &mut a.data {
+        ArrayData::Int(v) => j::View {
+            data: v.as_mut_ptr().cast(),
+            ints: v.len() as u64,
+            ..shape
         },
-        Num::Real(x) => j::Number {
-            tag: u32::from(REAL_TAG),
-            bits: x.to_bits(),
+        ArrayData::Real(v) => j::View {
+            data: v.as_mut_ptr().cast(),
+            reals: v.len() as u64,
+            ..shape
         },
+        ArrayData::Str(_) => j::View::EMPTY,
     }
-}
-
-/// `base[i]`, the same as `Micro::Index1` and `FastOp::Index1Store`, to
-/// `ctx.out`.
-pub(super) extern "C" fn index1(ctx: *mut j::Ctx, base: *const Value, it: u32, ib: u64) -> u32 {
-    guarded(|| {
-        // SAFETY: native code passes its own `Ctx` and the address of a
-        // place of the tables, which `j::Code::need` bounds and
-        // `Native::enter` checked against their lengths. The tables are
-        // borrowed for the call by `run_fused`'s view, and native code
-        // writes nothing while the helper runs, so a shared reference to
-        // the place and the only reference to the `Ctx` are sound.
-        let (ctx, base) = unsafe { (&mut *ctx, &*base) };
-        let Some(i) = number(it, ib) else {
-            return false;
-        };
-        element1(base, &i).map(|n| ctx.out = out(n)).is_some()
-    })
-}
-
-/// `base[i,j]`, the same as `Micro::Index2`, to `ctx.out`.
-pub(super) extern "C" fn index2(
-    ctx: *mut j::Ctx,
-    base: *const Value,
-    it: u32,
-    ib: u64,
-    jt: u32,
-    jb: u64,
-) -> u32 {
-    guarded(|| {
-        // SAFETY: as in `index1`.
-        let (ctx, base) = unsafe { (&mut *ctx, &*base) };
-        let (Some(i), Some(j)) = (number(it, ib), number(jt, jb)) else {
-            return false;
-        };
-        element2(base, &i, &j).map(|n| ctx.out = out(n)).is_some()
-    })
-}
-
-/// `base[i]=value`, the same as `Micro::StoreIndex1`.
-pub(super) extern "C" fn store1(
-    _ctx: *mut j::Ctx,
-    base: *const Value,
-    it: u32,
-    ib: u64,
-    vt: u32,
-    vb: u64,
-) -> u32 {
-    guarded(|| {
-        // SAFETY: as in `index1`. The array is written through its
-        // `RefCell`, not through the place.
-        let base = unsafe { &*base };
-        let (Some(i), Some(value)) = (number(it, ib), number(vt, vb)) else {
-            return false;
-        };
-        set_element1(base, &i, &value)
-    })
-}
-
-/// `base[i,j]=value`, the same as `Micro::StoreIndex2`.
-#[allow(clippy::too_many_arguments)]
-pub(super) extern "C" fn store2(
-    _ctx: *mut j::Ctx,
-    base: *const Value,
-    it: u32,
-    ib: u64,
-    jt: u32,
-    jb: u64,
-    vt: u32,
-    vb: u64,
-) -> u32 {
-    guarded(|| {
-        // SAFETY: as in `store1`.
-        let base = unsafe { &*base };
-        let (Some(i), Some(j), Some(value)) = (number(it, ib), number(jt, jb), number(vt, vb))
-        else {
-            return false;
-        };
-        set_element2(base, &i, &j, &value)
-    })
 }
 
 /// A helper that always panics, to test that the panic reaches the caller
@@ -185,22 +135,9 @@ pub(super) extern "C" fn panics(_ctx: *mut j::Ctx) -> u32 {
     guarded(|| panic!("a helper's panic"))
 }
 
-/// The helpers' addresses, which the lowering puts in `j::Step::Call`.
-pub(super) fn index1_address() -> usize {
-    index1 as extern "C" fn(*mut j::Ctx, *const Value, u32, u64) -> u32 as usize
-}
-
-pub(super) fn index2_address() -> usize {
-    index2 as extern "C" fn(*mut j::Ctx, *const Value, u32, u64, u32, u64) -> u32 as usize
-}
-
-pub(super) fn store1_address() -> usize {
-    store1 as extern "C" fn(*mut j::Ctx, *const Value, u32, u64, u32, u64) -> u32 as usize
-}
-
-pub(super) fn store2_address() -> usize {
-    type Store2 = extern "C" fn(*mut j::Ctx, *const Value, u32, u64, u32, u64, u32, u64) -> u32;
-    store2 as Store2 as usize
+/// The address of [`view`], the region's viewer.
+pub(super) fn view_address() -> usize {
+    view as extern "C" fn(*mut j::Ctx, *const Value, *mut j::View) -> u32 as usize
 }
 
 #[cfg(test)]
@@ -216,109 +153,64 @@ mod tests {
             pc: 0,
             left: 0,
             out: j::Number::default(),
+            views: std::ptr::null_mut(),
         }
     }
 
-    /// A helper whose array is borrowed elsewhere panics in the
-    /// interpreter's function; the helper returns PANICKED and keeps the
-    /// panic for `run`, instead of unwinding into native code.
-    #[test]
-    fn a_helper_that_panics_keeps_the_panic() {
-        let array = Rc::new(std::cell::RefCell::new(Array::new(ElemType::Int, vec![4])));
-        let base = Value::Array(Rc::clone(&array));
-        let held = array.borrow_mut();
-        let mut c = ctx();
-        let one = u32::from(INT_TAG);
-        let read = index1(&mut c, &base, one, 1);
-        let written = store1(&mut c, &base, one, 1, one, 5);
-        drop(held);
-        assert_eq!((read, written), (PANICKED, PANICKED));
-        assert!(PANIC.with(Cell::take).is_some());
-        assert_eq!(index1(&mut c, &base, one, 1), j::HELPER_OK);
-        assert!(PANIC.with(Cell::take).is_none());
+    fn array(elem: ElemType, dims: Vec<usize>) -> Rc<std::cell::RefCell<Array>> {
+        Rc::new(Array::new(elem, dims).into())
     }
 
-    /// Each helper does what its interpreter function does, on integers
-    /// and reals in and out of range, on arrays of each kind and shape.
+    /// A view points to the array's own data, with its length as integers
+    /// or reals, and rows and columns for two dimensions only. A string
+    /// array, a value that is not an array and an array borrowed elsewhere
+    /// get the empty view. The viewer keeps `filled`.
     #[test]
-    fn helpers_do_what_the_interpreter_does() {
-        let arrays = [
-            (ElemType::Int, vec![6]),
-            (ElemType::Real, vec![2, 3]),
-            (ElemType::Str, vec![6]),
-        ];
-        let numbers = [
-            Value::Int(0),
+    fn views_describe_integer_and_real_arrays_only() {
+        let ints = array(ElemType::Int, vec![3, 4]);
+        let reals = array(ElemType::Real, vec![5]);
+        let cube = array(ElemType::Int, vec![2, 2, 2]);
+        let strs = array(ElemType::Str, vec![2]);
+        let v = describe(&Value::Array(Rc::clone(&ints)));
+        let data = match &mut ints.borrow_mut().data {
+            ArrayData::Int(d) => d.as_mut_ptr().cast(),
+            _ => unreachable!("an integer array"),
+        };
+        assert_eq!(
+            (v.data, v.ints, v.reals, v.rows, v.cols),
+            (data, 12, 0, 3, 4)
+        );
+        let v = describe(&Value::Array(Rc::clone(&reals)));
+        assert_eq!((v.ints, v.reals, v.rows, v.cols), (0, 5, 0, 0));
+        let v = describe(&Value::Array(cube));
+        assert_eq!((v.ints, v.reals, v.rows, v.cols), (8, 0, 0, 0));
+        for other in [
+            Value::Array(strs),
+            Value::str("AB"),
             Value::Int(1),
-            Value::Int(5),
-            Value::Int(6),
-            Value::Int(-1),
-            Value::Real(1.75),
-            Value::Real(-0.5),
-            Value::Real(2147483647.5),
-            Value::Real(f64::NAN),
-        ];
-        let words = |v: &Value| match *v {
-            Value::Int(n) => (u32::from(INT_TAG), n as i64 as u64),
-            Value::Real(x) => (u32::from(REAL_TAG), x.to_bits()),
-            _ => unreachable!("numbers only"),
-        };
-        let fresh = |elem: ElemType, dims: &Vec<usize>| {
-            let mut a = Array::new(elem, dims.clone());
-            if let crate::value::ArrayData::Int(v) = &mut a.data {
-                v.iter_mut()
-                    .enumerate()
-                    .for_each(|(k, e)| *e = k as i32 * 3);
-            }
-            Value::Array(Rc::new(a.into()))
-        };
-        let read = |c: &j::Ctx, status: u32| {
-            (status == j::HELPER_OK).then(|| match c.out.tag {
-                t if t == u32::from(INT_TAG) => Value::Int(c.out.bits as i32),
-                _ => Value::Real(f64::from_bits(c.out.bits)),
-            })
-        };
-        let bits = |v: Option<Value>| match v {
-            Some(Value::Int(n)) => Some((1, n as u32 as u64)),
-            Some(Value::Real(x)) => Some((2, x.to_bits())),
-            _ => None,
-        };
-        for (elem, dims) in &arrays {
-            let base = fresh(*elem, dims);
-            for i in &numbers {
-                let (it, ib) = words(i);
-                let mut c = ctx();
-                let status = index1(&mut c, &base, it, ib);
-                let got = read(&c, status);
-                assert_eq!(bits(got), bits(element1(&base, i).map(Value::from)));
-                for jx in &numbers {
-                    let (jt, jb) = words(jx);
-                    let mut c = ctx();
-                    let status = index2(&mut c, &base, it, ib, jt, jb);
-                    let got = read(&c, status);
-                    let want = element2(&base, i, jx).map(Value::from);
-                    assert_eq!(bits(got), bits(want), "{elem:?} [{i:?},{jx:?}]");
-                    // Stores, of `jx` as the value.
-                    let (mine, theirs) = (fresh(*elem, dims), fresh(*elem, dims));
-                    let done = store1(&mut c, &mine, it, ib, jt, jb) == j::HELPER_OK;
-                    assert_eq!(done, set_element1(&theirs, i, jx));
-                    assert_eq!(format!("{mine:?}"), format!("{theirs:?}"));
-                    let (mine, theirs) = (fresh(*elem, dims), fresh(*elem, dims));
-                    let done = store2(&mut c, &mine, it, ib, jt, jb, jt, jb) == j::HELPER_OK;
-                    assert_eq!(done, set_element2(&theirs, i, jx, jx));
-                    assert_eq!(format!("{mine:?}"), format!("{theirs:?}"));
-                }
-            }
+            Value::Default,
+        ] {
+            assert_eq!(describe(&other), j::View::EMPTY, "{other:?}");
         }
+        let held = reals.borrow();
+        assert_eq!(describe(&Value::Array(Rc::clone(&reals))), j::View::EMPTY);
+        drop(held);
+        let mut out = j::View {
+            filled: 1,
+            ..j::View::EMPTY
+        };
+        let base = Value::Array(reals);
+        assert_eq!(view(&mut ctx(), &base, &mut out), j::HELPER_OK);
+        assert_eq!((out.reals, out.filled), (5, 1));
     }
 
-    /// A tag that is not a number's declines.
+    /// An array whose dimensions do not multiply to its length (which no
+    /// code makes) gets no rows or columns, so two indexes miss.
     #[test]
-    fn helpers_decline_what_is_not_a_number() {
-        let base = Value::Array(Rc::new(Array::new(ElemType::Real, vec![4]).into()));
-        let mut c = ctx();
-        assert_eq!(index1(&mut c, &base, 3, 0), DECLINED);
-        assert_eq!(store1(&mut c, &base, u32::from(INT_TAG), 0, 0, 0), DECLINED);
-        assert_eq!(c.out, j::Number::default());
+    fn views_of_inconsistent_shapes_have_no_rows() {
+        let a = array(ElemType::Int, vec![2, 3]);
+        a.borrow_mut().dims = vec![4, 4];
+        let v = describe(&Value::Array(a));
+        assert_eq!((v.ints, v.rows, v.cols), (6, 0, 0));
     }
 }

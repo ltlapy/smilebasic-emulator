@@ -22,12 +22,19 @@
 //! table. The caller must hand it tables at least that long, and nothing
 //! else may use them while the code runs.
 //!
-//! The only calls it makes are the [`Step::Call`]s of its region: to
-//! helpers the caller names by address, which take a pointer to the
-//! [`Ctx`], the addresses of places and numbers, and return a status. A
-//! status other than [`HELPER_OK`] fails the region. A result is read back
-//! from [`Ctx::out`], and only a number is taken. The addresses are
-//! constants in the code, which has no relocations.
+//! The only calls it makes are the [`Step::Call`]s of its region and the
+//! region's [`Region::viewer`]: to helpers the caller names by address,
+//! which take a pointer to the [`Ctx`], the addresses of places and
+//! numbers, and return a status. A status other than [`HELPER_OK`] fails
+//! the region. A result is read back from [`Ctx::out`], and only a number
+//! is taken. The addresses are constants in the code, which has no
+//! relocations.
+//!
+//! Array elements ([`Step::Load`], [`Step::Store`]) go through [`View`]s:
+//! one per place that holds an array, in [`Ctx::views`], filled by the
+//! viewer the first time a call of the code uses the place. Every element
+//! address comes from one function, which compares the index with the
+//! view's length in the generated code first.
 //!
 //! PROTOTYPE LIMITS, each needed by the full version:
 //! - executable memory on Linux only ([`exec`]); macOS needs `MAP_JIT` and
@@ -57,7 +64,7 @@ pub struct Layout {
 
 /// A place in one of the two tables: 0 the globals and constants, 1 the
 /// running DEF's variables.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Place {
     pub table: u8,
     pub index: u32,
@@ -140,6 +147,47 @@ pub enum Arg {
 /// The most arguments of a call, besides the [`Ctx`].
 pub const MOST_ARGS: usize = 4;
 
+/// The most [`View`]s a region uses.
+pub const MOST_VIEWS: usize = 64;
+
+/// The indexes of an element. An index is an integer, or a real above
+/// -2147483649 and below 2147483648, truncated toward zero; anything else
+/// fails. Taken as an unsigned 32-bit number, one index must be below the
+/// array's length; two must be below its rows and its columns, and name
+/// the element at `i * cols + j`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Index {
+    One(Operand),
+    Two(Operand, Operand),
+}
+
+/// An array as native code sees it during one call: `ints` `i32`s or
+/// `reals` `f64`s at `data` (at most one of the two is not 0), and the
+/// rows and columns that two indexes need (0 for an array of another
+/// shape). `filled` is set by native code before it calls the viewer.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct View {
+    pub data: *mut u8,
+    pub ints: u64,
+    pub reals: u64,
+    pub rows: u64,
+    pub cols: u64,
+    pub filled: u64,
+}
+
+impl View {
+    /// A view of no array, which every access misses.
+    pub const EMPTY: View = View {
+        data: std::ptr::null_mut(),
+        ints: 0,
+        reals: 0,
+        rows: 0,
+        cols: 0,
+        filled: 0,
+    };
+}
+
 /// What a jump tests.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Cond {
@@ -199,6 +247,23 @@ pub enum Step {
         args: [Option<Arg>; MOST_ARGS],
         to: Option<Dest>,
     },
+    /// The element at `index` of the array in place `array`, to `to`: an
+    /// integer from an array of `i32`s, a real from one of `f64`s.
+    Load {
+        array: Place,
+        index: Index,
+        to: Dest,
+    },
+    /// `value` into the element at `index` of the array in place `array`.
+    /// A value that is not a number fails. An integer goes into an array
+    /// of `f64`s converted. A real goes into an array of `i32`s truncated
+    /// toward zero when it is from -2147483648 to 2147483647, and fails
+    /// otherwise.
+    Store {
+        array: Place,
+        index: Index,
+        value: Operand,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -228,15 +293,19 @@ pub struct Entry {
 }
 
 /// Entries compiled together; the first is where the code starts. A jump
-/// to an address of another entry goes there directly.
+/// to an address of another entry goes there directly. `viewer` is the
+/// address of the `extern "C"` function that fills a [`View`], which a
+/// region with array elements needs: it takes the [`Ctx`], the address of
+/// the place and the view, and returns a status.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Region {
     pub entries: Vec<Entry>,
+    pub viewer: Option<usize>,
 }
 
 /// The input and output of native code. `tables` point to the two tables,
-/// `pc` is where it stopped, `left` the budget left, and `out` holds what a
-/// helper gives back.
+/// `pc` is where it stopped, `left` the budget left, `out` holds what a
+/// helper gives back, and `views` points to the [`View`]s of the call.
 #[repr(C)]
 #[derive(Debug)]
 pub struct Ctx {
@@ -244,6 +313,7 @@ pub struct Ctx {
     pub pc: u64,
     pub left: u64,
     pub out: Number,
+    pub views: *mut View,
 }
 
 /// A number in the form of [`Arg::Number`]: a tag of the [`Layout`] and the
@@ -267,6 +337,7 @@ pub const FAIL: u32 = 1;
 pub struct Code {
     mem: exec::Mem,
     need: [usize; 2],
+    views: usize,
 }
 
 impl Code {
@@ -274,6 +345,11 @@ impl Code {
     /// writes: one more than the highest index it names.
     pub fn need(&self) -> [usize; 2] {
         self.need
+    }
+
+    /// Returns the number of [`View`]s the code uses.
+    pub fn views(&self) -> usize {
+        self.views
     }
 
     /// Bytes of machine code.
@@ -292,6 +368,14 @@ impl Code {
     /// the address of an `extern "C"` function that takes the arguments the
     /// call passes, returns a `u32`, does not unwind, and is safe to call
     /// with them: it may read and write `ctx` and the places it is given.
+    ///
+    /// `ctx.views` must point to at least `views()` [`View`]s, each equal
+    /// to [`View::EMPTY`], valid to read and write and used by nothing but
+    /// the code and the viewer until this returns. The region's viewer
+    /// must be such a function too, taking the `Ctx`, a place and a view;
+    /// each view it fills must have `ints` valid `i32`s or `reals` valid
+    /// `f64`s at `data`, which stay valid to read and write, and are used
+    /// by nothing else, until this returns.
     pub unsafe fn run(&self, ctx: &mut Ctx) -> u32 {
         // SAFETY: the memory holds a function compiled for this machine's
         // C calling convention with this signature (`codegen::compile`), and
