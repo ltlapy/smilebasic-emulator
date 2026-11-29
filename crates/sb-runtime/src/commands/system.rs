@@ -10,7 +10,7 @@ use sb_core::value::{Value, new_str};
 
 use crate::font::FontSize;
 use crate::graphics::text::USER_CHARS;
-use crate::runtime::{Command, Runtime, checking, give, many, no_form, one, put_ints};
+use crate::runtime::{Runtime, checking, command::Command, give, many, no_form, one, put_ints};
 use crate::speed::Meter;
 
 /// RND's series 0 to 7.

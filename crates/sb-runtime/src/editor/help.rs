@@ -21,7 +21,7 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Array, ArrayData, ElemType, Value, new_str};
 
-use crate::runtime::{Command, Runtime, no_form};
+use crate::runtime::{Runtime, command::Command, no_form};
 
 /// The topic that the help opens on when nothing is asked for.
 pub const INTRO: &str = "DEFAULTHELPKEY";

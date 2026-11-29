@@ -14,7 +14,7 @@ use crate::graphics::sprites::{
     DEFS, Key, MAX_ENTRIES, MAX_KEY, SPRITES, Sprite, SpriteDef, Vars, WithDefs, entry_bytes,
 };
 use crate::runtime::{
-    Command, Runtime, checking, give, illegal, no_form, one, opt_int, put_ints, put_reals,
+    Runtime, checking, command::Command, give, illegal, no_form, one, opt_int, put_ints, put_reals,
 };
 use sb_core::memory;
 

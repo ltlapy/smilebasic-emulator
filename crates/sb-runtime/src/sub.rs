@@ -16,7 +16,7 @@ use sb_core::value::{ArrayRef, Value};
 
 use crate::graphics::PAGES;
 use crate::graphics::sprites::{DEFS, Sprites};
-use crate::runtime::{COMMANDS, Command, Runtime, SLOTS};
+use crate::runtime::{Runtime, SLOTS, command::COMMANDS, command::Command};
 
 /// The state of the main interpreter, as ENVSTAT returns it to the sub
 /// interpreter.

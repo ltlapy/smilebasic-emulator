@@ -13,7 +13,7 @@ use sb_core::value::{Array, ElemType, Value};
 
 use crate::commands::input::{in_range, ints, out_of_range, reals};
 use crate::graphics::sprites::SPRITES;
-use crate::runtime::{Command, Runtime, no_form};
+use crate::runtime::{Runtime, command::Command, no_form};
 
 /// The number of frames that each of VIBRATE's patterns 1 to 62 lasts,
 /// measured on SmileBASIC 4.4.9 (TTEST24) as the frames until

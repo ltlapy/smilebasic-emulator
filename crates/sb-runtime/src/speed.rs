@@ -41,7 +41,7 @@ use crate::graphics::PAGES;
 use crate::graphics::page::Page;
 use crate::graphics::sprites::SPRITES;
 use crate::graphics::text::USER_CHARS;
-use crate::runtime::{Command, Runtime};
+use crate::runtime::{Runtime, command::Command};
 
 /// The speed programs run at: as fast as the computer allows, or about as
 /// fast as on a console.

@@ -9,7 +9,7 @@ use sb_core::value::{Value, new_str};
 
 use crate::editor::line::codes;
 use crate::runtime::{
-    Command, Runtime, checking, give, keys, no_form, one, opt_int, put_ints, put_reals,
+    Runtime, checking, command::Command, give, keys, no_form, one, opt_int, put_ints, put_reals,
 };
 
 /// Controllers 1 to 4; controller 0 combines them.

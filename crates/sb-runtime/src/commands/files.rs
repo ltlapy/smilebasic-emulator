@@ -12,7 +12,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use crate::graphics::text::CONSOLE;
-use crate::runtime::{Command, Runtime, SLOTS, checking, no_form, slot_arg};
+use crate::runtime::{Runtime, SLOTS, checking, command::Command, no_form, slot_arg};
 use crate::storage::confirm::{Ask, Confirm, FileAction, FileConfirm, project_label, switch_lines};
 use crate::storage::sbfile;
 use crate::storage::{

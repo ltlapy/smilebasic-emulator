@@ -12,7 +12,9 @@ use crate::graphics::compose::{Affine, Compose, LAYERS};
 use crate::graphics::filter::Filter as LayerFilter;
 use crate::graphics::sprites::single;
 use crate::graphics::text::CONSOLE;
-use crate::runtime::{Command, Runtime, checking, no_form, opt_int, screen_id, with_screen};
+use crate::runtime::{
+    Runtime, checking, command::Command, no_form, opt_int, screen_id, with_screen,
+};
 
 /// XSCREEN: the screen's resolution and how it is shown.
 #[derive(Clone, Copy, Debug, PartialEq)]

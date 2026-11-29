@@ -15,7 +15,7 @@ use sb_core::value::{Array, ArrayData, ArrayRef, Value, new_str, real_to_int};
 use crate::commands::files::{check_file_name, program_text, str_arg};
 use crate::graphics::image::{self, Image};
 use crate::graphics::{GRP_SIZE, PAGES};
-use crate::runtime::{Command, Runtime, checking, no_form, opt_int};
+use crate::runtime::{Runtime, checking, command::Command, no_form, opt_int};
 use crate::storage::confirm::FileAction;
 use crate::storage::sbfile::{self, Data, DataValues};
 use crate::storage::{self, FileKind, FileRef, NamedKind, StorageError};
