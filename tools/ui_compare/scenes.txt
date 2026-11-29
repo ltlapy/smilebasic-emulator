@@ -154,3 +154,25 @@ ends: package, end window|package=@PKG@,at=80:key:Tab,at=90:key:Return|
 ends: package, Restart, Exit|package=@PKG@,at=80:key:Tab,at=90:key:Return,at=150:key:Return,at=220:key:Right,at=225:key:Right,at=230:key:Return|
 ends: package, simple ui, end window|package=@PKG@,at=60:pad:a,at=65:padup:a,at=80:key:Tab,at=90:key:Return|--simple-ui
 ends: package, simple ui, pause, Return to Game list|package=@PKG@,at=60:pad:a,at=65:padup:a,at=80:key:Tab,at=90:key:Return,at=100:key:F8,at=110:key:Down,at=115:key:Down,at=120:key:Return|--simple-ui
+# The keys and clicks that reach the program, the editor and DIRECT mode
+# when none of the emulator's screens takes them (events::below_screens),
+# and the bench's own actions.
+keys: Pause stops a program, then typing|run=PERF/TRUN,at=100:key:Pause,at=120:key:A|
+keys: F8 pauses a program, its keys dropped|run=PERF/TRUN,at=100:key:F8,at=110:key:A,at=120:key:Return|
+keys: F9, F10 and F11 with no tool|frames=200,at=100:key:F9,at=110:key:F10,at=120:key:F11|
+keys: ctrl+shift+F11 fullscreen|frames=200,at=100:key:ctrl+shift+F11|
+keys: ctrl+shift+F12 simple ui|frames=200,at=100:key:ctrl+shift+F12|
+direct: select, copy, paste, delete line|frames=200,type=PRINT 123,at=100:key:shift+Left,at=110:key:shift+Home,at=120:key:ctrl+C,at=130:key:End,at=140:key:ctrl+V,at=150:key:ctrl+A,at=160:key:ctrl+X,at=170:key:ctrl+shift+V|
+direct: ctrl+delete, ctrl+backspace|frames=200,type=PRINT 123,at=100:key:Home,at=110:key:Right,at=120:key:ctrl+Delete,at=130:key:ctrl+Backspace|
+direct: ctrl+space hides the hints|frames=200,type=PRI,at=100:key:ctrl+Space|
+direct: ctrl+F1 and ctrl+F2 type KEY|frames=200,at=100:key:ctrl+F1,at=110:key:ctrl+F2|
+program: ctrl+C breaks, then typing|run=PERF/TRUN,at=100:key:ctrl+C,at=120:key:A|
+program DIALOG: other keys dropped|run=PERF/TDLG,at=100:key:Z,at=110:key:F2,at=120:key:Tab|
+editor apart: F4 raises, typing there|load=PERF/TLIGHT,editor,apart,at=100:key:F4,at=110:editor-focus,at=120:editor-key:Return|
+editor: ctrl+2 opens PRG2, ctrl+1 back|load=PERF/TLIGHT,editor,at=100:key:ctrl+2,at=110:key:A,at=120:key:ctrl+1|
+editor: wheel, F3 search, shift+F3|load=PERF/TLIGHT,editor,at=100:wheel:400:300:-3,at=110:key:F3,at=120:key:S,at=130:key:Return,at=140:key:F3,at=150:key:shift+F3|
+editor: index, click in it|load=PERF/TLIGHT,editor,at=100:key:ctrl+J,at=120:click:1100:150,at=130:click:1100:180|
+editor: right click over the help|load=PERF/TLIGHT,editor,help,at=100:rclick:1100:300,at=120:rclick:300:300|
+simple ui: desktop keys over a program|at=60:pad:a,at=65:padup:a,at=80:key:Down,at=100:key:Return,at=110:key:F4,at=115:key:F1,at=120:key:F12,at=125:key:ctrl+shift+F11|--simple-ui
+bench: window size, fullscreen, windowed|frames=200,at=80:window-size:3,at=120:fullscreen,at=150:windowed|
+bench: editor apart, resize, focus back|load=PERF/TLIGHT,editor,apart,at=80:editor-resize:900:700,at=90:editor-focus,at=120:main-focus,at=130:key:A|
