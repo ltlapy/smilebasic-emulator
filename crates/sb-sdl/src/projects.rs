@@ -42,6 +42,10 @@ use crate::ui::{
 const WIDTH: u32 = 1200;
 /// On a 720-line display, it leaves the menu bar shown above it.
 const HEIGHT: u32 = 672;
+/// The least the window shrinks to. A smaller display cuts it off at the
+/// right and at the bottom: the parts would not fit one another.
+const LEAST_WIDTH: u32 = 960;
+const LEAST_HEIGHT: u32 = 540;
 /// The width of the project list; the info area and the files take the
 /// rest.
 const LIST_WIDTH: u32 = 460;
@@ -842,10 +846,11 @@ impl ProjectManager {
     }
 
     fn frame(&self) -> Rect {
-        let (w, h) = (WIDTH.min(self.size.0), HEIGHT.min(self.size.1));
+        let w = WIDTH.min(self.size.0).max(LEAST_WIDTH);
+        let h = HEIGHT.min(self.size.1).max(LEAST_HEIGHT);
         Rect {
-            x: (self.size.0 - w) / 2,
-            y: (self.size.1 - h) / 2,
+            x: self.size.0.saturating_sub(w) / 2,
+            y: self.size.1.saturating_sub(h) / 2,
             w,
             h,
         }
@@ -4037,5 +4042,66 @@ mod tests {
         assert_ne!(file, before);
         m.key(Keycode::Space, &mut s, &[]);
         assert_ne!(key(&m), file);
+    }
+
+    /// A display smaller than the window, down to a handheld's, takes the
+    /// window in every mode without a panic.
+    #[test]
+    fn small_displays() {
+        const SIZES: [(u32, u32); 11] = [
+            (1000, 600),
+            (960, 540),
+            (700, 900),
+            (640, 480),
+            (640, 360),
+            (480, 272),
+            (427, 320),
+            (360, 640),
+            (320, 240),
+            (160, 120),
+            (1, 1),
+        ];
+        let tmp = TempDir::new("small");
+        let mut s = Storage::new(tmp.0.clone());
+        s.create_project("GAME").unwrap();
+        std::fs::write(s.project_dir("GAME").unwrap().join(MAIN), "PRINT 1\n").unwrap();
+        let font = Font::blank();
+        for size in SIZES {
+            let poke = |m: &mut ProjectManager| {
+                let mut fb = Framebuffer::new(size.0, size.1);
+                m.draw(&mut fb, &font, false);
+                for y in (0..size.1 as i32).step_by(37) {
+                    for x in (0..size.0 as i32).step_by(41) {
+                        m.mouse_move((x, y));
+                    }
+                }
+                m.wheel(1);
+                m.wheel(-1);
+            };
+            let keys = [
+                Keycode::Down,
+                Keycode::Tab,
+                Keycode::Down,
+                Keycode::Up,
+                Keycode::F2,
+                Keycode::Escape,
+                Keycode::Menu,
+                Keycode::Escape,
+            ];
+            let mut m = ProjectManager::new(&s, size);
+            poke(&mut m);
+            for key in keys {
+                m.key(key, &mut s, &[]);
+                poke(&mut m);
+            }
+            for button in [Button::ProjectMore, Button::FileMore, Button::Toggle] {
+                let mut m = ProjectManager::new(&s, size);
+                m.key(Keycode::Down, &mut s, &[]);
+                m.click(m.button(button).center(), &mut s, &[]);
+                poke(&mut m);
+                m.right_click((size.0 as i32 / 2, size.1 as i32 / 2), &s);
+                poke(&mut m);
+            }
+        }
     }
 }
