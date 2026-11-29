@@ -122,7 +122,7 @@ pub fn load_font(dir: &Path) -> Result<Font, ResourceError> {
 /// SmileBASIC 4's instruments from the resource directory, `None` if they
 /// were not imported or are damaged.
 pub fn load_instruments(dir: &Path) -> Option<Bank> {
-    Bank::from_bytes(&std::fs::read(dir.join(INSTRUMENTS)).ok()?)
+    Bank::from_vec(std::fs::read(dir.join(INSTRUMENTS)).ok()?)
 }
 
 /// SmileBASIC 4's preset songs and effects from the resource directory,

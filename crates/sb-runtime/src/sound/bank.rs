@@ -267,6 +267,22 @@ impl Bank {
 
     /// Reads a bank, checking that every reference stays inside it.
     pub fn from_bytes(bytes: &[u8]) -> Option<Bank> {
+        let (mut bank, at) = Bank::read_index(bytes)?;
+        bank.data = bytes[at..].to_vec();
+        bank.checked()
+    }
+
+    /// [`Bank::from_bytes`] on bytes it may keep: they become the waves'
+    /// data without a copy, so that the file is not in memory twice.
+    pub fn from_vec(mut bytes: Vec<u8>) -> Option<Bank> {
+        let (mut bank, at) = Bank::read_index(&bytes)?;
+        bytes.drain(..at);
+        bank.data = bytes;
+        bank.checked()
+    }
+
+    /// The bank without the waves' data, and where that data starts.
+    fn read_index(bytes: &[u8]) -> Option<(Bank, usize)> {
         if bytes.get(..MAGIC.len())? != MAGIC {
             return None;
         }
@@ -286,22 +302,27 @@ impl Bank {
         let waves = (0..c.count()?)
             .map(|_| c.take(WAVE_BYTES).and_then(WaveInfo::read))
             .collect::<Option<Vec<_>>>()?;
-        let data = bytes[c.at..].to_vec();
-        let fits = instruments.iter().all(|r| r.end <= regions.len())
-            && regions
-                .iter()
-                .all(|r| usize::from(r.wave) < waves.len() && r.keys.0 <= r.keys.1)
-            && waves.iter().all(|w| w.data.end <= data.len())
-            && waves
-                .iter()
-                .filter_map(|w| w.right)
-                .all(|r| usize::from(r) < waves.len());
-        fits.then_some(Bank {
+        let bank = Bank {
             instruments,
             regions,
             waves,
-            data,
-        })
+            data: Vec::new(),
+        };
+        Some((bank, c.at))
+    }
+
+    /// The bank, if every reference stays inside it.
+    fn checked(self) -> Option<Bank> {
+        let fits = self.instruments.iter().all(|r| r.end <= self.regions.len())
+            && self
+                .regions
+                .iter()
+                .all(|r| usize::from(r.wave) < self.waves.len() && r.keys.0 <= r.keys.1)
+            && self.waves.iter().all(|w| w.data.end <= self.data.len())
+            && (self.waves.iter())
+                .filter_map(|w| w.right)
+                .all(|r| usize::from(r) < self.waves.len());
+        fits.then_some(self)
     }
 }
 
@@ -643,6 +664,10 @@ mod tests {
         assert_eq!(Bank::from_bytes(&stereo.to_bytes()), None);
         let bytes = b.to_bytes();
         assert_eq!(Bank::from_bytes(&bytes[..bytes.len() - 1]), None);
+        // The same from bytes it keeps.
+        assert_eq!(Bank::from_vec(bytes.clone()), Some(b.clone()));
+        assert_eq!(Bank::from_vec(bytes[..bytes.len() - 1].to_vec()), None);
+        assert_eq!(Bank::from_vec(bad.to_bytes()), None);
     }
 
     #[test]
