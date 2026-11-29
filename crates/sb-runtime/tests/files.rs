@@ -2375,3 +2375,81 @@ fn reserved_names_are_illegal_format() {
             .contains(&"LPT9".to_string())
     );
 }
+
+/// A project package: a project exported to SmileBASIC 4's files.
+fn package(dir: &TempDir, main: &str) -> std::path::PathBuf {
+    let maker = Storage::new(dir.0.join("maker"));
+    maker.create_project("PKG").unwrap();
+    maker
+        .write_file_in("PKG", "TMAIN.PRG", main.as_bytes())
+        .unwrap();
+    maker
+        .write_file_in("PKG", "TSUB.PRG", b"SAVEV \"TXT:SUBOUT\",\"S\"")
+        .unwrap();
+    let out = dir.0.join("out");
+    sb_runtime::transfer::export_project(&maker, "PKG", &out).unwrap();
+    out.join("PKG")
+}
+
+#[test]
+fn an_isolated_program_cannot_reach_the_user_projects_and_leaves_them_as_they_were() {
+    let dir = TempDir::new("isolate");
+    let mut m = machine(&dir);
+    m.rt.storage.create_project("MINE").unwrap();
+    m.rt.storage.set_project("MINE").unwrap();
+    m.rt.storage.write_file_in("MINE", "TA", b"'A").unwrap();
+    m.load_slot(0, "A").unwrap();
+    m.set_slot(1, "'EDITED".to_string());
+    m.rt.slot_modified[1] = true;
+    let folder = package(&dir, "SAVEV \"TXT:OUT\",\"X\"\n?PROJECT()\nSTOP");
+    let mut isolated = Storage::new(dir.0.join("isolated"));
+    isolated.open_folder(&folder).unwrap();
+    let mut kept = m.isolate(isolated);
+    assert_eq!(kept.storage().project(), "MINE");
+    assert_eq!(m.rt.storage.project(), "PKG");
+    m.run_file("MAIN.PRG").unwrap();
+    run_until_direct_mode(&mut m);
+    assert!(tail(&m, 4).contains(&"PKG".to_string()), "{:?}", rows(&m));
+    assert!(folder.join("TOUT").is_file(), "written into the package");
+    for (line, error) in [
+        ("project \"mine\"", "no project MINE"),
+        ("load \"mine/a\",2", "MINE not found"),
+    ] {
+        enter(&mut m, &format!("cls:{line}"));
+        let first = &rows(&m)[0];
+        assert!(first.contains(error), "{line}: {first}");
+    }
+    m.end_isolation(kept);
+    assert_eq!(m.rt.storage.project(), "MINE");
+    assert_eq!((m.slot(0), m.slot(1)), ("'A", "'EDITED"));
+    assert_eq!(m.rt.slot_names[0], "A");
+    assert_eq!(m.rt.slot_modified[..2], [false, true]);
+    let mine = m.rt.storage.project_dir("MINE").unwrap();
+    assert!(!mine.join("TOUT").exists());
+    // The package's program stopped at STOP, but cannot continue now.
+    enter(&mut m, "cls");
+    enter(&mut m, "cont");
+    assert_eq!(rows(&m), ["OK", "CONT", "Can't continue", "OK"]);
+}
+
+#[test]
+fn a_subprogram_started_before_isolation_does_not_carry_the_user_storage_into_it() {
+    let dir = TempDir::new("isolate-sub");
+    let mut m = machine(&dir);
+    m.rt.storage.create_project("MINE").unwrap();
+    m.rt.storage.set_project("MINE").unwrap();
+    m.rt.storage
+        .write_file_in("MINE", "TSUB.PRG", b"'MINE")
+        .unwrap();
+    enter(&mut m, "subrun \"sub.prg\"");
+    let folder = package(&dir, "'MAIN");
+    let mut isolated = Storage::new(dir.0.join("isolated"));
+    isolated.open_folder(&folder).unwrap();
+    let kept = m.isolate(isolated);
+    enter(&mut m, "subrun \"sub.prg\"");
+    run_until_direct_mode(&mut m);
+    assert!(folder.join("TSUBOUT").is_file(), "{:?}", rows(&m));
+    m.end_isolation(kept);
+    let mine = m.rt.storage.project_dir("MINE").unwrap();
+    assert!(!mine.join("TSUBOUT").exists());
+}

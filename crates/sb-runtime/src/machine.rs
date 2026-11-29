@@ -21,7 +21,7 @@ use crate::prg::SlotEdit;
 use crate::raster::SceneBackend;
 use crate::runtime::{Request, Runtime, SLOTS, Stopped, keys};
 use crate::screen::ScreenMode;
-use crate::storage::{self, FileKind, StorageError};
+use crate::storage::{self, FileKind, Storage, StorageError};
 use crate::sub::{Linked, status};
 use crate::text::CONSOLE;
 
@@ -325,6 +325,26 @@ enum Home {
     /// pressed. The count is the frames left before a press counts, so
     /// that a button the program was using does not dismiss it.
     Waiting(u8),
+}
+
+/// The user's part of the machine while [`Machine::isolate`] has put other
+/// storage in its place.
+pub struct SetAside {
+    storage: Storage,
+    slots: Vec<String>,
+    names: Vec<String>,
+    modified: Vec<bool>,
+    meta: crate::env::Meta,
+    breakpoints: Vec<BTreeMap<u32, Option<Rc<Watch>>>>,
+    file_breakpoints: HashMap<String, BTreeMap<u32, Option<Rc<Watch>>>>,
+}
+
+impl SetAside {
+    /// The user's storage, for work on it while the machine is isolated,
+    /// such as importing a project.
+    pub fn storage(&mut self) -> &mut Storage {
+        &mut self.storage
+    }
 }
 
 /// Printed after the error of a program that Projects ran.
@@ -1190,6 +1210,75 @@ impl Machine {
             self.home = Home::Off;
             self.ready();
         }
+    }
+
+    /// Puts `storage` in place of the machine's own, for programs that must
+    /// not reach the user's projects, such as a project package opened from
+    /// a link. The user's storage, the programs in the slots with their
+    /// names and unsaved marks, the metadata METAEDIT holds and the
+    /// breakpoints are set aside for [`Machine::end_isolation`]. A running
+    /// program stops, and the editor closes. The sub interpreter is
+    /// dropped, because it holds a copy of the storage.
+    pub fn isolate(&mut self, storage: Storage) -> SetAside {
+        self.leave_programs();
+        let meta = crate::env::project_meta(storage.project(), |_| None);
+        SetAside {
+            storage: std::mem::replace(&mut self.rt.storage, storage),
+            slots: self.rt.slots.clone(),
+            names: self.rt.slot_names.clone(),
+            modified: self.rt.slot_modified.clone(),
+            meta: std::mem::replace(&mut self.rt.meta, meta),
+            breakpoints: std::mem::replace(&mut self.breakpoints, vec![BTreeMap::new(); SLOTS]),
+            file_breakpoints: std::mem::take(&mut self.file_breakpoints),
+        }
+    }
+
+    /// Puts back what [`Machine::isolate`] set aside. Nothing of the
+    /// isolated programs stays that could reach the user's storage: they
+    /// stop, CONT has nothing to continue, DIRECT mode's variables are
+    /// cleared and the sub interpreter is dropped again.
+    pub fn end_isolation(&mut self, kept: SetAside) {
+        self.leave_programs();
+        self.rt.storage = kept.storage;
+        self.rt.slots = kept.slots;
+        self.rt.slot_names = kept.names;
+        self.rt.slot_modified = kept.modified;
+        for changes in &mut self.rt.slot_changes {
+            *changes = changes.wrapping_add(1);
+        }
+        self.rt.prg_lines.forget();
+        self.rt.meta = kept.meta;
+        self.breakpoints = kept.breakpoints;
+        self.file_breakpoints = kept.file_breakpoints;
+    }
+
+    /// Stops the programs of both interpreters and forgets them, for a
+    /// change of storage.
+    fn leave_programs(&mut self) {
+        self.home = Home::Off;
+        if self.vm.is_some() {
+            self.stop();
+        }
+        if self.editing {
+            self.close_editor();
+        }
+        if let Some(sub) = &mut self.sub {
+            sub.end_sub(None);
+            sub.rt.sound.stop_all();
+        }
+        self.sub = None;
+        self.rt.sub_running = false;
+        self.rt.focus = true;
+        self.rt.dimmed = false;
+        (self.rt.focus_busy, self.rt.focus_wish) = (false, None);
+        self.focus_moving = None;
+        self.focus_flash = None;
+        self.forget_stopped();
+        self.stop_reason = None;
+        self.vars.clear();
+        self.last_run = None;
+        self.last_error = None;
+        self.program_error = None;
     }
 
     /// The + button (F5): stops a running program, or jumps to its ON
