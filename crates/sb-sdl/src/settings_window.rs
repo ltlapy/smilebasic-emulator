@@ -348,6 +348,7 @@ const PAGES: &[Page] = &[
                     |s, i| s.editor_tab_step = [1, 2, 4, 8][i],
                 ),
             },
+            #[cfg(not(target_os = "emscripten"))]
             check(
                 "Open the editor in a separate window",
                 "F4 opens the editor in a second window next to the screen instead of \
@@ -356,6 +357,7 @@ const PAGES: &[Page] = &[
                 |s| s.editor_window,
                 |s| s.editor_window ^= true,
             ),
+            #[cfg(not(target_os = "emscripten"))]
             check(
                 "Remember the editor window's position and size",
                 "The separate editor window opens where it was last, at the same \

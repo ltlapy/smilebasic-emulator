@@ -22,6 +22,8 @@ const ROW_HEIGHT: u32 = 24;
 /// The mark before a command: blank, as wide as a check box.
 const NO_MARK: &str = "   ";
 
+// The menus of a page leave some items out.
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Projects,
@@ -302,6 +304,7 @@ const COLORS: &[Item] = &[
 ];
 
 /// View > Window size, an item for each of [`SCALES`].
+#[cfg_attr(target_os = "emscripten", allow(dead_code))]
 const WINDOW_SIZES: [Item; SCALES.len()] = {
     let mut items = [LINE; SCALES.len()];
     let mut i = 0;
@@ -320,9 +323,13 @@ const MENUS: &[Menu] = &[
             keyed("Save slot...", "Ctrl+S", Action::SaveSlot),
             keyed("Load into slot...", "Ctrl+L", Action::LoadSlot),
             LINE,
+            // A page has no folder to show and nothing to quit to.
+            #[cfg(not(target_os = "emscripten"))]
             item("Open projects folder", Action::OpenFolder),
             item("Settings...", Action::Settings),
+            #[cfg(not(target_os = "emscripten"))]
             LINE,
+            #[cfg(not(target_os = "emscripten"))]
             item("Quit", Action::Quit),
         ],
     },
@@ -364,6 +371,8 @@ const MENUS: &[Menu] = &[
                 ],
             ),
             keyed("Split display", "Ctrl+/", Action::Split),
+            // A page is one canvas, so one window.
+            #[cfg(not(target_os = "emscripten"))]
             item("Editor in a separate window", Action::ToggleEditorWindow),
             LINE,
             keyed("Wrap lines", "Ctrl+W", Action::ToggleWrap),
@@ -400,7 +409,10 @@ const MENUS: &[Menu] = &[
                 ],
             ),
             LINE,
+            // The browser's window sets the size.
+            #[cfg(not(target_os = "emscripten"))]
             sub("Window size", &WINDOW_SIZES),
+            #[cfg(not(target_os = "emscripten"))]
             item("Keep 16:9 when resizing", Action::ToggleKeepShape),
             keyed("Fullscreen", "Ctrl+Shift+F11", Action::ToggleFullscreen),
             item("Wait for vsync", Action::ToggleVsync),

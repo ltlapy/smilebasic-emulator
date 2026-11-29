@@ -1020,8 +1020,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             }
         }
         // The editor shows in its own window while it is open, if that
-        // setting is on.
-        machine.set_detached(machine.rt.settings.editor_window);
+        // setting is on. A page is one canvas, and SDL gives a second
+        // window the same one; settings loaded from a desktop may ask.
+        let one_window = cfg!(target_os = "emscripten");
+        machine.set_detached(machine.rt.settings.editor_window && !one_window);
         let apart = machine.is_detached() && machine.is_editing();
         if apart && editor_gfx.get().is_none() {
             let settings = &machine.rt.settings;
