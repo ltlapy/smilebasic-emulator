@@ -11,6 +11,7 @@ use sdl3::video::Window;
 
 use crate::debug_panel::sprites::Outline;
 use crate::debug_panel::{self, DebugPanel, View};
+use crate::debugger::Choice;
 use crate::keyhint::KeyHint;
 use crate::menu::{Context, MenuBar};
 use crate::placement::BorderPlace;
@@ -19,7 +20,7 @@ use crate::program_dialog::ProgramView;
 use crate::slow_hint::SlowHint;
 use crate::toast::Toasts;
 use crate::ui::{self, Rect};
-use crate::{Choice, FileDialog, Screens, Side, SidePanel, corner};
+use crate::{FileDialog, Screens, Side, SidePanel, corner};
 
 /// The debugger's panel as an iteration shows it: where it is, what it
 /// shows, and the size of the screens in it, if it shows them.

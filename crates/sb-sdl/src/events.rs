@@ -21,6 +21,9 @@ use sdl3::video::Window;
 
 use crate::colors::ColorWindow;
 use crate::debug_panel::{DebugPanel, Hit, Typed};
+use crate::debugger::{
+    Choice, Debugger, choose, condition_dialog, debug_action, debug_view, set_value,
+};
 use crate::dialog::{Answer, Dialog};
 use crate::file_dialogs::FilePicker;
 use crate::home::{self, Lead, run_from_list, simple_ui_leave};
@@ -36,11 +39,11 @@ use crate::toast::Toasts;
 use crate::web::{self, Pick};
 use crate::window::{self, KeepShape};
 use crate::{
-    Asking, Choice, Debugger, FileDialog, Screens, Side, SidePanel, about_lines, choose,
-    choose_extra_font, choose_sound_font, colors, condition_dialog, copy_selection, debug_action,
-    debug_view, file_dialogs, help, index, load_edited, main_room, next_editor_size,
-    open_file_dialog, open_folder, open_index, paste, save_edited, set_value, set_window_scale,
-    settings_window, shape_free, shortcuts, side_outcome, toggle_fullscreen, use_instruments,
+    Asking, FileDialog, Screens, Side, SidePanel, about_lines, choose_extra_font,
+    choose_sound_font, colors, copy_selection, file_dialogs, help, index, load_edited, main_room,
+    next_editor_size, open_file_dialog, open_folder, open_index, paste, save_edited,
+    set_window_scale, settings_window, shape_free, shortcuts, side_outcome, toggle_fullscreen,
+    use_instruments,
 };
 
 /// The loop's next step once a screen has taken an event.
