@@ -909,7 +909,14 @@ effects (a DEF that prints, `RND`, `INKEY$`, `BEEP`):
   shows it: `SPOFS` during an `"XY"` animation, `SPCOLOR` during `"C"`, `SPCHR`
   during `"UV"` or `"I"`, `SPROT` during `"R"`, `SPSCALE` during `"S"` and
   `SPOFS` during `"Z"`.
-- Spaces after an animation target's name are ignored (`"S "`).
+- An animation target's name is only its first letter, or its first two for
+  `XY` and `UV`, in either case. After the name, a `+` anywhere makes the
+  animation relative and a `.` anywhere deletes the sprite at the end; repeats
+  change nothing and every other character is ignored. So `"C,"` is `"C"`,
+  `"S "` is `"S"`, `"XYZ"` is `"XY"` and `"XY++"` is `"XY+"`. A name that starts
+  with a space, an empty string, `"X"` and `"U"` are no target. A numeric target
+  uses only its low five bits (32 is XY); a negative one is
+  `Animation type mismatch`. `TANIM` ignores the `.`.
 - `TCHK` reports nothing for `"I"` and `"UV"`, which text screens ignore.
 - `SPCHK` and `TCHK` give 0 while the animations are stopped.
 

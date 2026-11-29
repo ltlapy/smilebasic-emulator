@@ -28,15 +28,16 @@ pub enum Target {
     I,
 }
 
-const NAMES: [(&str, Target); TARGETS] = [
-    ("XY", Target::Xy),
-    ("Z", Target::Z),
-    ("R", Target::R),
-    ("S", Target::S),
-    ("C", Target::C),
-    ("V", Target::V),
-    ("UV", Target::Uv),
-    ("I", Target::I),
+/// The targets by number, as a numeric target argument gives them.
+const BY_NUMBER: [Target; TARGETS] = [
+    Target::Xy,
+    Target::Z,
+    Target::R,
+    Target::S,
+    Target::C,
+    Target::V,
+    Target::Uv,
+    Target::I,
 ];
 
 impl Target {
@@ -63,59 +64,65 @@ pub struct Mode {
 }
 
 /// The bits of a numeric target argument: the target's index in
-/// [`NAMES`], then "relative" and "delete at the end".
+/// [`BY_NUMBER`], then "relative" and "delete at the end". Higher bits are
+/// ignored.
 const TARGET_BITS: i32 = 7;
 const RELATIVE_BIT: i32 = 8;
 const DELETE_BIT: i32 = 16;
 
-fn bad_target(detail: String) -> Error {
-    Error::with_detail(ErrorKind::OutOfRange, detail)
+/// A target name as SmileBASIC 4 reads it: the name is the string's first
+/// letter, or its first two for XY and UV, in either case. After the name
+/// only `+` and `.` count, anywhere and any number of times; everything
+/// else is ignored, so `"C,"` is C and `"XYZ"` is XY.
+fn parse_name(text: &[u16]) -> Option<Mode> {
+    let letter = |i: usize| {
+        text.get(i)
+            .and_then(|&c| u8::try_from(c).ok())
+            .map(|c| c.to_ascii_uppercase())
+    };
+    let (target, len) = match (letter(0)?, letter(1)) {
+        (b'X', Some(b'Y')) => (Target::Xy, 2),
+        (b'U', Some(b'V')) => (Target::Uv, 2),
+        (b'Z', _) => (Target::Z, 1),
+        (b'R', _) => (Target::R, 1),
+        (b'S', _) => (Target::S, 1),
+        (b'C', _) => (Target::C, 1),
+        (b'V', _) => (Target::V, 1),
+        (b'I', _) => (Target::I, 1),
+        _ => return None,
+    };
+    let flags = &text[len..];
+    Some(Mode {
+        target,
+        relative: flags.contains(&u16::from(b'+')),
+        delete: flags.contains(&u16::from(b'.')),
+    })
 }
 
-/// A name that is not a target, such as `"X"`.
-// UNVERIFIED: that a known name with flags it does not take (`"XY++"`)
-// is refused the same way.
-fn bad_name(detail: String) -> Error {
+/// A string that names no target, or a negative number.
+fn bad_target(detail: String) -> Error {
     Error::with_detail(ErrorKind::AnimationTypeMismatch, detail)
 }
 
 impl Mode {
     pub fn parse(v: &Value) -> Result<Mode> {
-        checking(v, || {
-            match v {
-                Value::Str(s) => {
-                    // Spaces after the name are ignored (`"S "`).
-                    let text = String::from_utf16_lossy(&s.borrow()).to_ascii_uppercase();
-                    let text = text.trim_end_matches(' ');
-                    let name = text.trim_end_matches(['+', '.']);
-                    let flags = &text[name.len()..];
-                    let target = NAMES
-                        .iter()
-                        .find(|(n, _)| *n == name)
-                        .map(|&(_, t)| t)
-                        .filter(|_| {
-                            flags.matches('+').count() <= 1 && flags.matches('.').count() <= 1
-                        })
-                        .ok_or_else(|| bad_name(format!("animation target \"{text}\"")))?;
-                    Ok(Mode {
-                        target,
-                        relative: flags.contains('+'),
-                        delete: flags.contains('.'),
-                    })
-                }
-                Value::Array(_) => Err(ErrorKind::AnimationTypeMismatch.into()),
-                v => {
-                    let n = v.to_int()?;
-                    if !(0..32).contains(&n) {
-                        return Err(bad_target(format!("animation target {n}")));
-                    }
-                    Ok(Mode {
-                        target: NAMES[(n & TARGET_BITS) as usize].1,
-                        relative: n & RELATIVE_BIT != 0,
-                        delete: n & DELETE_BIT != 0,
-                    })
-                }
+        checking(v, || match v {
+            Value::Str(s) => {
+                let text = s.borrow();
+                parse_name(&text).ok_or_else(|| {
+                    let shown = String::from_utf16_lossy(&text);
+                    bad_target(format!("animation target \"{shown}\""))
+                })
             }
+            Value::Array(_) => Err(ErrorKind::AnimationTypeMismatch.into()),
+            v => match v.to_int()? {
+                n if n < 0 => Err(bad_target(format!("animation target {n}"))),
+                n => Ok(Mode {
+                    target: BY_NUMBER[(n & TARGET_BITS) as usize],
+                    relative: n & RELATIVE_BIT != 0,
+                    delete: n & DELETE_BIT != 0,
+                }),
+            },
         })
     }
 }
@@ -379,14 +386,47 @@ mod tests {
     #[test]
     fn parses_targets() {
         let s = |t: &str| Value::Str(sb_core::value::new_str(t.encode_utf16().collect()));
-        let m = Mode::parse(&s("xy+.")).unwrap();
-        assert_eq!((m.target, m.relative, m.delete), (Target::Xy, true, true));
-        let m = Mode::parse(&Value::Int(6 + 16)).unwrap();
-        assert_eq!((m.target, m.relative, m.delete), (Target::Uv, false, true));
-        assert!(Mode::parse(&s("XY++")).is_err());
-        assert!(Mode::parse(&s("XY..")).is_err());
-        assert!(Mode::parse(&s("Q")).is_err());
-        assert!(Mode::parse(&Value::Int(32)).is_err());
+        let parsed = |v: Value| {
+            let m = Mode::parse(&v).unwrap();
+            (m.target, m.relative, m.delete)
+        };
+        let refused = |v: Value| Mode::parse(&v).unwrap_err().kind;
+        use Target::*;
+        for (name, target) in [
+            ("XY", Xy),
+            ("Z", Z),
+            ("R", R),
+            ("S", S),
+            ("C", C),
+            ("V", V),
+            ("UV", Uv),
+            ("I", I),
+        ] {
+            assert_eq!(parsed(s(name)), (target, false, false), "{name}");
+        }
+        assert_eq!(parsed(s("xy+.")), (Xy, true, true));
+        assert_eq!(parsed(s("xY")), (Xy, false, false));
+        assert_eq!(parsed(s("uV+")), (Uv, true, false));
+        // Only the first letters name the target; the rest only adds flags.
+        assert_eq!(parsed(s("C,")), (C, false, false));
+        assert_eq!(parsed(s("S ")), (S, false, false));
+        assert_eq!(parsed(s("XYZ")), (Xy, false, false));
+        assert_eq!(parsed(s("Color")), (C, false, false));
+        assert_eq!(parsed(s("XY++")), (Xy, true, false));
+        assert_eq!(parsed(s("XY..")), (Xy, false, true));
+        assert_eq!(parsed(s("R.+")), (R, true, true));
+        assert_eq!(parsed(s("Z ,+ x .")), (Z, true, true));
+        assert_eq!(parsed(s("UVX+")), (Uv, true, false));
+        for bad in ["", "Q", "X", "U", "X+", " XY", "+XY", "ＸＹ", "\u{e9}"] {
+            assert_eq!(refused(s(bad)), ErrorKind::AnimationTypeMismatch, "{bad:?}");
+        }
+        assert_eq!(parsed(Value::Int(6 + 16)), (Uv, false, true));
+        assert_eq!(parsed(Value::Int(4 + 8)), (C, true, false));
+        assert_eq!(parsed(Value::Real(2.9)), (R, false, false));
+        // Bits past 16 are ignored: 32 is XY, 100 is C.
+        assert_eq!(parsed(Value::Int(32)), (Xy, false, false));
+        assert_eq!(parsed(Value::Int(100)), (C, false, false));
+        assert_eq!(refused(Value::Int(-1)), ErrorKind::AnimationTypeMismatch);
     }
 
     #[test]

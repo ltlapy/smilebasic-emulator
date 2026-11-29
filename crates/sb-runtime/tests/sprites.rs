@@ -451,6 +451,15 @@ fn animations_from_data_can_clear_the_sprite() {
 }
 
 #[test]
+fn animation_targets_ignore_what_follows_the_name() {
+    let (_, out) = run("SPSET 0,0\n\
+         SPANIM 0,\"C,\",4,RGB(255,255,255,255),-30,RGB(0,255,255,255)\n\
+         SPANIM 0,\"XY++\",1,10,20\n\
+         VSYNC 1:?SPCHK(0)");
+    assert_eq!(out, "17");
+}
+
+#[test]
 fn animation_definitions_stop_and_start() {
     let (_, out) = run("ANIMDEF 3,\"Z\",1,1,1,2,0\n\
          SPSET 0,0:VSYNC 1:SPANIM 0,3\n\
