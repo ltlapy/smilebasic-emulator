@@ -147,14 +147,17 @@ of an entry, so that a statement of two operators becomes a chain rather
 than two stack entries (`X#=X#+U#*T#`). Every form is the same program;
 `tests/fused.rs` checks this for both weights.
 
-Next, by the interpreted work they would free in the census below: host
-commands and DEF calls in loops (stage 5), then the stack forms of
-array elements, `&&` and `||`, and builtins, which so far share their
-loops with host commands. The array entries that work on the stack
-(`Index1`, `Index2`, `Index1Vars`, `Index1Nested`, `StoreIndex1/2`,
-`StoreIndex1Vars`, `StoreIndex1Nested`), the pure builtins that are
-entries of their own (`FastOp::Builtin`) and elements of three or four
-indexes stay with the interpreter.
+Since stage 5 ([Regions that continue after calls](#regions-that-continue-after-calls))
+the entries that work on numbers on the stack are compiled too: `Push`,
+`Push2`, `Store`, `Swap`, `Reverse`, `JumpIfFalse`, `JumpIfTrue`,
+`Unary`, `Truthy`, `Binary`, `Swapped`, `SwappedStore`, `Vars`, `Under`,
+`UnderStore`, `Index1Vars`, `Index1Nested`, `StoreIndex1Vars`,
+`StoreIndex1Nested`, the pure `Builtin`, and a chain's last pushes. A
+loop of `&&` and `||` runs natively to its end. The entries that take
+an array from the stack (`Index1`, `Index2`, `StoreIndex1`,
+`StoreIndex2`), `Str`, `CallIdx`, `On` and elements of three or four
+indexes stay with the interpreter, as do the calls, which native code
+leaves for.
 
 ### Entering and leaving
 
@@ -166,6 +169,10 @@ pub struct Ctx {
     pub left: u64,            // in and out: the budget
     pub out: Number,          // a helper's result: a tag and payload bits
     pub views: *mut View,     // the views of the arrays the call uses
+    pub entry: u32,           // in: the entry point to start at
+    pub depth: u32,           // in and out: the stack values in `stack`
+    pub stack: [Number; 16],  // the stack values, from the bottom
+    pub fills: u32,           // out: the views native code filled
 }
 extern "C" fn(*mut Ctx) -> u32 // EXIT or FAIL
 ```
@@ -333,7 +340,7 @@ constant offsets.
 | Each helper call passes the arguments its helper takes | `jit.rs` names only the helpers of `jit::helpers`, and builds each call's arguments with the helper's own function (`pure_call`, and the viewer's call in `sb-jit`); the element and builtin tests run every helper through native code |
 | An element access stays within its array | `sb-jit`'s `element()`, the only address computation for elements, compares the flat index with the view's length for the width it uses (`ints` for 4 bytes, `reals` for 8) and branches away unless it is below; two indexes are also compared with `rows` and `cols`. Tests: the element tests on 13 bases, arrays of one element among them, over 29 values as indexes; `sb-jit`'s `elements_go_through_views` |
 | A view describes memory that is valid for the whole call | `helpers::describe` takes the pointer and the length from the same `Vec` of an integer or real array, and gives the empty view to anything else. Within a call no array can be resized, replaced or dropped: no entry with a native form calls anything that changes an array (PUSH, POP, RESIZE, FILL, SORT, COPY, ARYOP, LOADV and the other commands are calls, which end a region), a write over a place that holds a string or an array fails, a move takes only numbers, a helper's result is stored only as a number, and the helpers native code calls (the viewer, the pure builtins) change no array. So a place names the same array, or no array, for the whole call. Tests: `views_last_one_call` (PUSH, a base that changes kind, length or to a number, a DEF's local array, all between calls), `writes_over_arrays_drop_them` |
-| Views are as many as the code uses, and empty when a call starts | `Native::enter` gets them from `empty_views`, which refuses a buffer shorter than `Code::views` or borrowed already and sets every view to `View::EMPTY` before each call; `sb-jit` refuses a region of more than 64 arrays. Tests: `views_are_checked_and_emptied_before_each_call`, `elements_need_a_viewer_and_few_arrays` |
+| Views are as many as the code uses, and empty or just filled when a call starts | `Native::enter` gets them from `empty_views`, which refuses a buffer shorter than `Code::views` or borrowed already and sets every view to `View::EMPTY` unless none may have been filled since they last were: native code adds to `Ctx::fills` before it touches a view, and `enter` marks the views used after a call that counted a fill, failed, or had one filled before it. `enter` then fills the views its record names, each from `helpers::describe` of the place `Code::view_places` gives for it, read through `Vars` before the tables' pointers are taken; `sb-jit` refuses a region of more than 64 arrays. Tests: `views_are_checked_and_emptied_before_each_call`, `elements_need_a_viewer_and_few_arrays`, `views_last_one_call`, the loops with calls of `tests/fused.rs` |
 | A view is filled at most once per call | native code marks it filled before it calls the viewer and fails on a later miss, whatever the viewer did. Test: `elements_go_through_views` with a viewer that fills nothing |
 | An array borrowed elsewhere is not written behind its borrow | `describe` takes `try_borrow_mut` and gives the empty view when that fails; the interpreter then meets the borrow. Tests: `an_element_of_a_borrowed_array_is_left_to_the_interpreter`, `views_describe_integer_and_real_arrays_only` |
 | Two names of one array see each other's stores | element loads and stores carry neither `readonly` nor `can_move`, and nothing keeps an element in a register across a store. Tests: `a_store_through_one_name_shows_through_the_other`, the last loop of `views_last_one_call` |
@@ -1217,10 +1224,10 @@ plausible, not shown.
 
 ## Regions that continue after calls
 
-Stage 5. A loop that calls a host command (`SPOFS`, `GTRI`) or a builtin
-that is not pure has no region so far, because no native path leads back
-to its head. This section is the design; the code follows it in the order
-given at its end.
+Stage 5. Until it, a loop that calls a host command (`SPOFS`, `GTRI`) or
+a builtin that is not pure had no region, because no native path led
+back to its head. This section is the design, what was built from it and
+what it measured.
 
 ### What was chosen
 
@@ -1230,9 +1237,9 @@ call's entry, the interpreter makes the call with the code it has
 a second way into the same region, a *resume point*. Three parts:
 
 1. **Resume points.** `attach` puts `FastOp::Native` at each entry of a
-   loop that has a native form and follows an entry the interpreter keeps
-   on this list: `Host`, `Call`, and, if the count of step D says so,
-   `CallDef`, `CallArgs` and `Gosub`. The head record of a resume point
+   loop that has a native form and follows a `Host` or `Call` entry
+   (and at some statements:
+   [Resume points at statements](#resume-points-at-statements)). The head record of a resume point
    names its loop's head. `Native::enter` runs the loop's code from there
    if the loop has code, and the replaced entry otherwise. A region's
    function starts with a jump table over its entry points, indexed by
@@ -1292,23 +1299,12 @@ rejected for three reasons.
   `run_fast` and `settle` handle them, and rule 2 would need each
   reproduced from a native frame.
 
-The price is one return and one entry per call. Measured on x86-64 on
-this branch (a DEF whose loop runs 1, 2 and 4 iterations per call, the
-`jit` build against the same build with `SB_JIT=0`): entering and
-leaving a region costs about 245 instructions more than interpreting
-its first pass, against 80 per native iteration and 254 per interpreted
-one. A helper call is about 95
-([Array elements through helpers](#array-elements-through-helpers)), so
-the helper design would save about 150 instructions per call, before
-any work on `enter` (the 245 has not been taken apart; an entry with no
-views to empty and no countdown should cost less). For scale, in the
-same build one `SPOFS 0,X#[K],Y#[K]` in a loop costs 1,153 instructions
-an iteration, of which the command itself is about 650 and the
-interpreter's work on its arguments about 500; `R=BUTTON(0)` costs 632.
-Native arguments (an estimate: 60) plus the return and entry (245)
-bring the 1,153 to about 955, 17% less; with an entry of 100, to 810.
-The host command's own instructions stay, so a loop of host commands
-gains tens of percent of its program time, not a factor.
+The price is one return and one entry per call, which
+[What a call costs](#what-a-call-costs) counts: about 350 instructions
+where a helper call is about 95. The host command's own instructions
+stay in either design (`SPOFS K,X#[K],Y#[K]` runs about 700 in
+`host_call` and the host), so a loop of host commands gains tens of
+percent of its program time, not a factor.
 
 Splitting a loop into one region per stretch between calls was the
 third candidate. It is the same design with more functions, more
@@ -1371,59 +1367,157 @@ rows of the [invariants](#memory-safety):
 | Stack values stay inside `Ctx::stack` | `sb-jit` refuses a region that names `Stack(16)` or more, or an entry or exit with a depth above 16; offsets are constants. Test: a region at the cap and one past it |
 | What `enter` pushes is what native code wrote | native code writes `depth` and that many numbers before each return; `enter` reads at most 16, and only tags of integers and reals become values (any other tag is a bug in the code generator, not something a program can cause, and ends the program with `Internal Error` before a push) |
 | The VM's stack is as deep as a resume point expects | `enter` compares the stack above the running frame's base with the entry point's depth and takes only numbers; otherwise the replaced entry runs. Test: a resume point reached with a string result, and one reached by a `GOTO` from a deeper statement |
-| A view does not outlive a call the interpreter makes | unchanged: the call runs between two calls of native code, and `empty_views` runs before each. Tests: `views_last_one_call` extended with loops in which a builtin (PUSH, COPY, a base assigned again) or a host command that is given the array changes it between a native read and a native write of one iteration |
+| A view does not outlive a call the interpreter makes | the call runs between two calls of native code, and each starts with its views empty or filled from the places as they are then (the row on views above). Tests: `views_last_one_call` extended with loops in which a builtin (PUSH, COPY, a base assigned again) or a host command that is given the array changes it between a native read and a native write of one iteration |
 
 `sb-jit` still knows nothing of SmileBASIC: it gets entries with a
 depth, steps on `Stack(i)` operands and a list of entry points.
 
-### Caps and cost where it does not apply
+### Resume points at statements
 
+A call is not all that the interpreter keeps. A string pushed
+(`FastOp::Str`), an array on the stack (`INC M%[J]`, `Index1`), PRINT
+and every `Slow` entry have no native form, and nothing says how they
+leave the stack. But at the start of a statement, and at a jump to one
+or to the head (a NEXT's or a WEND's jump back, an ELSE's jump over),
+the stack is as deep as at the loop's head: `jit::level`. So when the
+walk from the head has nothing left to follow, it goes on from the next
+such entry it has not reached, which becomes a resume point of depth 0.
+`enter` still compares the VM's stack with that depth.
+
+Only a loop that does not come back to its head natively gets these. In
+one that does (calls in a rare branch), they pulled the code behind them
+into the region, which doubled its size and ran VINT's and GARRAY's
+loops 7 to 8% slower; such a loop resumes after calls only.
+
+### What a call costs
+
+Counted exactly: qemu-x86_64's log of executed blocks, summed by
+function, as the difference of two runs of a loop program. One
+iteration of three scalar statements and `R=RND(8)`, a host command:
+
+| Where | Instructions |
+|---|---|
+| native code, with its return and start | 411 |
+| `Native::enter` | 276 |
+| the stack value handed over and taken again | 67 |
+| `run_fast`, with `run_fused`'s start and end | 178 |
+| `host_call` and the command | 330 |
+
+Against the same statements without the call (329 natively), the call
+adds about 350 beyond what the interpreter spends on it. `enter` is
+long, not slow in one place: about fifty short blocks (records, the
+depth, the `RefCell` of its scratch space, the tables, the `Ctx`, the
+counts). Taking the values with `pop`, pushing in a loop of its own and
+judging a region only every 64th call took out about 70.
+
+Views cost more. A region that left for a call filled each view again
+at its first use, a helper call of about 95 instructions and the
+filling. Now a record remembers which views calls from it filled, and
+`enter` fills those before the next call from the same
+`helpers::describe`: about 80 a view. `Code::run` takes a view that is
+empty or filled so. Native code counts a fill in `Ctx::fills` before it
+touches a view, so `enter` writes the views empty only after a call
+that counted one, and the `Ctx` is kept between calls with them.
+
+Loops, instructions per iteration on x86-64:
+
+| Loop body | Default | `jit`, `SB_JIT=0` | `jit` |
+|---|---|---|---|
+| four statements on four real arrays | 1,790 | 1,908 | 661 |
+| the same and `SPOFS K,X#[K],Y#[K]` | 2,634 | 2,789 | 2,131 |
+| `SPOFS K,X#[K],Y#[K]` alone | 1,010 | 1,061 | 1,073 |
+
+The second is 19% under the default build. Without any cost for the
+call it would be about 1,510.
+
+### What a region is worth
+
+Native code that is entered often for little loses. Three rules keep
+such regions out, all on estimates in machine instructions
+(`jit.rs`: `ENTER_COST` 350, `FILL_COST` 175, `PREFILL_COST` 80,
+`ENTRY_SAVES` 30, `UNIT_SAVES` 8, `COMPILE_COST` 1,000,000 per entry):
+
+- **At `attach`.** A loop that comes back to its head only through
+  resume points is entered at least twice per iteration. It gets
+  records only if its entries, each run once, save at least two calls'
+  cost. TPERF's VDEF loops (a NEXT and a DEF call) are left alone.
+- **When to compile.** A loop is compiled when its head has run often
+  enough for the interpreter to have spent about the cost of compiling
+  it more than native code would have: entries times `COMPILE_COST`,
+  divided by what the entries save in one pass, and at least 200 runs.
+  A loop of 64 entries that ran five times a frame was compiled after
+  200 runs, for 21 ms, to save what 5,000 frames would pay back; it now
+  waits for about 18,000 runs. VINT's loop still compiles in its first
+  frame; GAME's face loops about 20 frames later than before.
+- **While it runs.** Each call adds what it ran, times the region's
+  saving per instruction of the program, less the call's cost and its
+  views'. A region whose sum is negative, looked at every 64 calls, is
+  given up, like one that keeps failing. GAME's GTRI loop (56
+  instructions of the program per call, with six views) goes this way;
+  SPMOVE's (69, with four) stays.
+
+A record has a `live` flag, which `run_fused` tests before it calls
+`enter`: a resume point is live while its loop has code that is not
+given up, a head until its loop fails to compile or is given up. A
+record that is not live costs that test and the run of the entry it
+replaced.
+
+The estimates are from two loops on one machine. They decide only
+time, never results (rule 2), and tests turn them off
+(`jit::set_earning`, `jit::set_hot_after`) so that every loop that can
+have a region is compared three ways.
+
+### Numbers
+
+x86-64, whole frames with the screen composed, millions of
+instructions per frame over frames 120 to 160 of each scene alone. The
+checksums of all four builds are equal.
+
+| Scene | Default | `jit`, `SB_JIT=0` | Stage 3 | Stage 5 |
+|---|---|---|---|---|
+| SPMOVE | 77.622 | 78.056 | 77.851 | 76.876 |
+| GLINE | 20.079 | 20.518 | 20.311 | 19.288 |
+| GAME | 34.253 | 34.531 | 32.447 | 32.582 |
+
+Over frames 3 to 83, VINT (1.905), VARRAY (2.252), GARRAY (9.397) and
+VREAL (3.252) are within 0.04 to 0.13 of stage 3, later by the wait
+before compiling.
+
+SPMOVE's program is about 8.6 of its 77.6 million (the rest draws the
+sprites), so its gain of 0.75 is 9% of the program against the default
+build and 14% against the `jit` build's own interpreter. GLINE gains
+3.9% of the frame. GAME keeps stage 3's regions and gains nothing from
+this stage: its loops of GTRI and SPOFS are given up.
+
+Not measured yet: aarch64, the device, and the games of the census.
+
+### Limits
+
+- A call costs about 350 instructions and a view 80. Less needs another
+  structure (the helper call, with its longer argument), not more
+  trimming of `enter`.
+- `INC M%[J]` and `DEC` push their array, so native code leaves before
+  them; `A=POP(M%)`, a string argument and PRINT likewise. The loop
+  resumes at the next statement if that pays.
+- The `jit` build's interpreter runs more instructions than the
+  default build's where native code does not apply: with `SB_JIT=0`,
+  0.6% of SPMOVE's frame and 6.0% of VDEF's. Stage 5 added to it: VDEF
+  with native code on ran 2.9% over the default build at stage 3 and
+  runs 5.2% over it now, with the `live` test and a larger `Native` arm
+  in `run_fused`. This is the next thing to take apart.
+- A region is at most 64 entries. A loop with calls spends them faster,
+  since its arguments are entries of their own.
 - A resume point is a head record: the 1,024 records per program cover
-  both, and a loop past the cap keeps fewer resume points and so leaves
-  native code until its head comes round.
-- Resume points are placed only in loops that `closes` accepts. Its rule
-  becomes: the loop comes back to its head through entries with native
-  forms and calls that have a resume point.
-- Until its loop is compiled, and after its region is given up, a
-  resume point costs a call of `enter` that returns the replaced entry
-  (an estimate: 20 instructions per pass, to be measured in the three
-  builds). With `SB_JIT=0` no record is placed, so that build does not
-  move, and a default build has none of this code (rule 4).
-- A region that leaves before a `Push` of a string each iteration is not
-  failing, so it is not given up; it pays an entry per iteration. If a
-  count shows loops that lose by this, a region gets a second counter.
+  both.
+- `DEF` calls, GOSUB and ON GOSUB end native code as before. A loop
+  resumes at the statement after one, by the rule above, when that
+  pays; nothing was done for them beyond that.
 
-### Order of work
+### What is left
 
-Each step is one or a few commits with its tests first (rule 11), and
-passes the three builds.
-
-1. `sb-jit`: `Operand::Stack`/`Dest::Stack`, the depth of entries and
-   exits, `Ctx::stack` and `Ctx::depth` written at every return. Unit
-   tests in `codegen.rs` on hand-made regions.
-2. `sb-core`: native forms of the stack entries, with `enter` pushing
-   what a return hands over. The operator tests of `jit.rs` run each
-   stack form on the 29 values; `jit_native.rs` gains `&&`, `||`,
-   `INC M%[J]` and expression statements that used the stack;
-   `jit_random.rs` and `fuse_random.rs` generate them. No resume point
-   yet: this step alone lets a loop run natively up to its call.
-3. `sb-jit`: entry points. `sb-core`: resume points after `Host` and
-   `Call`, the depth test in `enter`, the new rule of `closes`. Tests
-   first: the test host's commands (`PUT`, `GET`, `PAIR`, `HOLD`, `BAD`,
-   `NOTE$`) inside loops in the differential tests at every slice size,
-   a command that raises an error on the n-th iteration, one that
-   waits, and the view tests above; the fuzzer's programs get host
-   calls and array-changing builtins in loops.
-4. The census again; `CallDef`, `CallArgs`, `Gosub` as further kinds
-   with a resume point only if they free a clear share.
-5. Measurements as in [Rules](#speed), `enter` taken apart if the
-   return and entry dominate, the documents, a device kit.
-
-Stop and report instead of bending a rule if: the depth of entries is
-not fixed by their kinds in some construct the compiler emits; a
-status of a call can reach native code without passing `run_code`'s
-tests; or the three-way tests disagree in a way the design does not
-explain.
+The census of the ten games with this stage, to see which loops it
+reaches; aarch64 under qemu and the device; the long random batch and
+AddressSanitizer on the final code; a device kit.
 
 ## Rules for work on native code
 
@@ -1553,8 +1647,10 @@ about 10% counts only where the instruction counts move with it.
    DEF calls, GOSUB and ON GOSUB through the same resume points only if
    a census shows they free a clear share: a DEF call is about 300
    aarch64 instructions of frame work that stays with the interpreter.
-   Expected (an estimate): 15 to 25% of the program time of a loop of
-   host commands, since the commands' own work stays.
+   Measured on x86-64: a loop of four array statements and SPOFS runs
+   19% fewer instructions, SPMOVE's program about 9%, GLINE's frame
+   3.9%; GAME gains nothing more. The commands' own work stays, and a
+   call costs about 350 instructions.
 
 Sensible places to stop: after stage 2, if programs people run are not
 the integer and real loops it covers (its gain on GAME is nil); after stage
