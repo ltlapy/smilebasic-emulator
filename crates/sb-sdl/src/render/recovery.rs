@@ -5,8 +5,8 @@
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
+use sb_runtime::SLOTS;
 use sb_runtime::machine::Machine;
-use sb_runtime::runtime::SLOTS;
 use sb_runtime::storage::{FileKind, Storage};
 use sdl3::render::{Canvas, TextureCreator};
 use sdl3::video::{Window, WindowContext};

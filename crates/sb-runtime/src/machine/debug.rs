@@ -12,11 +12,12 @@ use sb_core::watch::Watch;
 
 use super::{Halt, Home, Machine, Resume, StopReason};
 
+use crate::SLOTS;
 use crate::commands::prg::SlotEdit;
 use crate::editor::Marks;
 use crate::graphics::framebuffer::Framebuffer;
 use crate::graphics::text::CONSOLE;
-use crate::runtime::{SLOTS, Stopped};
+use crate::runtime::Stopped;
 
 impl Machine {
     /// Stops, naming `line` rather than the one about to run.

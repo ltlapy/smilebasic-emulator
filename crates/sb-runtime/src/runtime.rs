@@ -15,6 +15,7 @@ use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::host::{Exec, Host};
 use sb_core::value::{Value, new_str};
 
+use crate::SLOTS;
 use crate::args::{give, many, no_form, one, opt_int, screen_id, slot_arg, with_screen};
 use crate::commands::system::System;
 use crate::editor::complete::{self, Completion, Library, Options};
@@ -215,9 +216,6 @@ enum Sight {
     /// Anything.
     Seen,
 }
-
-/// Program slots PRG0 to PRG5.
-pub const SLOTS: usize = 6;
 
 /// Work for the [`crate::machine::Machine`] around the runtime, requested
 /// by DIRECT mode commands.

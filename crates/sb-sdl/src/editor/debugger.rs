@@ -2,8 +2,8 @@
 //! panel shows of the stopped program, and the right-click menus on the
 //! editor and the panel. The panel itself is [`crate::editor::debug_panel`].
 
+use sb_runtime::SLOTS;
 use sb_runtime::machine::{Machine, StopReason};
-use sb_runtime::runtime::SLOTS;
 use sdl3::clipboard::ClipboardUtil;
 use sdl3::keyboard::Keycode;
 

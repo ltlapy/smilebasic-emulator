@@ -16,6 +16,7 @@ use sb_core::value::Value;
 use sb_core::vm::{Status, Step, Vm};
 use sb_core::watch::Watch;
 
+use crate::SLOTS;
 use crate::editor::complete::Options;
 use crate::editor::{Area, Editor};
 use crate::graphics::framebuffer::Framebuffer;
@@ -23,7 +24,7 @@ use crate::graphics::raster::SceneBackend;
 use crate::graphics::screen::ScreenMode;
 use crate::graphics::text::CONSOLE;
 use crate::keys;
-use crate::runtime::{Request, Runtime, SLOTS, Stopped};
+use crate::runtime::{Request, Runtime, Stopped};
 use crate::storage::{self, Storage};
 use crate::sub::Linked;
 use debug::{follow, give_breakpoints};

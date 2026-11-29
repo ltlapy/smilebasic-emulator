@@ -19,6 +19,7 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use crate::SLOTS;
 use crate::editor::complete::{Completion, Item, Library, Options};
 use crate::editor::palette::Palette;
 use crate::editor::syntax::{definition, is_ident_char};
@@ -28,7 +29,6 @@ use crate::font::{Font, FontSize};
 use crate::graphics::framebuffer::Framebuffer;
 use crate::graphics::text::TextScreen;
 use crate::keys;
-use crate::runtime::SLOTS;
 use draw::Over;
 
 /// The cursor keys that Shift turns into selecting, as [`select_key`]

@@ -1,8 +1,8 @@
 //! The chooser of the slot to load the selected file into.
 
 use sb_runtime::Framebuffer;
+use sb_runtime::SLOTS;
 use sb_runtime::font::Font;
-use sb_runtime::runtime::SLOTS;
 use sb_runtime::storage::Storage;
 
 use super::{Mode, Open, Outcome, ProjectManager};

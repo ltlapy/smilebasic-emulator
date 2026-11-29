@@ -14,9 +14,10 @@ use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::host::{Exec, Host};
 use sb_core::value::{ArrayRef, Value};
 
+use crate::SLOTS;
 use crate::graphics::PAGES;
 use crate::graphics::sprites::{DEFS, Sprites};
-use crate::runtime::{Runtime, SLOTS, command::COMMANDS, command::Command};
+use crate::runtime::{Runtime, command::COMMANDS, command::Command};
 
 /// The state of the main interpreter, as ENVSTAT returns it to the sub
 /// interpreter.

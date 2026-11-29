@@ -11,9 +11,10 @@ use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use crate::SLOTS;
 use crate::args::{checking, no_form, slot_arg};
 use crate::graphics::text::CONSOLE;
-use crate::runtime::{Runtime, SLOTS, command::Command};
+use crate::runtime::{Runtime, command::Command};
 use crate::storage::confirm::{Ask, Confirm, FileAction, FileConfirm, project_label, switch_lines};
 use crate::storage::names::{
     FileRef, NameError, NamedKind, parse_file_name, parse_listing, parse_read_name,

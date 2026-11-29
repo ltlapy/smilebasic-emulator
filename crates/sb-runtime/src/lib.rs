@@ -23,6 +23,9 @@ pub use commands::system::PerfStats;
 pub use graphics::framebuffer::Framebuffer;
 pub use runtime::Runtime;
 
+/// Program slots PRG0 to PRG5.
+pub const SLOTS: usize = 6;
+
 /// The emulator's version, followed by the commit it was built from when
 /// the build knows it, as in `0.1.0+4e42491`. `SB_COMMIT` at build time
 /// sets the commit, or omits it when empty.

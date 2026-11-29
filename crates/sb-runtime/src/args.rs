@@ -5,8 +5,8 @@
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::Value;
 
+use crate::SLOTS;
 use crate::graphics::text::{CONSOLE, SCREENS};
-use crate::runtime::SLOTS;
 
 pub(crate) fn illegal() -> Error {
     ErrorKind::IllegalFunctionCall.into()

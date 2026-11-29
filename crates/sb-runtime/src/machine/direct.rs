@@ -6,7 +6,7 @@ use sb_core::error::{Error, ErrorKind};
 
 use super::SUBRUN_NAME_UNITS;
 
-use crate::runtime::SLOTS;
+use crate::SLOTS;
 
 /// The target of a LIST typed in DIRECT mode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
