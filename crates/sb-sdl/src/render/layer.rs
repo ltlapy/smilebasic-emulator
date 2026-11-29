@@ -149,7 +149,7 @@ impl<'a> Layer<'a> {
             Some(texture) => texture,
             None => {
                 crate::bench::made();
-                crate::render::gpu::texture_fits(creator.raw(), size.0, size.1)?;
+                crate::render::gpu::limits::texture_fits(creator.raw(), size.0, size.1)?;
                 let mut made =
                     creator.create_texture_streaming(PixelFormat::ARGB8888, size.0, size.1)?;
                 made.set_scale_mode(ScaleMode::Nearest);
@@ -274,7 +274,7 @@ fn enlarge_into<'a>(
         crate::bench::made();
         // On OpenGL ES, SDL 3.4 frees twice when a texture is refused for
         // lack of memory, so GL is asked first.
-        let fits = crate::render::gpu::texture_fits(canvas.raw(), size.0, size.1);
+        let fits = crate::render::gpu::limits::texture_fits(canvas.raw(), size.0, size.1);
         let made = fits.and_then(|()| {
             (creator.create_texture_target(PixelFormat::ARGB8888, size.0, size.1))
                 .map_err(|e| e.to_string())

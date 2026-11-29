@@ -47,13 +47,16 @@
 //! `SDL_GPURenderState`. Elsewhere only that layer is drawn on the CPU and sent. A
 //! direct one, which also filters what is behind it, starts the frame that way.
 
+mod filters;
+pub mod limits;
+
 use std::collections::HashMap;
 use std::mem::ManuallyDrop;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
 use sb_runtime::compose::{Affine, Compose, Placement, page_signs};
-use sb_runtime::filter::{self, BlurKernel, FilterOp, MosaicGrid};
+use sb_runtime::filter::FilterOp;
 use sb_runtime::font::{Font, FontSize};
 use sb_runtime::framebuffer::Framebuffer;
 use sb_runtime::graphics::{COUNT_BITS, Clip, Dirty, GRP_SIZE, Graphics, PAGES};
@@ -71,20 +74,16 @@ use sdl3::sys::blendmode::{
     SDL_BLENDOPERATION_ADD, SDL_BlendMode, SDL_ComposeCustomBlendMode,
 };
 use sdl3::sys::gpu::{
-    SDL_CreateGPUShader, SDL_GPU_SHADERFORMAT_SPIRV, SDL_GPU_SHADERSTAGE_FRAGMENT, SDL_GPUDevice,
-    SDL_GPUShader, SDL_GPUShaderCreateInfo, SDL_GetGPUDeviceProperties, SDL_GetGPUShaderFormats,
-    SDL_PROP_GPU_DEVICE_NAME_STRING, SDL_ReleaseGPUShader,
+    SDL_GetGPUDeviceProperties, SDL_PROP_GPU_DEVICE_NAME_STRING, SDL_ReleaseGPUShader,
 };
 use sdl3::sys::pixels::{SDL_FColor, SDL_PIXELFORMAT_ARGB8888};
 use sdl3::sys::properties::SDL_GetStringProperty;
 use sdl3::sys::rect::{SDL_FPoint, SDL_Rect};
 use sdl3::sys::render::{
-    SDL_CreateGPURenderState, SDL_CreateGPURenderer, SDL_CreateTexture, SDL_DestroyGPURenderState,
-    SDL_DestroyRenderer, SDL_DestroyTexture, SDL_FlushRenderer, SDL_GPURenderState,
-    SDL_GPURenderStateCreateInfo, SDL_GetGPURendererDevice, SDL_GetRendererName, SDL_RenderClear,
+    SDL_CreateGPURenderer, SDL_CreateTexture, SDL_DestroyGPURenderState, SDL_DestroyRenderer,
+    SDL_DestroyTexture, SDL_FlushRenderer, SDL_GetGPURendererDevice, SDL_RenderClear,
     SDL_RenderGeometry, SDL_RenderPresent, SDL_RenderReadPixels, SDL_Renderer,
-    SDL_SetGPURenderState, SDL_SetGPURenderStateFragmentUniforms, SDL_SetRenderClipRect,
-    SDL_SetRenderDrawBlendMode, SDL_SetRenderDrawColor, SDL_SetRenderTarget,
+    SDL_SetRenderClipRect, SDL_SetRenderDrawBlendMode, SDL_SetRenderDrawColor, SDL_SetRenderTarget,
     SDL_SetRenderTextureAddressMode, SDL_SetTextureBlendMode, SDL_SetTextureScaleMode,
     SDL_TEXTURE_ADDRESS_AUTO, SDL_TEXTURE_ADDRESS_CLAMP, SDL_TEXTURE_ADDRESS_WRAP,
     SDL_TEXTUREACCESS_STATIC, SDL_TEXTUREACCESS_TARGET, SDL_Texture, SDL_TextureAccess,
@@ -99,6 +98,8 @@ use sdl3::video::Window;
 
 use crate::render::gpu_golden;
 use crate::render::gpu_project::{Corner, Plane};
+use filters::{ColorFilter, RasterStrips, has_color};
+use limits::{gl_out_of_memory, gles2_can_hold, renderer_is_gles2, renderer_on_gl};
 
 /// Whether the places and texture coordinates of all these vertices are numbers a
 /// driver can take. A false comparison catches NaN too. It checks all of them with
@@ -128,6 +129,7 @@ enum Reason {
 }
 
 const REASONS: usize = 6;
+
 const REASON_NAMES: [&str; REASONS] = [
     "raster filter",
     "inverted cells",
@@ -177,6 +179,7 @@ const WHITE: SDL_FColor = SDL_FColor {
 /// rounding down does on the CPU, regardless of which way a GPU's interpolation
 /// errs.
 const RASTER_BIAS: f64 = 1.0 / 512.0;
+
 /// The most quads a raster filter is drawn with: scales that wrap around the frame
 /// many times on every line are left to the CPU.
 const MOST_RASTER_QUADS: usize = 20000;
@@ -186,11 +189,14 @@ const GRID_TOLERANCE: f64 = 0.25;
 
 /// What the GPU's textures are measured in.
 const PAGE_SIZE: f32 = GRP_SIZE as f32;
+
 /// The most bytes of a page sent in one call on GLES2 where SDL copies
 /// them first, see [`Gpu::page`].
 const GLES2_BAND: i32 = 64 << 10;
+
 /// The cells of the atlas of fallback glyphs, up to the larger font's size.
 const ATLAS_CELL: u32 = 16;
+
 /// The side length of the atlas of characters for inverted cells.
 const INVERTED_SIZE: i32 = 1024;
 
@@ -271,68 +277,6 @@ struct Mismatch {
     y: u32,
     cpu: u32,
     gpu: u32,
-}
-
-/// The color filter's shader, on a GPU device that can take it.
-struct ColorFilter {
-    device: *mut SDL_GPUDevice,
-    shader: *mut SDL_GPUShader,
-    state: *mut SDL_GPURenderState,
-}
-
-/// The color filter's compiled shader; see shaders/README.md.
-static COLOR_FILTER_SPIRV: &[u8] = include_bytes!("../../shaders/color_filter.frag.spv");
-
-impl ColorFilter {
-    /// None when the renderer has no GPU device, or one that refuses the filter.
-    /// The filter then stays on the CPU.
-    fn new(renderer: *mut SDL_Renderer) -> Option<ColorFilter> {
-        // SAFETY: the renderer is valid, and the device belongs to it. The call
-        // copies the shader's code, and what is made here is released in Drop
-        // before the renderer and the device.
-        unsafe {
-            let device = SDL_GetGPURendererDevice(renderer);
-            if device.is_null() {
-                sdl3::sys::error::SDL_ClearError();
-                return None;
-            }
-            if SDL_GetGPUShaderFormats(device) & SDL_GPU_SHADERFORMAT_SPIRV == 0 {
-                return None;
-            }
-            let info = SDL_GPUShaderCreateInfo {
-                code_size: COLOR_FILTER_SPIRV.len(),
-                code: COLOR_FILTER_SPIRV.as_ptr(),
-                entrypoint: c"main".as_ptr(),
-                format: SDL_GPU_SHADERFORMAT_SPIRV,
-                stage: SDL_GPU_SHADERSTAGE_FRAGMENT,
-                num_samplers: 1,
-                num_storage_textures: 0,
-                num_storage_buffers: 0,
-                num_uniform_buffers: 1,
-                ..Default::default()
-            };
-            let shader = SDL_CreateGPUShader(device, &info);
-            if shader.is_null() {
-                eprintln!("SB_GPU: the color filter's shader was refused");
-                return None;
-            }
-            let info = SDL_GPURenderStateCreateInfo {
-                fragment_shader: shader,
-                ..Default::default()
-            };
-            let state = SDL_CreateGPURenderState(renderer, &info);
-            if state.is_null() {
-                SDL_ReleaseGPUShader(device, shader);
-                eprintln!("SB_GPU: the color filter's render state was refused");
-                return None;
-            }
-            Some(ColorFilter {
-                device,
-                shader,
-                state,
-            })
-        }
-    }
 }
 
 /// The character an inverted cell shows, in the size of a font type. For a
@@ -466,6 +410,7 @@ fn fade_color(fade: u32, dimmed: bool) -> SDL_FColor {
 /// tie: more than a GPU's interpolation error, and too little to matter
 /// elsewhere.
 const TIE_BIAS: f64 = 1.0 / 128.0;
+
 /// The distance in pixels that an element that can tie is moved down on the
 /// frame. A pixel with an edge through its center then belongs to the element
 /// if that edge is the bottom one, not the top, as on SmileBASIC 4. It is one
@@ -1906,355 +1851,6 @@ impl Gpu {
         self.compose_layer(self.from_cpu, scene, pass)
     }
 
-    /// Applies a layer's filter on the current target: the frame for a direct
-    /// layer, and the layer target otherwise.
-    fn filter(&mut self, scene: &Scene, pass: &LayerPass) -> Result<(), Reason> {
-        let direct = pass.compose == Compose::Direct;
-        let from = if direct { self.frame } else { self.layer };
-        match pass.filter {
-            // Amount 0 leaves the layer unchanged, not halved.
-            FilterOp::None | FilterOp::Blur(0) => Ok(()),
-            FilterOp::Raster {
-                vertical,
-                repeat,
-                ref rows,
-            } => {
-                let raster = RasterStrips {
-                    rows: &scene.raster_rows[rows.clone()],
-                    vertical,
-                    repeat,
-                    size: self.size,
-                };
-                self.raster(from, &raster);
-                Ok(())
-            }
-            FilterOp::Mosaic(size) => {
-                let (w, h) = self.size;
-                match filter::mosaic_grid(w, h, size, scene.sample) {
-                    Some(grid) => self.mosaic(from, grid),
-                    None => Ok(()),
-                }
-            }
-            // A direct layer is on the frame, which may be opaque.
-            FilterOp::Blur(amount) => {
-                let opaque = direct && scene.opaque_frame;
-                self.blur(from, &filter::blur_kernel(amount), opaque)
-            }
-            FilterOp::Color {
-                hue,
-                saturation,
-                value,
-            } => {
-                self.color_filter(pass, hue, saturation, value);
-                Ok(())
-            }
-        }
-    }
-
-    /// LFILTER's raster deformation: draws the strips onto a clear target,
-    /// which then replaces the texture they read.
-    fn raster(&mut self, from: *mut SDL_Texture, raster: &RasterStrips) {
-        if raster.rows.is_empty() {
-            return;
-        }
-        self.scale_mode(from, SDL_SCALEMODE_NEAREST);
-        self.target(self.spare);
-        self.clear(0);
-        self.batch(Batch {
-            texture: from,
-            blend: SDL_BLENDMODE_NONE,
-            wrap: false,
-        });
-        let mut verts = std::mem::take(&mut self.verts);
-        raster.quads(|to, sample| {
-            let vertex = |x: usize, y: usize| SDL_Vertex {
-                position: SDL_FPoint { x: to[x], y: to[y] },
-                color: WHITE,
-                tex_coord: SDL_FPoint {
-                    x: sample[x],
-                    y: sample[y],
-                },
-            };
-            let (a, b, c, d) = (vertex(0, 1), vertex(2, 1), vertex(2, 3), vertex(0, 3));
-            verts.extend_from_slice(&[a, b, c, a, c, d]);
-        });
-        self.verts = verts;
-        self.flush();
-        let spare = self.spare;
-        self.spare = from;
-        match from == self.frame {
-            true => self.frame = spare,
-            false => self.layer = spare,
-        }
-        self.scale = None;
-        self.target(spare);
-    }
-
-    /// Makes the current target opaque, leaving its colors.
-    fn make_opaque(&mut self) {
-        self.cover(null_mut(), self.set_alpha, WHITE);
-    }
-
-    /// Makes the half-size targets if they are not there yet.
-    fn half_targets(&mut self) -> Result<(), Reason> {
-        if !self.half[1].is_null() {
-            return Ok(());
-        }
-        let (w, h) = (self.size.0 / 2, self.size.1 / 2);
-        for i in 0..2 {
-            if !self.half[i].is_null() {
-                continue;
-            }
-            let texture = self.make_texture(SDL_TEXTUREACCESS_TARGET, w as i32, h as i32);
-            if texture.is_null() {
-                return Err(Reason::Refused);
-            }
-            self.half[i] = texture;
-            // SAFETY: the texture was just made, so it is valid, and the
-            // renderer outlives `self`.
-            let takes = unsafe {
-                SDL_SetTextureScaleMode(texture, SDL_SCALEMODE_NEAREST);
-                SDL_SetTextureBlendMode(texture, self.add_all)
-                    && SDL_SetRenderDrawBlendMode(self.renderer, self.scale_down)
-            };
-            if !takes {
-                return Err(Reason::Refused);
-            }
-        }
-        Ok(())
-    }
-
-    /// Fills a rectangle of the current target, `to` as left, top, right,
-    /// bottom, with a rectangle of a texture, `from` in the same order with
-    /// the texture 1 long in each direction, or with the color alone.
-    fn paint(
-        &mut self,
-        texture: *mut SDL_Texture,
-        blend: SDL_BlendMode,
-        color: SDL_FColor,
-        to: [f32; 4],
-        from: [f32; 4],
-    ) {
-        self.batch(Batch {
-            texture,
-            blend,
-            wrap: false,
-        });
-        let vertex = |x: usize, y: usize| SDL_Vertex {
-            position: SDL_FPoint { x: to[x], y: to[y] },
-            color,
-            tex_coord: SDL_FPoint {
-                x: from[x],
-                y: from[y],
-            },
-        };
-        let (a, b, c, d) = (vertex(0, 1), vertex(2, 1), vertex(2, 3), vertex(0, 3));
-        self.verts.extend_from_slice(&[a, b, c, a, c, d]);
-        self.flush();
-    }
-
-    fn scale_mode(&mut self, texture: *mut SDL_Texture, mode: SDL_ScaleMode) {
-        // SAFETY: the texture belongs to the renderer, and each draw takes
-        // its scale mode when it is queued.
-        unsafe { SDL_SetTextureScaleMode(texture, mode) };
-        // If it was the frame, the frame's mode must be set again when shown.
-        self.scale = None;
-    }
-
-    /// The size of the half-size targets, as floats.
-    fn half_size(&self) -> (f32, f32) {
-        ((self.size.0 / 2) as f32, (self.size.1 / 2) as f32)
-    }
-
-    /// LFILTER's mosaic, with [`filter`] deciding the rest. The frame is drawn
-    /// with smoothing into a part of a half-size target. The bottom of that
-    /// part is at the bottom of the frame, because rows count from there. The
-    /// part is then drawn back without smoothing.
-    fn mosaic(&mut self, from: *mut SDL_Texture, grid: MosaicGrid) -> Result<(), Reason> {
-        self.half_targets()?;
-        let small = self.half[0];
-        let (q, qy) = (grid.q as f32, grid.qy as f32);
-        let (across, down) = (grid.across as f32, grid.down as f32);
-        self.target(small);
-        self.scale_mode(from, SDL_SCALEMODE_LINEAR);
-        // The area past the frame, where the part has a whole number of
-        // pixels that the frame does not fill, reads the frame's edge.
-        let top = down - qy;
-        self.paint(
-            from,
-            SDL_BLENDMODE_NONE,
-            WHITE,
-            [0.0, 0.0, across, down],
-            [0.0, -top / qy, across / q, 1.0],
-        );
-        self.scale_mode(from, SDL_SCALEMODE_NEAREST);
-        self.target(from);
-        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        let (hw, hh) = self.half_size();
-        self.paint(
-            small,
-            SDL_BLENDMODE_NONE,
-            WHITE,
-            [0.0, 0.0, w, h],
-            [0.0, (top - ROW_BIAS) / hh, q / hw, (down - ROW_BIAS) / hh],
-        );
-        self.target(from);
-        Ok(())
-    }
-
-    /// LFILTER's blur with no shader. On the CPU and on SmileBASIC 4, the weighted
-    /// sum of up to nine taps is rounded once per pass. Here every draw rounds to
-    /// 8 bits. To keep those errors from adding up, the taps are not added. Each
-    /// tap mixes into what is there by its share of all taps so far, the outermost
-    /// first. So a run of one color stays exact however many draws there are, and
-    /// later draws shrink the errors of earlier ones. The sum of the weights, which
-    /// is less than 1 when the kernel is cut off, comes last, once. Two adjacent
-    /// taps are one draw, by smoothing between them.
-    fn blur(
-        &mut self,
-        from: *mut SDL_Texture,
-        kernel: &BlurKernel,
-        opaque: bool,
-    ) -> Result<(), Reason> {
-        self.half_targets()?;
-        let [first, second] = self.half;
-        let (hw, hh) = self.half_size();
-        self.target(first);
-        self.scale_mode(from, SDL_SCALEMODE_LINEAR);
-        let (whole, all) = ([0.0, 0.0, hw, hh], [0.0, 0.0, 1.0, 1.0]);
-        self.paint(from, SDL_BLENDMODE_NONE, WHITE, whole, all);
-        self.scale_mode(from, SDL_SCALEMODE_NEAREST);
-        self.scale_mode(first, SDL_SCALEMODE_LINEAR);
-        self.scale_mode(second, SDL_SCALEMODE_LINEAR);
-        self.blur_pass(first, second, (1.0 / hw, 0.0), kernel, opaque);
-        self.blur_pass(second, first, (0.0, 1.0 / hh), kernel, opaque);
-        self.scale_mode(first, SDL_SCALEMODE_NEAREST);
-        self.scale_mode(second, SDL_SCALEMODE_NEAREST);
-        self.target(from);
-        let (w, h) = (self.size.0 as f32, self.size.1 as f32);
-        let (up, down) = (-ROW_BIAS / hh, 1.0 - ROW_BIAS / hh);
-        self.paint(
-            first,
-            SDL_BLENDMODE_NONE,
-            WHITE,
-            [0.0, 0.0, w, h],
-            [0.0, up, 1.0, down],
-        );
-        self.target(from);
-        Ok(())
-    }
-
-    /// One pass of [`Gpu::blur`], with taps `step` apart on the texture.
-    /// If the texture is all opaque, its alpha has no effect on the mixing,
-    /// and each tap takes one draw. Otherwise each tap takes two: one to
-    /// scale down what is there and one to add the tap.
-    fn blur_pass(
-        &mut self,
-        from: *mut SDL_Texture,
-        to: *mut SDL_Texture,
-        step: (f32, f32),
-        kernel: &BlurKernel,
-        opaque: bool,
-    ) {
-        let (hw, hh) = self.half_size();
-        let whole = [0.0, 0.0, hw, hh];
-        self.target(to);
-        let mut done = 0;
-        for (at, weight) in blur_draws(kernel).into_iter().flatten() {
-            let tap = [
-                at * step.0,
-                at * step.1,
-                1.0 + at * step.0,
-                1.0 + at * step.1,
-            ];
-            done += weight;
-            let part = weight as f32 / done as f32;
-            if done == weight {
-                self.paint(from, SDL_BLENDMODE_NONE, WHITE, whole, tap);
-            } else if opaque {
-                let color = SDL_FColor { a: part, ..WHITE };
-                self.paint(from, SDL_BLENDMODE_BLEND, color, whole, tap);
-            } else {
-                let down = SDL_FColor {
-                    r: 0.0,
-                    g: 0.0,
-                    b: 0.0,
-                    a: part,
-                };
-                self.paint(null_mut(), self.scale_down, down, whole, whole);
-                let color = SDL_FColor {
-                    r: part,
-                    g: part,
-                    b: part,
-                    a: part,
-                };
-                self.paint(from, self.add_all, color, whole, tap);
-            }
-        }
-        if kernel.total < 1 << 16 {
-            // What shows through falls together with the light. Black
-            // drawn over the result, at the alpha the weights fall short
-            // by, lowers both.
-            let short = SDL_FColor {
-                r: 0.0,
-                g: 0.0,
-                b: 0.0,
-                a: 1.0 - kernel.total as f32 / 65536.0,
-            };
-            self.paint(
-                null_mut(),
-                SDL_BLENDMODE_BLEND_PREMULTIPLIED,
-                short,
-                whole,
-                whole,
-            );
-        }
-    }
-
-    /// The color filter, with the shader.
-    fn color_filter(&mut self, pass: &LayerPass, hue: f64, saturation: f64, value: f64) {
-        let Some(state) = self.color_filter.as_ref().map(|c| c.state) else {
-            return;
-        };
-        // Left at zero it changes nothing, as on the CPU.
-        if hue.rem_euclid(360.0) == 0.0 && saturation == 0.0 && value == 0.0 {
-            return;
-        }
-        let direct = pass.compose == Compose::Direct;
-        let from = if direct { self.frame } else { self.layer };
-        let keep_clear = pass.compose == Compose::Normal;
-        let shift: [f32; 4] = [
-            (hue / 360.0) as f32,
-            (saturation / 255.0) as f32,
-            (value / 255.0) as f32,
-            f32::from(u8::from(keep_clear)),
-        ];
-        self.target(self.spare);
-        let white = fcolor(0xFFFF_FFFF);
-        // SAFETY: the state and textures belong to this renderer. The uniforms
-        // are read when SDL's queue runs, so it runs before they can change.
-        unsafe {
-            SDL_SetGPURenderStateFragmentUniforms(
-                state,
-                0,
-                shift.as_ptr().cast(),
-                size_of_val(&shift) as u32,
-            );
-            SDL_SetGPURenderState(self.renderer, state);
-            self.cover(from, SDL_BLENDMODE_NONE, white);
-            SDL_SetGPURenderState(self.renderer, null_mut());
-            SDL_FlushRenderer(self.renderer);
-        }
-        let spare = self.spare;
-        self.spare = from;
-        match direct {
-            true => self.frame = spare,
-            false => self.layer = spare,
-        }
-        self.scale = None;
-        self.target(if direct { self.frame } else { self.layer });
-    }
-
     /// Goes back to drawing on the window, as the frontend expects.
     fn done(&mut self) {
         self.verts.clear();
@@ -2464,258 +2060,6 @@ impl SceneBackend for Gpu {
     }
 }
 
-/// Whether SDL can safely be asked for a texture of this size on `renderer`, with an
-/// error message if not. SDL 3.4.18 frees its data twice in `GLES2_CreateTexture` on
-/// GL_OUT_OF_MEMORY and aborts, with no chance to save anything, so GL is asked first.
-pub fn texture_fits(renderer: *mut SDL_Renderer, w: u32, h: u32) -> Result<(), String> {
-    match !renderer_is_gles2(renderer) || gles2_can_hold(w as i32, h as i32) {
-        true => Ok(()),
-        false => Err(format!("a texture of {w}x{h} was refused")),
-    }
-}
-
-/// Asks GL whether it can hold a texture, on an OpenGL ES renderer.
-fn gles2_can_hold(w: i32, h: i32) -> bool {
-    const GL_TEXTURE_2D: u32 = 0x0DE1;
-    const GL_TEXTURE_BINDING_2D: u32 = 0x8069;
-    const GL_RGBA: u32 = 0x1908;
-    const GL_UNSIGNED_BYTE: u32 = 0x1401;
-    let _ = gl_out_of_memory();
-    type TexImage = extern "C" fn(u32, i32, i32, i32, i32, i32, u32, u32, *const u8);
-    // SAFETY: as in device_name, on this thread and only on a GL driver. SDL
-    // remembers which texture is bound, so the old binding is restored.
-    unsafe {
-        let get = |name: &std::ffi::CStr| SDL_GL_GetProcAddress(name.as_ptr());
-        let (Some(get_int), Some(generate), Some(bind), Some(image), Some(delete)) = (
-            get(c"glGetIntegerv"),
-            get(c"glGenTextures"),
-            get(c"glBindTexture"),
-            get(c"glTexImage2D"),
-            get(c"glDeleteTextures"),
-        ) else {
-            return true;
-        };
-        let get_int: extern "C" fn(u32, *mut i32) = std::mem::transmute(get_int);
-        let generate: extern "C" fn(i32, *mut u32) = std::mem::transmute(generate);
-        let bind: extern "C" fn(u32, u32) = std::mem::transmute(bind);
-        let image: TexImage = std::mem::transmute(image);
-        let delete: extern "C" fn(i32, *const u32) = std::mem::transmute(delete);
-        let (mut bound, mut probe) = (0, 0);
-        get_int(GL_TEXTURE_BINDING_2D, &mut bound);
-        generate(1, &mut probe);
-        bind(GL_TEXTURE_2D, probe);
-        image(
-            GL_TEXTURE_2D,
-            0,
-            GL_RGBA as i32,
-            w,
-            h,
-            0,
-            GL_RGBA,
-            GL_UNSIGNED_BYTE,
-            null(),
-        );
-        let fits = !gl_out_of_memory();
-        bind(GL_TEXTURE_2D, bound as u32);
-        delete(1, &probe);
-        fits
-    }
-}
-
-/// Clears GL's errors, and returns whether one of them was out of memory.
-fn gl_out_of_memory() -> bool {
-    const GL_NO_ERROR: u32 = 0;
-    const GL_OUT_OF_MEMORY: u32 = 0x0505;
-    // SAFETY: as in device_name, on this thread and only on a GL driver.
-    unsafe {
-        let Some(get) = SDL_GL_GetProcAddress(c"glGetError".as_ptr()) else {
-            return false;
-        };
-        let get: extern "C" fn() -> u32 = std::mem::transmute(get);
-        let mut out = false;
-        // A lost context keeps giving errors. Only a few can occur here.
-        for _ in 0..8 {
-            match get() {
-                GL_NO_ERROR => break,
-                error => out |= error == GL_OUT_OF_MEMORY,
-            }
-        }
-        out
-    }
-}
-
-fn renderer_is_gles2(renderer: *mut SDL_Renderer) -> bool {
-    // SAFETY: the renderer is valid, and the name string belongs to SDL.
-    unsafe { text_of(SDL_GetRendererName(renderer)) == "opengles2" }
-}
-
-/// Whether a renderer's driver is OpenGL or OpenGL ES.
-fn renderer_on_gl(renderer: *mut SDL_Renderer) -> bool {
-    // SAFETY: the renderer is valid, and the name string belongs to SDL.
-    let name = unsafe { text_of(SDL_GetRendererName(renderer)) };
-    name.starts_with("opengl")
-}
-
-/// Whether a filter is a color filter that changes anything. On the CPU, one left
-/// at zero changes nothing.
-fn has_color(filter: &FilterOp) -> bool {
-    matches!(filter, &FilterOp::Color { hue, saturation, value }
-        if !(hue.rem_euclid(360.0) == 0.0 && saturation == 0.0 && value == 0.0))
-}
-
-/// LFILTER's raster deformation as quads, with no shader. On a run of rows (or for
-/// type 4, columns) with the same entry, a source point moves steadily with the
-/// pixel. So a nearest texture read between the ends of the run shows what the
-/// CPU's sum gives each pixel. The frame's wrapping or its edge splits a run
-/// across, where the source point crosses it.
-struct RasterStrips<'a> {
-    rows: &'a [[f64; 4]],
-    vertical: bool,
-    repeat: bool,
-    size: (u32, u32),
-}
-
-impl RasterStrips<'_> {
-    /// Passes each quad to `quad`, as left, top, right, bottom on the target and
-    /// in the source, with the texture 1 long in each direction. Returns the
-    /// number of quads.
-    fn quads(&self, mut quad: impl FnMut([f32; 4], [f32; 4])) -> usize {
-        let n = self.rows.len();
-        if n == 0 {
-            return 0;
-        }
-        let (w, h) = (i64::from(self.size.0), i64::from(self.size.1));
-        let along = if self.vertical { w } else { h };
-        let entry = |i: i64| self.rows[(2 * i + 1) as usize * n / (2 * along) as usize];
-        let (fw, fh) = (w as f64, h as f64);
-        let mut count = 0;
-        let mut xs = Vec::new();
-        let mut ys = Vec::new();
-        let mut start = 0;
-        while start < along {
-            let e = entry(start);
-            let mut end = start + 1;
-            while end < along && entry(end) == e {
-                end += 1;
-            }
-            let [ox, sx, oy, sy] = e;
-            let (run_x, run_y) = match self.vertical {
-                true => ((start as f64, end as f64), (0.0, fh)),
-                false => ((0.0, fw), (start as f64, end as f64)),
-            };
-            // Like the CPU's across_at and down_at, with the pixel's
-            // center left to the interpolation.
-            spans(&mut xs, run_x, (sx, ox * fw), fw, self.repeat);
-            spans(
-                &mut ys,
-                run_y,
-                (sy, fh * (1.0 - sy) - oy * fh),
-                fh,
-                self.repeat,
-            );
-            count += xs.len() * ys.len();
-            for x in &xs {
-                for y in &ys {
-                    quad(
-                        [x.to.0, y.to.0, x.to.1, y.to.1],
-                        [x.from.0, y.from.0, x.from.1, y.from.1],
-                    );
-                }
-            }
-            start = end;
-        }
-        count
-    }
-}
-
-/// A part of a run on one axis: its place on the target, and its place in the
-/// source, which is 1 long.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Span {
-    to: (f32, f32),
-    from: (f32, f32),
-}
-
-/// Fills `out` with the parts of `run` on the target whose source point,
-/// `scale * t + offset`, is on the `n` long source, or with `repeat` all of it.
-fn spans(out: &mut Vec<Span>, run: (f64, f64), (scale, offset): (f64, f64), n: f64, repeat: bool) {
-    out.clear();
-    let at = |t: f64| scale * t + offset;
-    let (first, last) = (at(run.0), at(run.1));
-    // NaN and very distant points show nothing, as on the CPU. Only a point
-    // past the frame can be that far, and this check keeps the sums below in
-    // range.
-    if !(first.abs() < 1e15 && last.abs() < 1e15) {
-        return;
-    }
-    let mut push = |t0: f64, t1: f64, k: f64| {
-        out.push(Span {
-            to: (t0 as f32, t1 as f32),
-            from: (
-                ((at(t0) - k * n + RASTER_BIAS) / n) as f32,
-                ((at(t1) - k * n + RASTER_BIAS) / n) as f32,
-            ),
-        });
-    };
-    if scale == 0.0 {
-        let k = (first / n).floor();
-        if repeat || k == 0.0 {
-            push(run.0, run.1, k);
-        }
-        return;
-    }
-    let (lo, hi) = (first.min(last), first.max(last));
-    let (k0, k1) = match repeat {
-        true => ((lo / n).floor(), (hi / n).floor()),
-        false => (0.0, 0.0),
-    };
-    // Far more than the quad limit allows, and known without going through them.
-    if k1 - k0 > MOST_RASTER_QUADS as f64 {
-        for _ in 0..=MOST_RASTER_QUADS {
-            push(run.0, run.1, k0);
-        }
-        return;
-    }
-    let mut k = k0;
-    while k <= k1 {
-        let (a, b) = ((k * n - offset) / scale, ((k + 1.0) * n - offset) / scale);
-        let (t0, t1) = (a.min(b).max(run.0), a.max(b).min(run.1));
-        if t0 < t1 {
-            push(t0, t1, k);
-        }
-        k += 1.0;
-    }
-}
-
-/// The draws of a blur pass in the order they mix, up to five: the distance
-/// from the middle in texels, and the weight in 16.16 of what the draw reads.
-fn blur_draws(kernel: &BlurKernel) -> [Option<(f32, u32)>; 5] {
-    let w = kernel.weights;
-    // The nearer of two taps at `k` and the further just past it, as one read
-    // between them, if there is anything to read.
-    let pair = |k: usize, far: u32| {
-        let weight = w[k] + far;
-        (weight > 0).then(|| (k as f32 + far as f32 / weight as f32, weight))
-    };
-    let mut draws = [None; 5];
-    let outer = match kernel.reach {
-        4 => pair(3, w[4]),
-        3 => pair(3, 0),
-        _ => None,
-    };
-    let inner = match kernel.reach {
-        1 => pair(1, 0),
-        _ => pair(1, w[2]),
-    };
-    let mirrored = |d: Option<(f32, u32)>| d.map(|(at, weight)| (-at, weight));
-    draws[0] = outer;
-    draws[1] = mirrored(outer);
-    draws[2] = inner;
-    draws[3] = mirrored(inner);
-    draws[4] = Some((0.0, w[0]));
-    draws
-}
-
 /// A C string as text, if it is one.
 ///
 /// # Safety
@@ -2836,7 +2180,9 @@ impl Paths {
 
 #[cfg(test)]
 mod tests {
+    use super::filters::blur_draws;
     use super::*;
+    use sb_runtime::filter;
 
     fn scaled(scale: f64, tx: f64) -> Affine {
         Affine {

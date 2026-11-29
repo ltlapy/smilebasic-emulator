@@ -38,7 +38,7 @@ pub fn frame_texture<'a>(
     // SAFETY: the renderer pointer is valid for the lifetime of `canvas`.
     unsafe { SDL_SetDefaultTextureScaleMode(canvas.raw(), scale) };
     bench::made();
-    gpu::texture_fits(canvas.raw(), w, h)?;
+    gpu::limits::texture_fits(canvas.raw(), w, h)?;
     Ok(creator.create_texture_streaming(PixelFormat::ARGB8888, w, h)?)
 }
 
@@ -247,7 +247,7 @@ impl<'a> SmartFrame<'a> {
             if self.doubled.as_ref().is_none_or(|(_, s)| *s != size) {
                 self.doubled = None;
                 bench::made();
-                let fits = gpu::texture_fits(canvas.raw(), size.0, size.1);
+                let fits = gpu::limits::texture_fits(canvas.raw(), size.0, size.1);
                 let made = fits.map_err(|e| e.to_string()).and_then(|()| {
                     (creator.create_texture_target(PixelFormat::ARGB8888, size.0, size.1))
                         .map_err(|e| e.to_string())
@@ -278,7 +278,7 @@ impl<'a> SmartFrame<'a> {
         let fresh = self.scaled.as_ref().is_none_or(|(_, s)| *s != shown);
         if fresh {
             bench::made();
-            gpu::texture_fits(canvas.raw(), shown.0, shown.1)?;
+            gpu::limits::texture_fits(canvas.raw(), shown.0, shown.1)?;
             let mut made =
                 creator.create_texture_streaming(PixelFormat::ARGB8888, shown.0, shown.1)?;
             made.set_scale_mode(ScaleMode::Nearest);
