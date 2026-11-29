@@ -25,13 +25,13 @@ use crate::dialog::{Answer, Dialog};
 use crate::file_dialogs::FilePicker;
 use crate::inputs::Inputs;
 use crate::menu::{Action, MenuBar};
-use crate::page::{self, Pick};
 use crate::program_dialog::{KeyResult, ProgramView};
 use crate::projects::{Memory, Outcome, ProjectManager, Transfer};
 use crate::settings_window::SettingsWindow;
 use crate::shortcuts::ShortcutsWindow;
 use crate::simple_ui::{self, GameList, MenuSettings, PauseMenu, Welcomed};
 use crate::toast::Toasts;
+use crate::web::{self, Pick};
 use crate::window::{self, KeepShape};
 use crate::{
     Asking, Choice, Debugger, FileDialog, Screens, Side, SidePanel, about_lines, choose,
@@ -347,9 +347,9 @@ pub fn manager(
             }
             screens.manager = None;
         }
-        Outcome::ChooseFile(transfer, _) if page::IN_PAGE => {
+        Outcome::ChooseFile(transfer, _) if web::IN_BROWSER => {
             let send = choosers.folder.clone();
-            page::pick(
+            web::pick(
                 Pick::File(".png,.jpg,.jpeg"),
                 "Choose an image",
                 move |path| {
@@ -357,18 +357,19 @@ pub fn manager(
                 },
             );
         }
-        Outcome::ChooseFolder(transfer @ Transfer::Export(_)) if page::IN_PAGE => {
-            // The project goes into a folder that the page then downloads.
-            match page::outbox() {
+        Outcome::ChooseFolder(transfer @ Transfer::Export(_)) if web::IN_BROWSER => {
+            // The project goes into a folder that the browser's page then
+            // downloads.
+            match web::outbox() {
                 Ok(folder) => {
                     let _ = choosers.folder.send((folder, transfer));
                 }
                 Err(e) => toasts.push(format!("Could not export: {e}")),
             }
         }
-        Outcome::ChooseFolder(transfer) if page::IN_PAGE => {
+        Outcome::ChooseFolder(transfer) if web::IN_BROWSER => {
             let send = choosers.folder.clone();
-            page::pick(Pick::Folder, "Import a project", move |path| {
+            web::pick(Pick::Folder, "Import a project", move |path| {
                 let _ = send.send((path, transfer));
             });
         }
@@ -688,13 +689,13 @@ pub fn color_window(
     match outcome {
         colors::Outcome::Stay => {}
         colors::Outcome::Close => screens.color_window = None,
-        colors::Outcome::Import if page::IN_PAGE => {
+        colors::Outcome::Import if web::IN_BROWSER => {
             let send = choosers.colors.clone();
-            page::pick(Pick::File(".txt"), "Import editor colors", move |path| {
+            web::pick(Pick::File(".txt"), "Import editor colors", move |path| {
                 let _ = send.send((path, false));
             });
         }
-        colors::Outcome::Export if page::IN_PAGE => match page::outbox() {
+        colors::Outcome::Export if web::IN_BROWSER => match web::outbox() {
             Ok(folder) => {
                 let _ = choosers
                     .colors

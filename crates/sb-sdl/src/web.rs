@@ -1,19 +1,21 @@
-//! The browser's page, for the build that runs in one (`web/page.js`). A
-//! page has no file dialogs of the system's: it lets the user choose files,
-//! puts them into the emulator's file system and says where, and it
-//! downloads what the emulator wrote for it. Its bar also asks for the
-//! settings window, which no key opens.
+//! The bridge between the browser (WebAssembly) build and the browser's
+//! page that runs it (`web/page.js`). The browser has no file dialogs of
+//! the system's: the page lets the user choose files, puts them into the
+//! emulator's file system and says where, and it downloads what the
+//! emulator wrote for it. Its bar also asks for the settings window, which
+//! no key opens.
 //!
 //! On other systems nothing here is reached; the calls sit behind
-//! [`IN_PAGE`].
+//! [`IN_BROWSER`].
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-pub const IN_PAGE: bool = cfg!(target_os = "emscripten");
+/// Whether this is the browser build.
+pub const IN_BROWSER: bool = cfg!(target_os = "emscripten");
 
-/// What the page lets the user choose.
+/// What the browser's page lets the user choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {
     /// A file with one of these extensions, such as `".png,.jpg"`; empty
@@ -116,7 +118,7 @@ fn run_script(_script: &str) {}
 /// `path` is a NUL-terminated string, valid for the call.
 #[cfg(target_os = "emscripten")]
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn sb_page_picked(id: u32, path: *const std::ffi::c_char) {
+pub unsafe extern "C" fn sb_web_picked(id: u32, path: *const std::ffi::c_char) {
     // SAFETY: the caller's promise.
     let path = unsafe { std::ffi::CStr::from_ptr(path) };
     let then = WAITING.with(|waiting| waiting.borrow_mut().remove(&id));
@@ -129,14 +131,14 @@ pub unsafe extern "C" fn sb_page_picked(id: u32, path: *const std::ffi::c_char) 
 /// Called by `web/page.js`.
 #[cfg(target_os = "emscripten")]
 #[unsafe(no_mangle)]
-pub extern "C" fn sb_page_canceled(id: u32) {
+pub extern "C" fn sb_web_canceled(id: u32) {
     WAITING.with(|waiting| waiting.borrow_mut().remove(&id));
 }
 
 /// The page's bar asks for the settings window. Called by `web/page.js`.
 #[cfg(target_os = "emscripten")]
 #[unsafe(no_mangle)]
-pub extern "C" fn sb_page_settings() {
+pub extern "C" fn sb_web_settings() {
     SETTINGS_ASKED.with(|asked| asked.set(true));
 }
 

@@ -26,7 +26,6 @@ mod menu;
 mod overlays;
 mod pacing;
 mod pad_repeat;
-mod page;
 mod placement;
 mod pointer;
 mod popup;
@@ -43,6 +42,7 @@ mod stick_mouse;
 mod text_field;
 mod toast;
 mod ui;
+mod web;
 mod window;
 
 use std::any::Any;
@@ -70,7 +70,6 @@ use keyhint::KeyHint;
 use layer::Layer;
 use menu::{Action, Click, Context, MenuBar};
 use overlays::Overlays;
-use page::Pick;
 use placement::{Mapping, display_rect, from_corner, screen_place, windows_rect};
 use popup::Popup;
 use program_dialog::ProgramView;
@@ -118,6 +117,7 @@ use settings_window::SettingsWindow;
 use shortcuts::ShortcutsWindow;
 use simple_ui::{GameList, PauseMenu, Welcome};
 use toast::Toasts;
+use web::Pick;
 use window::Which;
 
 const USAGE: &str = "usage:
@@ -504,10 +504,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
     let (window_w, window_h) = window::start_size(wanted, usable);
     let mut builder = video.window(TITLE, window_w, window_h);
     builder.position_centered().resizable().high_pixel_density();
-    // A page goes fullscreen from its own button: SDL would do it at the
-    // first key or touch after this, and for the canvas alone, without the
-    // page's touch controller.
-    if (simple_ui || machine.rt.settings.fullscreen) && !page::IN_PAGE {
+    // In a browser, the page goes fullscreen from its own button: SDL
+    // would do it at the first key or touch after this, and for the canvas
+    // alone, without the page's touch controller.
+    if (simple_ui || machine.rt.settings.fullscreen) && !web::IN_BROWSER {
         builder.fullscreen();
     }
     let window = builder.build()?;
@@ -1018,9 +1018,9 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             }
         }
         // The editor shows in its own window while it is open, if that
-        // setting is on. A page is one canvas, and SDL gives a second
-        // window the same one; settings loaded from a desktop may ask.
-        let one_window = cfg!(target_os = "emscripten");
+        // setting is on. The browser's page is one canvas, and SDL gives a
+        // second window the same one; settings loaded from a desktop may ask.
+        let one_window = web::IN_BROWSER;
         machine.set_detached(machine.rt.settings.editor_window && !one_window);
         let apart = machine.is_detached() && machine.is_editing();
         if apart && editor_gfx.get().is_none() {
@@ -2098,10 +2098,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         if !simple_ui {
             let main = canvas.window_mut();
             let on = machine.rt.settings.keep_16_9;
-            // A page's style sheet sizes the canvas. A size asked for
+            // In a browser, the page's style sheet sizes the canvas. A size asked for
             // there changes the canvas's pixels and not its place, which
             // stretches the picture.
-            let page_sized = cfg!(target_os = "emscripten");
+            let page_sized = web::IN_BROWSER;
             keep_main_shape(
                 main,
                 &mut keep_shape,
@@ -2205,15 +2205,15 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         if let Ok((path, transfer)) = folder_choice.try_recv()
             && let Some(open) = &mut screens.manager
         {
-            // In a page, an export went into a folder for the page to
+            // In a browser, an export went into a folder for the page to
             // download.
             let exported = match &transfer {
-                Transfer::Export(name) if page::IN_PAGE => Some(format!("{name}.zip")),
+                Transfer::Export(name) if web::IN_BROWSER => Some(format!("{name}.zip")),
                 _ => None,
             };
             open.folder_chosen(transfer, path.clone(), &machine.rt.storage);
             if let Some(name) = exported {
-                page::download(&path, &name);
+                web::download(&path, &name);
             }
         }
         if let Ok((path, save)) = colors_choice.try_recv() {
@@ -2223,11 +2223,11 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             } else {
                 load_colors(palette, &path)
             });
-            if save && page::IN_PAGE {
-                page::download(&path, "editor-colors.txt");
+            if save && web::IN_BROWSER {
+                web::download(&path, "editor-colors.txt");
             }
         }
-        if page::IN_PAGE && page::settings_asked() {
+        if web::IN_BROWSER && web::settings_asked() {
             screens.settings_window = Some(SettingsWindow::new((display_w, display_h)));
         }
         machine.set_changes(&debugger.panel.change_watches());
@@ -3519,8 +3519,8 @@ enum Asking {
 
 /// Asks for a SoundFont file; the choice comes through `send`.
 fn choose_sound_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, toasts: &mut Toasts) {
-    if page::IN_PAGE {
-        return page::pick(Pick::KeptFile(".sf2"), "Choose a SoundFont", move |path| {
+    if web::IN_BROWSER {
+        return web::pick(Pick::KeptFile(".sf2"), "Choose a SoundFont", move |path| {
             let _ = send.send(path);
         });
     }
@@ -3547,8 +3547,8 @@ fn choose_sound_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, to
 /// Asks for a font file for the editor's extra characters; the choice
 /// comes through `send`.
 fn choose_extra_font(window: &Window, send: std::sync::mpsc::Sender<PathBuf>, toasts: &mut Toasts) {
-    if page::IN_PAGE {
-        return page::pick(
+    if web::IN_BROWSER {
+        return web::pick(
             Pick::KeptFile(".bdf,.ttf,.otf"),
             "Choose a font",
             move |path| {

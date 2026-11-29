@@ -22,7 +22,7 @@ const ROW_HEIGHT: u32 = 24;
 /// The mark before a command: blank, as wide as a check box.
 const NO_MARK: &str = "   ";
 
-// The menus of a page leave some items out.
+// The menus in a browser leave some items out.
 #[cfg_attr(target_os = "emscripten", allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
@@ -323,7 +323,8 @@ const MENUS: &[Menu] = &[
             keyed("Save slot...", "Ctrl+S", Action::SaveSlot),
             keyed("Load into slot...", "Ctrl+L", Action::LoadSlot),
             LINE,
-            // A page has no folder to show and nothing to quit to.
+            // A browser's page has no folder to show and nothing to quit
+            // to.
             #[cfg(not(target_os = "emscripten"))]
             item("Open projects folder", Action::OpenFolder),
             item("Settings...", Action::Settings),
@@ -371,7 +372,7 @@ const MENUS: &[Menu] = &[
                 ],
             ),
             keyed("Split display", "Ctrl+/", Action::Split),
-            // A page is one canvas, so one window.
+            // A browser's page is one canvas, so one window.
             #[cfg(not(target_os = "emscripten"))]
             item("Editor in a separate window", Action::ToggleEditorWindow),
             LINE,
