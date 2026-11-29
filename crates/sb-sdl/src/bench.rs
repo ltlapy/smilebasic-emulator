@@ -103,6 +103,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
+use sb_runtime::help::Help;
 use sb_runtime::machine::{Machine, Missed};
 use sb_runtime::settings::Renderer;
 use sb_runtime::sound::RATE;
@@ -117,9 +118,17 @@ use sdl3::sys::events::{
 };
 use sdl3::video::Window;
 
+use crate::editor::side_panel::{SidePanel, open_help};
+use crate::frontend::screens::Screens;
 use crate::frontend::standby::Kept;
 use crate::input::inputs::Inputs;
 use crate::render::renderer::{EditorWindow, push_render_event};
+use crate::ui::dialog::Dialog;
+use crate::ui::menu::MenuBar;
+use crate::ui::toast::Toasts;
+use crate::windows::colors::ColorWindow;
+use crate::windows::settings_window::SettingsWindow;
+use crate::{Asking, about_lines};
 use crate::{frontend::window, frontend::window::set_window_scale, input::controls, render::gpu};
 
 /// Bytes given to textures since the iteration began.
@@ -234,6 +243,64 @@ pub struct Target<'a> {
     pub profile_display: (u32, u32),
     pub bench_refusals: &'a mut u32,
     pub inputs: &'a mut Inputs,
+}
+
+/// What the parts that the bench opens reach: the loop's state that [`open`]
+/// changes.
+pub struct Opened<'a> {
+    pub machine: &'a mut Machine,
+    pub menu: &'a mut MenuBar,
+    pub side_panel: &'a mut SidePanel,
+    pub screens: &'a mut Screens,
+    pub toasts: &'a mut Toasts,
+    pub help: Option<&'a Help>,
+    pub renderer_text: &'a str,
+    /// The UI's size.
+    pub size: (u32, u32),
+}
+
+/// Opens what the bench asks to open in this iteration (see
+/// [`Bench::opens`]): the menu bar, a menu, the help, About, a window or a
+/// notice.
+pub fn open(bench: &Bench, parts: Opened) {
+    let Opened {
+        machine,
+        menu,
+        side_panel,
+        screens,
+        toasts,
+        help,
+        renderer_text,
+        size,
+    } = parts;
+    menu.shown |= bench.opens("menu");
+    if bench.opens("help") {
+        side_panel.open = open_help(machine, help, toasts, size);
+    }
+    if bench.opens("about") {
+        let lines = about_lines(renderer_text);
+        screens.dialog = Some((Dialog::notice("About", lines, size), Asking::Notice));
+    }
+    if bench.opens("colors") {
+        screens.color_window = Some(ColorWindow::new(size));
+    }
+    if bench.opens("file-menu") {
+        menu.open_menu(0, "");
+    }
+    if bench.opens("view-menu") {
+        menu.open_menu(2, "Window size");
+    }
+    if bench.opens("size-menu") {
+        menu.open_menu(2, "Size (F2)");
+    }
+    if bench.opens("settings") {
+        let mut window = SettingsWindow::new(size);
+        window.show_page("Editor");
+        screens.settings_window = Some(window);
+    }
+    if bench.opens("toast") {
+        toasts.push("A notice".to_string());
+    }
 }
 
 /// Does an `at=` action, and returns the events to push for it. The loop

@@ -11,7 +11,7 @@ mod ui;
 mod web;
 mod windows;
 
-use editor::side_panel::{SidePanel, open_help};
+use editor::side_panel::SidePanel;
 use std::any::Any;
 use std::cell::{Cell, OnceCell};
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -69,7 +69,7 @@ use ui::menu::{Context, MenuBar};
 use ui::toast::Toasts;
 use ui::{corner, slow_hint};
 use web::Pick;
-use windows::colors::{ColorWindow, load_colors, save_colors};
+use windows::colors::{load_colors, save_colors};
 use windows::file_dialogs::FileDialog;
 use windows::package::Package;
 use windows::program_dialog::ProgramView;
@@ -665,35 +665,17 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             program_dialog = None;
         }
         if bench.on() {
-            let size = (display_w, display_h);
-            menu.shown |= bench.opens("menu");
-            if bench.opens("help") {
-                side_panel.open = open_help(machine, help.as_deref(), &mut toasts, size);
-            }
-            if bench.opens("about") {
-                let lines = about_lines(&paths.renderer_text);
-                screens.dialog = Some((Dialog::notice("About", lines, size), Asking::Notice));
-            }
-            if bench.opens("colors") {
-                screens.color_window = Some(ColorWindow::new(size));
-            }
-            if bench.opens("file-menu") {
-                menu.open_menu(0, "");
-            }
-            if bench.opens("view-menu") {
-                menu.open_menu(2, "Window size");
-            }
-            if bench.opens("size-menu") {
-                menu.open_menu(2, "Size (F2)");
-            }
-            if bench.opens("settings") {
-                let mut window = SettingsWindow::new(size);
-                window.show_page("Editor");
-                screens.settings_window = Some(window);
-            }
-            if bench.opens("toast") {
-                toasts.push("A notice".to_string());
-            }
+            let parts = bench::Opened {
+                machine: &mut *machine,
+                menu: &mut menu,
+                side_panel: &mut side_panel,
+                screens: &mut screens,
+                toasts: &mut toasts,
+                help: help.as_deref(),
+                renderer_text: &paths.renderer_text,
+                size: (display_w, display_h),
+            };
+            bench::open(&bench, parts);
         }
         home.follow(
             machine,
