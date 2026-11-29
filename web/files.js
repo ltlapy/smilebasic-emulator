@@ -1,0 +1,257 @@
+// The emulator's files in a browser: keeps the data folder in IndexedDB, and
+// saves it to and loads it from .zip files.
+'use strict';
+
+const sbFiles = (() => {
+  // SDL_GetPrefPath("", "smilebasic-emulator") on Emscripten.
+  const MOUNT = '/libsdl';
+  const DATA = MOUNT + '/smilebasic-emulator';
+  // What a .zip may hold, relative to the data folder.
+  const FOLDERS = ['projects', 'resources'];
+  const FILES = ['settings.txt'];
+  const MAX_DEPTH = 8;
+
+  // Mounts IndexedDB at the data folder's parent and holds main() back
+  // until its files are read. Writes go back to IndexedDB by themselves.
+  function mount(module) {
+    const { FS, IDBFS } = module;
+    FS.mkdirTree(MOUNT);
+    FS.mount(IDBFS, { autoPersist: true }, MOUNT);
+    module.addRunDependency('sb-files');
+    FS.syncfs(true, error => {
+      if (error) console.warn('stored files could not be read:', error);
+      module.removeRunDependency('sb-files');
+    });
+    // A tab that is closed may not get to finish a write it has queued.
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') FS.syncfs(false, () => {});
+    });
+  }
+
+  function store(FS) {
+    return new Promise((resolve, reject) =>
+      FS.syncfs(false, error => (error ? reject(error) : resolve())));
+  }
+
+  // The parts of a path inside a .zip, or null when it must not be written:
+  // outside the data folder, not one of its known parts, or oddly named.
+  function safeParts(name) {
+    const parts = name.split('/');
+    if (parts[0] === 'smilebasic-emulator') parts.shift();
+    if (parts.length === 0 || parts.length > MAX_DEPTH) return null;
+    const known = parts.length === 1 ? FILES.includes(parts[0]) : FOLDERS.includes(parts[0]);
+    const plain = part => part !== '' && part !== '.' && part !== '..' && !/[\\\0:]/.test(part);
+    return known && parts.every(plain) ? parts : null;
+  }
+
+  const CRC_TABLE = (() => {
+    const table = new Uint32Array(256);
+    for (let n = 0; n < 256; n++) {
+      let c = n;
+      for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+      table[n] = c;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    let c = 0xffffffff;
+    for (let i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xff] ^ (c >>> 8);
+    return (c ^ 0xffffffff) >>> 0;
+  }
+
+  async function inflate(bytes) {
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
+    return new Uint8Array(await new Response(stream).arrayBuffer());
+  }
+
+  // The files of a .zip, as [{ name, data }]. Reads stored and deflated
+  // entries; no zip64, no encryption.
+  async function unzip(buffer) {
+    const bytes = new Uint8Array(buffer);
+    const view = new DataView(buffer);
+    const END = 0x06054b50, ENTRY = 0x02014b50, LOCAL = 0x04034b50;
+    let end = -1;
+    for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 22 - 0xffff); i--) {
+      if (view.getUint32(i, true) === END) { end = i; break; }
+    }
+    if (end < 0) throw new Error('This is not a .zip file.');
+    const count = view.getUint16(end + 10, true);
+    let at = view.getUint32(end + 16, true);
+    if (count === 0xffff || at === 0xffffffff) throw new Error('This .zip file is too large.');
+    const text = new TextDecoder();
+    const files = [];
+    for (let n = 0; n < count; n++) {
+      if (at + 46 > bytes.length || view.getUint32(at, true) !== ENTRY) {
+        throw new Error('The .zip file is damaged.');
+      }
+      const flags = view.getUint16(at + 8, true);
+      const method = view.getUint16(at + 10, true);
+      const packed = view.getUint32(at + 20, true);
+      const size = view.getUint32(at + 24, true);
+      const nameLength = view.getUint16(at + 28, true);
+      const skip = view.getUint16(at + 30, true) + view.getUint16(at + 32, true);
+      const local = view.getUint32(at + 42, true);
+      const name = text.decode(bytes.subarray(at + 46, at + 46 + nameLength));
+      at += 46 + nameLength + skip;
+      if (name.endsWith('/')) continue;
+      if (flags & 1) throw new Error('The .zip file is encrypted.');
+      if (local + 30 > bytes.length || view.getUint32(local, true) !== LOCAL) {
+        throw new Error('The .zip file is damaged.');
+      }
+      const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true);
+      if (start + packed > bytes.length) throw new Error('The .zip file is damaged.');
+      const raw = bytes.subarray(start, start + packed);
+      let data;
+      if (method === 0) data = raw;
+      else if (method === 8) data = await inflate(raw);
+      else throw new Error(`The .zip file packs ${name} in a way this page cannot read.`);
+      if (data.length !== size) throw new Error('The .zip file is damaged.');
+      files.push({ name, data });
+    }
+    return files;
+  }
+
+  // A .zip of `files` ([{ name, data }]), stored without compression.
+  function zip(files) {
+    const text = new TextEncoder();
+    const parts = [];
+    const entries = [];
+    let offset = 0;
+    for (const { name, data } of files) {
+      const encoded = text.encode(name);
+      const header = new DataView(new ArrayBuffer(30));
+      header.setUint32(0, 0x04034b50, true);
+      header.setUint16(4, 20, true);
+      header.setUint16(6, 0x0800, true); // The name is UTF-8.
+      header.setUint32(14, crc32(data), true);
+      header.setUint32(18, data.length, true);
+      header.setUint32(22, data.length, true);
+      header.setUint16(26, encoded.length, true);
+      parts.push(header, encoded, data);
+      entries.push({ encoded, header, offset });
+      offset += 30 + encoded.length + data.length;
+    }
+    if (offset > 0xfffffffe || files.length > 0xfffe) throw new Error('The files are too large for one .zip.');
+    const directory = offset;
+    for (const { encoded, header, offset: local } of entries) {
+      const entry = new DataView(new ArrayBuffer(46));
+      entry.setUint32(0, 0x02014b50, true);
+      entry.setUint16(4, 20, true);
+      // Version needed, flags, method, time, date, CRC and sizes, as in the
+      // local header.
+      new Uint8Array(entry.buffer).set(new Uint8Array(header.buffer, 4, 26), 6);
+      entry.setUint32(42, local, true);
+      parts.push(entry, encoded);
+      offset += 46 + encoded.length;
+    }
+    const end = new DataView(new ArrayBuffer(22));
+    end.setUint32(0, 0x06054b50, true);
+    end.setUint16(8, files.length, true);
+    end.setUint16(10, files.length, true);
+    end.setUint32(12, offset - directory, true);
+    end.setUint32(16, directory, true);
+    parts.push(end);
+    return new Blob(parts, { type: 'application/zip' });
+  }
+
+  // Every file under `path` in the emulator's file system, named from
+  // `prefix`.
+  function collect(FS, path, prefix, into) {
+    for (const name of FS.readdir(path)) {
+      if (name === '.' || name === '..') continue;
+      const full = path + '/' + name;
+      if (FS.isDir(FS.stat(full).mode)) collect(FS, full, prefix + name + '/', into);
+      else into.push({ name: prefix + name, data: FS.readFile(full) });
+    }
+    return into;
+  }
+
+  // A .zip of the data folder's projects, resources and settings.
+  function backup(module) {
+    const { FS } = module;
+    const files = [];
+    for (const folder of FOLDERS) {
+      if (FS.analyzePath(DATA + '/' + folder).exists) collect(FS, DATA + '/' + folder, folder + '/', files);
+    }
+    for (const name of FILES) {
+      if (FS.analyzePath(DATA + '/' + name).exists) files.push({ name, data: FS.readFile(DATA + '/' + name) });
+    }
+    return zip(files);
+  }
+
+  // Writes the files of a .zip into the data folder, over files of the same
+  // name, and stores them. Returns how many were written and how many were
+  // left out because they do not belong there.
+  async function restore(module, buffer) {
+    const { FS } = module;
+    let written = 0, skipped = 0;
+    for (const { name, data } of await unzip(buffer)) {
+      const parts = safeParts(name);
+      if (!parts) { skipped++; continue; }
+      FS.mkdirTree([DATA, ...parts.slice(0, -1)].join('/'));
+      FS.writeFile([DATA, ...parts].join('/'), data);
+      written++;
+    }
+    if (written === 0) throw new Error('The .zip file has no projects or resources folder.');
+    await store(FS);
+    return { written, skipped };
+  }
+
+  function download(blob, name) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(blob);
+    link.download = name;
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  }
+
+  // Wires the Files panel: `root` holds the buttons of index.html.
+  function panel(module, root) {
+    const find = id => root.querySelector('#' + id);
+    const status = find('files-status');
+    const input = find('files-input');
+    // SDL hides the page's other elements when its window fills the page.
+    new MutationObserver(() => {
+      if (root.parentNode !== document.body) document.body.appendChild(root);
+    }).observe(document.body, { childList: true });
+    find('files-toggle').onclick = () => {
+      root.classList.toggle('open');
+      module.canvas.focus();
+    };
+    find('files-backup').onclick = () => {
+      try {
+        download(backup(module), 'smilebasic-emulator.zip');
+        status.textContent = 'Saved.';
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    };
+    const load = async file => {
+      status.textContent = 'Loading ' + file.name + '...';
+      try {
+        const { written, skipped } = await restore(module, await file.arrayBuffer());
+        status.textContent = `Loaded ${written} files` + (skipped ? `, left out ${skipped}.` : '.') + ' Restarting...';
+        location.reload();
+      } catch (error) {
+        status.textContent = error.message;
+      }
+    };
+    find('files-restore').onclick = () => input.click();
+    input.onchange = () => {
+      if (input.files[0]) load(input.files[0]);
+      input.value = '';
+    };
+    addEventListener('dragover', event => event.preventDefault());
+    addEventListener('drop', event => {
+      event.preventDefault();
+      const file = event.dataTransfer.files[0];
+      if (file) {
+        root.classList.add('open');
+        load(file);
+      }
+    });
+  }
+
+  return { mount, panel, backup, restore, zip, unzip, safeParts };
+})();

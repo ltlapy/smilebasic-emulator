@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SmileBASIC emulator</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; }
+  canvas { display: block; outline: none; }
+  #files {
+    position: fixed; top: 8px; right: 8px; z-index: 1;
+    font: 14px/1.4 system-ui, sans-serif; color: #eee; text-align: right;
+  }
+  #files button {
+    font: inherit; color: inherit; background: #333; border: 1px solid #777;
+    border-radius: 4px; padding: 4px 10px; cursor: pointer;
+  }
+  #files-toggle { opacity: 0.4; }
+  #files-toggle:hover, #files.open #files-toggle { opacity: 1; }
+  #files-panel {
+    display: none; margin-top: 6px; padding: 10px; width: 260px; text-align: left;
+    background: #222; border: 1px solid #777; border-radius: 4px;
+  }
+  #files.open #files-panel { display: block; }
+  #files-panel button { display: block; width: 100%; margin-bottom: 6px; }
+  #files-panel p { margin: 6px 0 0; color: #bbb; }
+  #files-status:empty { display: none; }
+</style>
+<canvas id="canvas" tabindex="0"></canvas>
+<div id="files">
+  <button id="files-toggle" type="button">Files</button>
+  <div id="files-panel">
+    <button id="files-backup" type="button">Save a backup (.zip)</button>
+    <button id="files-restore" type="button">Load a .zip file</button>
+    <input id="files-input" type="file" accept=".zip,application/zip" hidden>
+    <p id="files-status"></p>
+    <p>Projects and settings stay in this browser. A .zip holds the
+      <code>projects</code> and <code>resources</code> folders; loading one
+      adds its files and restarts the emulator.</p>
+  </div>
+</div>
+<script src="files.js"></script>
+<script>
+  // Add ?software to the address to draw with SDL's software renderer.
+  const software = new URLSearchParams(location.search).has('software');
+  var Module = {
+    canvas: document.getElementById('canvas'),
+    preRun: [
+      module => { if (software) module.ENV.SDL_RENDER_DRIVER = 'software'; },
+      module => sbFiles.mount(module),
+    ],
+    print: text => console.log(text),
+    printErr: text => console.warn(text),
+  };
+  sbFiles.panel(Module, document.getElementById('files'));
+  Module.canvas.focus();
+</script>
+<script src="smilebasic.js"></script>
+</html>

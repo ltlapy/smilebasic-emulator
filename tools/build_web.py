@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+"""Builds smilebasic for browsers, as WebAssembly, into target/web.
+
+This uses emcc from your PATH, or from the emsdk folder that --emsdk or the EMSDK
+variable names. It downloads nothing: when something is missing, it prints what to
+install and stops.
+
+See docs/building/building-web.md.
+"""
+
+import argparse
+import functools
+import http.server
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+TARGET = "wasm32-unknown-emscripten"
+OUT = REPO / "target" / "web"
+PAGE = ("index.html", "files.js")
+BUILT = ("smilebasic.js", "smilebasic.wasm")
+
+LINK_ARGS = (
+    # The bundled fonts alone are larger than Emscripten's 16 MiB.
+    "-sINITIAL_MEMORY=256MB",
+    "-sALLOW_MEMORY_GROWTH=1",
+    "-sMAXIMUM_MEMORY=4GB",
+    # The parser needs the 1 MiB that Windows gives a main thread; Emscripten gives 64 KiB.
+    "-sSTACK_SIZE=1MB",
+    "-sMAX_WEBGL_VERSION=2",
+    # The window's loop never returns. Asyncify lets it give the browser its turn at each
+    # present and each wait.
+    "-sASYNCIFY=1",
+    "-sASYNCIFY_STACK_SIZE=1048576",
+    # SDL's software renderer calls into Browser without asking for it.
+    "-sDEFAULT_LIBRARY_FUNCS_TO_INCLUDE=$Browser",
+    # web/files.js keeps the data folder in IndexedDB.
+    "-lidbfs.js",
+    "-sEXPORTED_RUNTIME_METHODS=FS,IDBFS,ENV,addRunDependency,removeRunDependency",
+)
+
+
+def stop(message: str) -> None:
+    sys.exit(f"build_web: {message}")
+
+
+def environment(emsdk: str | None) -> dict[str, str]:
+    """The build's environment: the caller's, with emsdk's emcc on PATH when one is named."""
+    env = dict(os.environ)
+    if emsdk and not shutil.which("emcc"):
+        root = Path(emsdk).expanduser()
+        emcc_dir = root / "upstream" / "emscripten"
+        if not (emcc_dir / "emcc").exists():
+            stop(f"no emcc under {root}; run `./emsdk install latest` there")
+        env["PATH"] = os.pathsep.join((str(emcc_dir), str(root), env.get("PATH", "")))
+        env.setdefault("EM_CONFIG", str(root / ".emscripten"))
+    if not shutil.which("emcc", path=env.get("PATH")):
+        stop(
+            "emcc is not on PATH. Install emsdk "
+            "(https://emscripten.org/docs/getting_started/downloads.html), then run "
+            "`source emsdk_env.sh`, or name its folder with --emsdk."
+        )
+    installed = subprocess.run(
+        ["rustup", "target", "list", "--installed"], capture_output=True, text=True, check=False
+    )
+    if installed.returncode == 0 and TARGET not in installed.stdout.split():
+        stop(f"the Rust target is missing; run `rustup target add {TARGET}`")
+    flags = " ".join(f"-C link-arg={arg}" for arg in LINK_ARGS)
+    env["CARGO_TARGET_WASM32_UNKNOWN_EMSCRIPTEN_RUSTFLAGS"] = flags
+    return env
+
+
+def build(env: dict[str, str]) -> None:
+    command = ["cargo", "build", "--release", "--target", TARGET, "-p", "sb-sdl"]
+    if subprocess.run(command, cwd=REPO, env=env, check=False).returncode != 0:
+        stop("cargo build failed")
+    OUT.mkdir(parents=True, exist_ok=True)
+    built = REPO / "target" / TARGET / "release"
+    for name in PAGE:
+        shutil.copy2(REPO / "web" / name, OUT / name)
+    for name in BUILT:
+        shutil.copy2(built / name, OUT / name)
+    print(f"build_web: wrote {OUT.relative_to(REPO)}", flush=True)
+
+
+def serve(port: int) -> None:
+    handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(OUT))
+    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+        print(f"build_web: open http://127.0.0.1:{port}/ (Ctrl+C stops)", flush=True)
+        try:
+            server.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--emsdk", default=os.environ.get("EMSDK"), help="the emsdk folder")
+    parser.add_argument("--serve", action="store_true", help="serve target/web on this computer")
+    parser.add_argument("--port", type=int, default=8766, help="the port for --serve")
+    args = parser.parse_args()
+    build(environment(args.emsdk))
+    if args.serve:
+        serve(args.port)
+
+
+if __name__ == "__main__":
+    main()

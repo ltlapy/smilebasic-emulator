@@ -13,6 +13,7 @@ subject and gets a line here.
 
 - [building-windows.md](building/building-windows.md): building for Windows
 - [building-handheld.md](building/building-handheld.md): building for an aarch64 or armhf handheld
+- [building-web.md](building/building-web.md): building for browsers, as WebAssembly
 
 ## smilebasic4: SmileBASIC 4 itself
 
