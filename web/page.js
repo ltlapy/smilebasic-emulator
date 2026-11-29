@@ -343,6 +343,18 @@ async function load() {
   }
 }
 
+// A browser plays no sound until the page is touched or a key is pressed.
+// SDL starts its sound on the first touchstart only, and Safari on an iPhone
+// or iPad does not take the start of a touch for that: it wants the end of
+// one, and wants it again after the page has been in the background.
+function wakeSound() {
+  const sound = Module.SDL3 && Module.SDL3.audioContext;
+  if (sound && sound.state !== 'running') sound.resume().catch(() => {});
+}
+for (const type of ['touchend', 'pointerup', 'click', 'keydown']) {
+  document.addEventListener(type, wakeSound, true);
+}
+
 if (touch) sbPad.install();
 wireBar();
 Module.canvas.focus();
