@@ -69,7 +69,7 @@ function wireBar() {
   const fill = document.getElementById('fill');
   const setFill = on => {
     document.body.classList.toggle('fill', on);
-    fill.textContent = on ? 'Show smaller' : 'Fill window';
+    fill.textContent = on ? 'Unhide UI' : 'Hide UI';
     resized();
   };
   fill.onclick = () => {
