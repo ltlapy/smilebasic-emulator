@@ -97,31 +97,35 @@ pub fn both_ways<T: PartialEq + std::fmt::Debug>(what: &str, f: impl Fn() -> T) 
 
 /// Every variable a program can see at this moment, reals by their bits so
 /// that a NaN's sign or a -0 counts: the globals and each DEF call's
-/// locals of the outermost DEF calls, folded into one number.
+/// locals of the outermost DEF calls, folded into one number. An array
+/// counts with its shape and every element.
 #[allow(dead_code)]
 pub fn state(vm: &Vm) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
+    // A string's length and ends: strings grow to millions of characters
+    // in some programs, and native code never writes them.
+    fn add_str(s: &sb_core::value::StrRef, h: &mut impl Hasher) {
+        let s = s.borrow();
+        let ends = (s.iter().take(32)).chain(s.iter().rev().take(32));
+        (s.len(), ends.collect::<Vec<_>>()).hash(h);
+    }
     let mut add = |name: &str, v: &Value| {
         name.hash(&mut h);
         match v {
             Value::Int(n) => (1u8, *n).hash(&mut h),
             Value::Real(x) => (2u8, x.to_bits()).hash(&mut h),
-            // A string's length and ends, and an array's shape and first
-            // numbers: strings grow to millions of characters in some
-            // programs, and native code never writes them.
             Value::Str(s) => {
-                let s = s.borrow();
-                let ends = (s.iter().take(32)).chain(s.iter().rev().take(32));
-                (3u8, s.len(), ends.collect::<Vec<_>>()).hash(&mut h);
+                3u8.hash(&mut h);
+                add_str(s, &mut h);
             }
             Value::Array(a) => {
                 let a = a.borrow();
-                (4u8, &a.dims).hash(&mut h);
+                (4u8, &a.dims, a.len()).hash(&mut h);
                 match &a.data {
-                    ArrayData::Int(v) => v.iter().take(16).for_each(|n| n.hash(&mut h)),
-                    ArrayData::Real(v) => v.iter().take(16).for_each(|x| x.to_bits().hash(&mut h)),
-                    ArrayData::Str(v) => v.iter().take(16).for_each(|s| s.borrow().hash(&mut h)),
+                    ArrayData::Int(v) => v.hash(&mut h),
+                    ArrayData::Real(v) => v.iter().for_each(|x| x.to_bits().hash(&mut h)),
+                    ArrayData::Str(v) => v.iter().for_each(|s| add_str(s, &mut h)),
                 }
             }
             Value::Default => 0u8.hash(&mut h),

@@ -10,7 +10,12 @@
 //! infinities and -0 in comparisons and truth, reals beyond 32 bits in bit
 //! operators, FOR with every kind of STEP and with its counter, TO or STEP
 //! changed in the body or overflowing, nested loops, GOTO into and out of
-//! loops, loops in DEFs, and loops that stop on an error.
+//! loops, loops in DEFs, and loops that stop on an error. Array elements:
+//! integer, real and string arrays of one to three dimensions, flat and
+//! with too many indexes, indexes at and past the edges and not numbers,
+//! reals and strings stored into each kind, a variable that names one
+//! array and then another or none, arrays passed to a DEF and local to
+//! one, and arrays that change size or are replaced in the loop.
 //!
 //! Without the feature the test runs a few, fused against unfused. The
 //! count of programs is `SB_JIT_PROGRAMS` (default [`DEFAULT`]), from the
@@ -100,8 +105,93 @@ const OPERATORS: &[&str] = &[
     "!=", "<", "<=", ">", ">=",
 ];
 
+/// The arrays and the variables that name them. AI%, AR#, AS$ and KI%
+/// are integer, real and string arrays of 8; M2 is [4,4] and M3 [4,4,4].
+/// W and W2 name AI% and P names M2 at first, and change. In a DEF, P and
+/// W are its own variables.
+const BASES: &[&str] = &[
+    "AI%", "AR#", "AS$", "KI%", "W", "W2", "P", "AI%", "AR#", "W",
+];
+
+/// Indexes within every array.
+const INDEXES: &[&str] = &[
+    "I AND 3",
+    "J AND 3",
+    "G AND 3",
+    "0",
+    "1",
+    "2",
+    "3",
+    "K% AND 3",
+    "1.999",
+    "Z#",
+    "0.5",
+    "(G*3) MOD 4",
+    "-0.5",
+];
+
+/// Indexes at and past the edges: the length, negatives, reals that
+/// truncate out of range or do not, beyond 32 bits, NaN, infinity, a
+/// string.
+const BAD_INDEXES: &[&str] = &[
+    "4",
+    "8",
+    "-1",
+    "-2147483647-1",
+    "-2147483648",
+    "-0.5",
+    "2147483647.5",
+    "1E300",
+    "Q#",
+    "P#",
+    "S$",
+    "7.999",
+];
+
+/// Values stored into elements: reals beyond 32 bits and at their edge,
+/// NaN, infinity, -0, strings.
+const STORED: &[&str] = &[
+    "2147483648",
+    "-2147483649",
+    "2147483647.5",
+    "-2147483648.5",
+    "1E300",
+    "Q#",
+    "P#",
+    "Z#",
+    "-0.5",
+    "1.999",
+    "S$",
+    "\"T\"",
+    "G",
+];
+
+/// What changes the arrays or the variables that name them.
+const CHANGES: &[&str] = &[
+    "PUSH AI%,G",
+    "PUSH AR#,0.5",
+    "X#=POP(AR#)",
+    "K%=POP(KI%)",
+    "RESIZE AI%,12",
+    "RESIZE AR#,3",
+    "FILL AI%,G",
+    "FILL AR#,Q#",
+    "W=AR#",
+    "W=AI%",
+    "W=AS$",
+    "W=S$",
+    "W=3",
+    "W2=W",
+    "W=M2",
+    "P=AI%",
+    "M=AR#",
+    "AI%=KI%",
+];
+
 struct Gen<'r> {
     r: &'r mut Rng,
+    /// Whether the loops read and write array elements.
+    arrays: bool,
     /// Labels made so far, for GOTOs out of and into loops.
     labels: u32,
     /// Loop depth now, so that nested loops stay few.
@@ -110,9 +200,11 @@ struct Gen<'r> {
 
 impl Gen<'_> {
     fn leaf(&mut self) -> String {
-        match self.r.below(9) {
+        match self.r.below(11) {
             0..=4 => self.r.pick(NUMERIC).to_string(),
             5..=7 => self.r.pick(NUMBERS).to_string(),
+            9 | 10 if self.arrays => self.element(),
+            9 | 10 => self.r.pick(NUMERIC).to_string(),
             // The string, which native code must leave to the
             // interpreter's error or comparison.
             _ => self.r.pick(&["S$", "A", "B"]).to_string(),
@@ -166,6 +258,92 @@ impl Gen<'_> {
         }
     }
 
+    /// An index: mostly within the arrays, sometimes a variable of any
+    /// kind, which may be past them or not a number.
+    fn index(&mut self) -> String {
+        match self.r.below(12) {
+            0..=10 => self.r.pick(INDEXES).to_string(),
+            _ => self.r.pick(NUMERIC).to_string(),
+        }
+    }
+
+    /// An array element: of each kind and shape, flat and with more
+    /// indexes than dimensions, through a variable that may name another
+    /// array or no array, and indexed by an element.
+    fn element(&mut self) -> String {
+        let shape = match self.r.below(12) {
+            9 => 12,
+            n => n,
+        };
+        self.shaped(shape, None)
+    }
+
+    /// [`Gen::element`] with one index at an edge or not a number, or two
+    /// indexes on an array of one dimension, for a statement that runs on
+    /// one iteration.
+    fn bad_element(&mut self) -> String {
+        let shape = self.r.below(13);
+        let bad = self.r.pick(BAD_INDEXES);
+        self.shaped(shape, Some(bad))
+    }
+
+    fn shaped(&mut self, shape: usize, bad: Option<&str>) -> String {
+        let i = bad.map_or_else(|| self.index(), str::to_string);
+        match shape {
+            0..=5 => format!("{}[{i}]", self.r.pick(BASES)),
+            6 | 7 => format!("{}[{},{i}]", self.r.pick(&["M2", "P"]), self.index()),
+            8 => format!("{}[{i}]", self.r.pick(&["M2", "P", "M3"])),
+            9 => format!("{}[{i},{}]", self.r.pick(BASES), self.index()),
+            10 => format!("M3[{},{i},{}]", self.index(), self.index()),
+            _ => format!("{}[KI%[{i}]]", self.r.pick(BASES)),
+        }
+    }
+
+    /// A statement on array elements.
+    fn array_statement(&mut self) -> String {
+        let n = self.r.below(12);
+        match self.r.below(10) {
+            0 | 1 => format!("{}={}", self.element(), self.expr(1)),
+            2 => format!("{}={}", self.r.pick(TARGETS), self.element()),
+            3 => format!(
+                "{}={} {} {}",
+                self.r.pick(TARGETS),
+                self.element(),
+                self.r.pick(OPERATORS),
+                self.element()
+            ),
+            4 => match self.r.below(2) {
+                0 => format!("INC {}", self.element()),
+                _ => format!("INC {},{}", self.element(), self.leaf()),
+            },
+            // Elements read and written before and after a statement's end
+            // in one run of statements.
+            5 => {
+                let t = self.r.pick(&["A", "K%", "X#"]);
+                format!(
+                    "{t}={}+1:{}={t}*2:{}={}",
+                    self.element(),
+                    self.element(),
+                    self.r.pick(TARGETS),
+                    self.element()
+                )
+            }
+            // On one iteration, the arrays change size or contents, or a
+            // variable comes to name another array, a string or a number.
+            6 => format!("IF G=={n} THEN {}", self.r.pick(CHANGES)),
+            7 => format!("IF G=={n} THEN {}={}", self.element(), self.r.pick(STORED)),
+            8 => format!("{}=LD({})", self.r.pick(TARGETS), self.leaf()),
+            _ => match self.r.below(2) {
+                0 => format!("IF G=={n} THEN {}={}", self.bad_element(), self.leaf()),
+                _ => format!(
+                    "IF G=={n} THEN {}={}",
+                    self.r.pick(TARGETS),
+                    self.bad_element()
+                ),
+            },
+        }
+    }
+
     fn assignment(&mut self) -> String {
         let to = self.r.pick(TARGETS);
         match self.r.below(8) {
@@ -177,7 +355,8 @@ impl Gen<'_> {
 
     /// A statement of a loop's body; `counter` is the loop's own, if any.
     fn statement(&mut self, counter: Option<&str>) -> String {
-        match self.r.below(30) {
+        match self.r.below(40) {
+            30..=39 if self.arrays => self.array_statement(),
             // Divisors and shift counts at the edges, as constants the
             // entry carries and as variables.
             24 | 25 => format!(
@@ -366,7 +545,10 @@ impl Gen<'_> {
 fn setup(r: &mut Rng) -> String {
     let mut s = String::from(
         "VAR A,B,C,K%,L%,X#,I,J,T,U,G,H,N,S$\nDIM M[3]\n\
-         P#=1E308*10:Q#=P#-P#:Z#=-0.0:S$=\"S\":M[1]=4\n",
+         P#=1E308*10:Q#=P#-P#:Z#=-0.0:S$=\"S\":M[1]=4\n\
+         VAR W,W2,P,AI%[8],AR#[8],AS$[8],KI%[8],M2[4,4],M3[4,4,4]\n\
+         W=AI%:W2=AI%:P=M2:AS$[1]=\"E\":AR#[2]=0.25:M2[1,2]=5:M3[1,2,1]=-3\n\
+         KI%[1]=3:KI%[2]=7:KI%[3]=1:KI%[6]=-1:KI%[7]=8\n",
     );
     for v in ["A", "B", "C", "K%", "L%", "X#", "T", "U"] {
         let n = r.pick(NUMBERS);
@@ -383,11 +565,14 @@ fn setup(r: &mut Rng) -> String {
     s
 }
 
-/// One program: a loop at the top level or in a DEF, then the variables.
-fn program(r: &mut Rng) -> String {
+/// One program: a loop at the top level or in a DEF, then the variables;
+/// and whether its loops read and write array elements.
+fn program(r: &mut Rng) -> (String, bool) {
     let mut s = setup(r);
+    let arrays = r.chance(2);
     let mut g = Gen {
         r,
+        arrays,
         labels: 0,
         depth: 0,
     };
@@ -397,16 +582,28 @@ fn program(r: &mut Rng) -> String {
     let main = main.join("\n");
     match g.r.below(5) {
         // In a DEF, with locals of the globals' names, or on the globals.
+        // Its own A, P and W, an array of the caller's in P and W.
         0 => {
             s += &format!(
-                "DEF F V\nVAR A=V,B,K%,X#,I,J,G\n{main}\n?A;B;K%;X#;I;J\nEND\nF 2\nF 1.5\n"
+                "DEF F V,P\nVAR A=V,B,K%,X#,I,J,G,W=P\n{main}\n?A;B;K%;X#;I;J\nEND\nF 2,AI%\nF 1.5,M2\n"
             )
         }
         1 => s += &format!("DEF F\n{main}\nEND\nF\nG=0\nF\n"),
         _ => s += &format!("{main}\n"),
     }
-    s + "?A;B;C;K%;L%;X#;I;J;T;U;G;H\n"
+    (s + "?A;B;C;K%;L%;X#;I;J;T;U;G;H\n" + LOCAL_ARRAYS, arrays)
 }
+
+/// A function with a local array, which a loop fills on each call.
+const LOCAL_ARRAYS: &str = "\
+DEF LD(K)
+ VAR LA%[4],T%
+ FOR T%=0 TO 3
+  LA%[T%]=K+T%
+ NEXT
+ RETURN LA%[K AND 3]+LA%[3]
+END
+";
 
 /// How a program is run.
 #[derive(Clone, Copy, Debug)]
@@ -522,25 +719,36 @@ fn random_loops_run_the_same_three_ways() {
         .and_then(|n| n.parse().ok())
         .unwrap_or(0x4A17_0BAD_C0DE_0001u64);
     let mut r = Rng(seed | 1);
-    let (mut compiled, mut native) = (0, 0);
+    // Programs that compiled and programs in which native code ran,
+    // without array elements and with them.
+    let (mut compiled, mut native) = ([0; 2], [0; 2]);
     let watched = watchdog();
     for _ in 0..count {
-        let source = program(&mut r);
+        let (source, arrays) = program(&mut r);
         if let Ok(mut w) = watched.lock() {
             w.0 += 1;
             w.1.clone_from(&source);
         }
         let (c, n) = check(&source);
-        compiled += usize::from(c);
-        native += usize::from(n);
+        compiled[usize::from(arrays)] += usize::from(c);
+        native[usize::from(arrays)] += usize::from(n);
     }
-    println!("{count} programs, {compiled} compiled, native code ran in {native}");
-    assert!(compiled * 10 >= count * 9, "{compiled} of {count} compiled");
+    println!(
+        "{count} programs, {} compiled, native code ran in {}; with arrays {} and {}",
+        compiled[0] + compiled[1],
+        native[0] + native[1],
+        compiled[1],
+        native[1]
+    );
+    let all = compiled[0] + compiled[1];
+    assert!(all * 10 >= count * 9, "{all} of {count} compiled");
     // Native code must run in most programs, or this tests nothing of it.
     if cfg!(feature = "jit") && !cfg!(miri) {
         assert!(
-            native * 10 >= compiled * 6,
-            "native code ran in {native} of {compiled}"
+            native[0] * 10 >= compiled[0] * 6,
+            "native code ran in {} of {}",
+            native[0],
+            compiled[0]
         );
     }
 }
