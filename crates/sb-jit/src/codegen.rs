@@ -1599,7 +1599,7 @@ mod tests {
         assert_eq!(CTX_DEPTH as usize, 60);
         assert_eq!(ctx_stack(0), (64, 72));
         assert_eq!(ctx_stack(15), (304, 312));
-        assert_eq!(size_of::<Ctx>(), 320);
+        assert_eq!(size_of::<Ctx>(), 328);
         let add = add as extern "C" fn(*mut Ctx, *const Slot, u32, u64) -> u32 as usize;
         let echo = echo as extern "C" fn(*mut Ctx, u32, u64) -> u32 as usize;
         for (b, want) in [

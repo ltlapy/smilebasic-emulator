@@ -350,6 +350,9 @@ pub struct Ctx {
     pub entry: u32,
     pub depth: u32,
     pub stack: [Number; MOST_STACK],
+    /// For the caller's viewer to count the views it fills in a call. The
+    /// code does not touch it.
+    pub fills: u32,
 }
 
 impl Ctx {
@@ -364,6 +367,7 @@ impl Ctx {
             entry: 0,
             depth: 0,
             stack: [Number::default(); MOST_STACK],
+            fills: 0,
         }
     }
 }

@@ -91,6 +91,14 @@ const FAILING_SHARE: u64 = 8;
 const EARN_AFTER: u64 = 64;
 const EARN_UNITS: u64 = 24;
 
+/// What filling a view costs, in the instructions of the program that
+/// native code must run to make up for it: a helper call is about 95
+/// instructions, and native code saves about 10 per instruction of the
+/// program. A call's fills come off what it ran before the earning rule
+/// counts it, so a region that fills its views again after every call of
+/// a host command, for a few instructions of the program, is given up.
+const VIEW_UNITS: u64 = 10;
+
 /// The number of times a loop's head runs before its loop is compiled.
 /// Compiling costs about a millisecond per entry on a handheld
 /// (docs/performance/jit-design.md). A loop that runs fewer times than this
@@ -198,8 +206,9 @@ struct Region {
     code: j::Code,
     runs: Cell<u64>,
     failures: Cell<u64>,
-    /// The budget its calls have used: the instructions of the program
-    /// that native code ran.
+    /// The budget its calls have used, the instructions of the program
+    /// that native code ran, less [`VIEW_UNITS`] for each view a call
+    /// filled.
     units: Cell<u64>,
     /// Whether it failed too often or earned too little, and is left to
     /// the interpreter.
@@ -495,7 +504,8 @@ impl Native {
         }
         let (to, rest) = (ctx.pc as usize, ctx.left);
         let runs = region.runs.get() + 1;
-        let units = region.units.get() + left.saturating_sub(rest);
+        let ran = left.saturating_sub(rest);
+        let units = region.units.get() + ran.saturating_sub(u64::from(ctx.fills) * VIEW_UNITS);
         let failures = region.failures.get() + u64::from(status != j::EXIT);
         region.runs.set(runs);
         region.units.set(units);
