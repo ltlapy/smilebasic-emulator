@@ -22,7 +22,8 @@ mod slot;
 mod tests;
 
 use sb_runtime::storage::meta::project_meta;
-use sb_runtime::storage::{FileKind, Storage, check_project_name};
+use sb_runtime::storage::names::check_project_name;
+use sb_runtime::storage::{FileKind, Storage};
 use sdl3::keyboard::Keycode;
 use std::path::PathBuf;
 use std::time::SystemTime;

@@ -18,8 +18,9 @@ use crate::graphics::image::{self, Image};
 use crate::graphics::{GRP_SIZE, PAGES};
 use crate::runtime::{Runtime, command::Command};
 use crate::storage::confirm::FileAction;
+use crate::storage::names::{FileRef, NamedKind};
 use crate::storage::sbfile::{self, Data, DataValues};
-use crate::storage::{self, FileKind, FileRef, NamedKind, StorageError};
+use crate::storage::{self, FileKind, StorageError};
 
 /// JPEG quality when SAVEG is not given one.
 const JPEG_QUALITY: i32 = 60;
@@ -41,7 +42,7 @@ fn page_arg(v: &Value) -> Result<usize> {
 /// The kind of a file named for reading, whose type cannot be omitted.
 fn read_kind(spec: &str) -> Option<FileKind> {
     spec.contains(':')
-        .then(|| storage::parse_read_name(spec, FileKind::Txt).ok())
+        .then(|| storage::names::parse_read_name(spec, FileKind::Txt).ok())
         .flatten()
         .map(|f| f.kind)
 }
@@ -76,7 +77,7 @@ fn value_type(spec: &str) -> Result<()> {
 /// PNG images as GRP files: `#TOOL`'s `PNG:ICONED.PNG` is its
 /// `GRP:ICONED.PNG`.
 fn png_as_grp(spec: &str) -> std::borrow::Cow<'_, str> {
-    match storage::split_name(spec).and_then(|parts| parts.kind) {
+    match storage::names::split_name(spec).and_then(|parts| parts.kind) {
         Some(NamedKind::Png) => format!("GRP:{}", &spec[4..]).into(),
         _ => spec.into(),
     }
@@ -85,7 +86,7 @@ fn png_as_grp(spec: &str) -> std::borrow::Cow<'_, str> {
 /// SAVEG's type of file, checked the same way as for SAVEV: GRP, JPG or
 /// none, which is GRP. `TXT:`, `DAT:` and `PNG:` are File type mismatch.
 fn saveg_type(spec: &str) -> Result<()> {
-    match storage::split_name(spec).and_then(|parts| parts.kind) {
+    match storage::names::split_name(spec).and_then(|parts| parts.kind) {
         None | Some(NamedKind::File(FileKind::Grp | FileKind::Jpg)) => Ok(()),
         Some(kind) => {
             let detail = format!("{} file", kind.name());
@@ -570,7 +571,7 @@ impl Runtime {
     /// the name check. JPG and DAT files load, and so do files named with
     /// any project.
     fn loadg_type(&self, spec: &str) -> Result<()> {
-        let Some(parts) = storage::split_name(spec) else {
+        let Some(parts) = storage::names::split_name(spec) else {
             return Ok(());
         };
         match parts.kind {

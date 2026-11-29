@@ -55,7 +55,7 @@ pub fn export_target(project: &str, dest: &Path) -> PathBuf {
 pub fn import_name(folder: &Path) -> String {
     match folder.file_name().and_then(|n| n.to_str()) {
         Some(SB4_WORKSPACE) | None => IMPORTED_WORKSPACE.to_string(),
-        Some(name) => crate::storage::suggest_project_name(name),
+        Some(name) => crate::storage::names::suggest_project_name(name),
     }
 }
 

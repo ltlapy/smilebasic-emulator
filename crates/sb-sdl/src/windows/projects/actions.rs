@@ -5,8 +5,9 @@
 use sb_runtime::graphics::image;
 use sb_runtime::storage::confirm::{project_label, switch_lines};
 use sb_runtime::storage::meta::ICON_SIZE;
+use sb_runtime::storage::names::suggest_project_name;
 use sb_runtime::storage::transfer;
-use sb_runtime::storage::{self, FileKind, Storage, suggest_project_name};
+use sb_runtime::storage::{self, FileKind, Storage};
 use std::path::{Path, PathBuf};
 
 use super::name_box::Naming;

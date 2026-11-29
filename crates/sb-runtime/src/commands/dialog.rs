@@ -292,7 +292,9 @@ impl Runtime {
                 // checked the same way SmileBASIC 4's file commands check a
                 // name, and it must have no project.
                 let initial = shortened(&text(initial)?, max);
-                if !storage::split_name(&initial).is_some_and(|parts| parts.project.is_none()) {
+                if !storage::names::split_name(&initial)
+                    .is_some_and(|parts| parts.project.is_none())
+                {
                     let detail = format!("{initial:?}");
                     let error = Error::with_detail(ErrorKind::IllegalFileName, detail);
                     return Err(error.of_arg(0));

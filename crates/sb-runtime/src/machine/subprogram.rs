@@ -72,7 +72,7 @@ impl Machine {
         }
         // Named the same way LOAD names a file, so that the name cannot
         // leave its project's folder.
-        let file = storage::parse_read_name(file, FileKind::Txt)?;
+        let file = storage::names::parse_read_name(file, FileKind::Txt)?;
         if file.kind != FileKind::Txt {
             return Err(StorageError::BadKind(file.kind.name().to_string()));
         }

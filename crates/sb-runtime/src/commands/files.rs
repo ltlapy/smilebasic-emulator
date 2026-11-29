@@ -15,11 +15,11 @@ use crate::args::{checking, no_form, slot_arg};
 use crate::graphics::text::CONSOLE;
 use crate::runtime::{Runtime, SLOTS, command::Command};
 use crate::storage::confirm::{Ask, Confirm, FileAction, FileConfirm, project_label, switch_lines};
-use crate::storage::sbfile;
-use crate::storage::{
-    self, FileKind, FileRef, NameError, NamedKind, StorageError, parse_file_name, parse_listing,
-    parse_read_name,
+use crate::storage::names::{
+    FileRef, NameError, NamedKind, parse_file_name, parse_listing, parse_read_name,
 };
+use crate::storage::sbfile;
+use crate::storage::{self, FileKind, StorageError};
 
 pub(crate) fn str_arg(v: &Value) -> Result<String> {
     Ok(String::from_utf16_lossy(&v.clone().into_str()?.borrow()))
@@ -103,7 +103,7 @@ impl Runtime {
                 self.direct_only(ErrorKind::CantUseInProgram)?;
                 let name = match str_arg(&args[0])?.as_str() {
                     "" => String::new(),
-                    name => storage::check_project_name(name).map_err(|_| {
+                    name => storage::names::check_project_name(name).map_err(|_| {
                         Error::with_detail(ErrorKind::IllegalProjectName, format!("{name:?}"))
                     })?,
                 };
@@ -441,7 +441,7 @@ impl Runtime {
         self.refuse_system_project(spec)?;
         // A project part counts before the name is checked: a main
         // program's `SAVEV "TXT:/#A"` is refused this way too.
-        let project = storage::split_name(spec).is_some_and(|parts| parts.project.is_some());
+        let project = storage::names::split_name(spec).is_some_and(|parts| parts.project.is_some());
         match project {
             true if !self.direct && self.env_type == 0 => {
                 Err(ErrorKind::CantAccessOtherProject.into())
@@ -754,7 +754,7 @@ fn refuse_project(spec: &str) -> Result<()> {
 /// type mismatch, before anything is asked. A second name without a
 /// type takes the type of the first.
 fn same_type(from: &str, to: &str) -> Result<()> {
-    let kind_of = |spec| storage::split_name(spec).map(|parts| parts.kind);
+    let kind_of = |spec| storage::names::split_name(spec).map(|parts| parts.kind);
     let (Some(kind), Some(Some(to_kind))) = (kind_of(from), kind_of(to)) else {
         return Ok(());
     };
@@ -793,7 +793,7 @@ fn name_error(error: NameError, spec: &str) -> Error {
 /// project or file name of over 32 characters, both numbering the
 /// argument (`(CHKFILE:1)`).
 pub(crate) fn check_file_name(spec: &str, arg: usize) -> Result<()> {
-    match storage::file_name_error(spec) {
+    match storage::names::file_name_error(spec) {
         Some(error) => Err(name_error(error, spec).of_arg(arg)),
         None => Ok(()),
     }
@@ -805,7 +805,7 @@ pub(crate) fn check_file_name(spec: &str, arg: usize) -> Result<()> {
 /// name is refused without the argument's number.
 // UNVERIFIED: the same for FILES() as for the command.
 fn check_listing_name(spec: &str) -> Result<()> {
-    match storage::listing_name_error(spec) {
+    match storage::names::listing_name_error(spec) {
         Some(error) if spec != "//" => Err(name_error(error, spec)),
         _ => Ok(()),
     }
@@ -816,11 +816,11 @@ fn check_listing_name(spec: &str) -> Result<()> {
 /// type other than TXT, is File type mismatch before the rest is checked:
 /// `EXEC "DAT:",1` is error 77, not 71.
 pub(crate) fn check_exec_name(spec: &str) -> Result<()> {
-    let error = match storage::split_name(spec) {
+    let error = match storage::names::split_name(spec) {
         None => Some(NameError::Illegal),
         Some(_) => {
             program_type(spec)?;
-            storage::file_name_error(spec)
+            storage::names::file_name_error(spec)
         }
     };
     match error {
@@ -834,7 +834,7 @@ pub(crate) fn check_exec_name(spec: &str) -> Result<()> {
 /// such a file or not. An unknown type (`GRP0:`) is refused earlier, by
 /// [`check_file_name`].
 fn program_type(spec: &str) -> Result<()> {
-    match storage::split_name(spec).and_then(|parts| parts.kind) {
+    match storage::names::split_name(spec).and_then(|parts| parts.kind) {
         None | Some(NamedKind::File(FileKind::Txt)) => Ok(()),
         Some(kind) => {
             let detail = format!("{} file", kind.name());

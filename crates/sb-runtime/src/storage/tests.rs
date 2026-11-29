@@ -1,3 +1,4 @@
+use super::names::*;
 use super::*;
 
 /// A fresh folder under the system temp directory, removed on drop.

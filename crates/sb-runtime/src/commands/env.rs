@@ -253,7 +253,7 @@ impl Runtime {
             (Command::Metaload, Want::Outs(0), [name]) => {
                 let name = match string_arg(name)?.as_str() {
                     "" => String::new(),
-                    name => storage::check_project_name(name).map_err(|_| {
+                    name => storage::names::check_project_name(name).map_err(|_| {
                         Error::with_detail(ErrorKind::IllegalProjectName, format!("{name:?}"))
                     })?,
                 };

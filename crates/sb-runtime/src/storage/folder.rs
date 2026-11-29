@@ -7,7 +7,8 @@ use std::collections::BTreeSet;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::{FileKind, check_name, file_label, folder_project_name, is_windows_device};
+use super::names::check_name;
+use super::{FileKind, file_label, folder_project_name, is_windows_device};
 
 /// The forms of a name in the user's folder, in the order they win when
 /// two files map to the same type and name.
