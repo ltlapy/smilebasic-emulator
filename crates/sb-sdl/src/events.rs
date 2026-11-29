@@ -898,12 +898,6 @@ pub fn window_mode_keys(
     false
 }
 
-/// The Simple UI's hotkeys, ahead of every screen. Select+A, or F8, opens
-/// and closes the pause menu, over a dialog too; that A goes nowhere else.
-/// Select+Start quits the same as the menu's Quit does, and the release
-/// of that Start does not count as a release of the + button. The welcome
-/// screen opens no menu. `restart` says whether the menu offers Restart.
-/// Returns true when the event went to one of these.
 /// Opens the Simple UI's pause menu, unless a screen that allows none
 /// shows. `restart` says whether it offers Restart.
 pub fn open_pause_menu(machine: &Machine, screens: &mut Screens, restart: bool, size: (u32, u32)) {
@@ -916,6 +910,12 @@ pub fn open_pause_menu(machine: &Machine, screens: &mut Screens, restart: bool, 
     screens.pause_menu = Some(PauseMenu::new(running, program, restart, settings, size));
 }
 
+/// The Simple UI's hotkeys, ahead of every screen. Select+A, or F8, opens
+/// and closes the pause menu, over a dialog too; that A goes nowhere else.
+/// Select+Start quits the same as the menu's Quit does, and the release
+/// of that Start does not count as a release of the + button. The welcome
+/// screen opens no menu. `restart` says whether the menu offers Restart.
+/// Returns true when the event went to one of these.
 pub fn pause_hotkeys(
     event: &Event,
     inputs: &mut Inputs,
