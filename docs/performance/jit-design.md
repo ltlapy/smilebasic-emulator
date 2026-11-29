@@ -1513,11 +1513,31 @@ Not measured yet: aarch64, the device, and the games of the census.
   resumes at the statement after one, by the rule above, when that
   pays; nothing was done for them beyond that.
 
+### Checks
+
+At the last commit of this stage's code:
+
+- every test in the default, `jit`, and `jit` with `unchecked-vars`
+  builds, and clippy in the default and `jit` builds;
+- `tests/jit_random.rs` on 36,000 programs in a `release` build
+  (35,675 compiled, native code ran in 28,473, and in 14,098 of the
+  17,861 with arrays), and `tests/fuse_random.rs`, whose programs call
+  the test host's commands and builtins in loops, on 100,000;
+- AddressSanitizer (nightly `-Zsanitizer=address`, x86-64) on the unit
+  tests of both crates and every integration test but the timed
+  `many_loops_start_quickly`: no report;
+- aarch64: `tools/build_handheld.py --rootless --jit --test`, every
+  test under qemu-user, generated code included.
+
+TPERF's checksums are equal in the default, `SB_JIT=0`, stage 3 and
+stage 5 builds for each scene measured, on x86-64. Not measured on
+aarch64 yet.
+
 ### What is left
 
 The census of the ten games with this stage, to see which loops it
-reaches; aarch64 under qemu and the device; the long random batch and
-AddressSanitizer on the final code; a device kit.
+reaches; instruction counts on aarch64 and times on the device, with a
+kit for it; the `jit` build's interpreter cost.
 
 ## Rules for work on native code
 
