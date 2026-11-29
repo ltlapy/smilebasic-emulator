@@ -31,11 +31,21 @@
 //! element functions. Pure builtins in chain steps are calls of helpers
 //! that run the builtin's own function.
 //!
+//! The entries that work on numbers on the stack (`Push`, `Binary`,
+//! `Truthy`, `JumpIfFalse`, `Index1Vars` and the others [`stack_form`]
+//! names) have native forms on stack values: the number at each depth of
+//! the stack, counted from the loop's head, is kept in a register, and
+//! [`Native::enter`] pushes the ones native code hands back when it
+//! returns. A push of anything but a number leaves native code before
+//! that entry.
+//!
 //! PROTOTYPE LIMITS, each needed by the full version:
-//! - only loops in which every entry is a chain or a stack-free entry are
-//!   compiled: no builtins but the pure ones of chains, no DEF calls,
-//!   GOSUBs, host calls or stack entries, so no array elements of three or
-//!   four indexes;
+//! - no DEF calls, GOSUBs, host calls or builtins but the pure ones: a
+//!   loop with one of them has no region;
+//! - an array or a string on the stack (`INC M%[J]`, a string argument)
+//!   has no native form, so no array elements of three or four indexes;
+//! - a region that runs too little of the program per call is given up
+//!   ([`EARN_UNITS`]), by a count over all its calls;
 //! - a pure builtin is a call of a helper, which builds its arguments as
 //!   values;
 //! - a view lives for one call of native code, so a loop entered often
@@ -68,6 +78,18 @@ const MOST_ENTRIES: usize = 64;
 /// [`FAILING_SHARE`], is left to the interpreter from then on.
 const MOST_FAILURES: u64 = 16;
 const FAILING_SHARE: u64 = 8;
+
+/// A region must earn its calls. Entering and leaving native code costs
+/// about 245 instructions on x86-64 more than interpreting the first
+/// entries, and native code saves about 10 for each instruction of the
+/// program it runs (docs/performance/jit-design.md, "Regions that
+/// continue after calls"). A region that has been called [`EARN_AFTER`]
+/// times or more and has run fewer than [`EARN_UNITS`] instructions of
+/// the program per call, over all its calls, is left to the interpreter
+/// from then on: one that leaves each time round before an entry that
+/// declines, or between two calls that sit close together.
+const EARN_AFTER: u64 = 64;
+const EARN_UNITS: u64 = 24;
 
 /// The number of times a loop's head runs before its loop is compiled.
 /// Compiling costs about a millisecond per entry on a handheld
@@ -167,6 +189,12 @@ struct Region {
     code: j::Code,
     runs: Cell<u64>,
     failures: Cell<u64>,
+    /// The budget its calls have used: the instructions of the program
+    /// that native code ran.
+    units: Cell<u64>,
+    /// Whether it failed too often or earned too little, and is left to
+    /// the interpreter.
+    given_up: Cell<bool>,
     /// The views of a call, [`j::Code::views`] of them, emptied before
     /// each call.
     views: RefCell<Box<[j::View]>>,
@@ -279,6 +307,7 @@ impl Native {
         program: &Compiled,
         head: u32,
         vars: &mut Vars,
+        stack: &mut Vec<Value>,
         pc: usize,
         left: u64,
     ) -> Entered<'_> {
@@ -311,8 +340,7 @@ impl Native {
                 }
             }
         };
-        let (runs, failures) = (region.runs.get(), region.failures.get());
-        if failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs {
+        if region.given_up.get() {
             return Entered::Interpret(&h.original);
         }
         let [(globals, globals_len), (locals, locals_len)] = vars.native_tables();
@@ -344,8 +372,22 @@ impl Native {
         // unwinds through it.
         let status = unsafe { helpers::run(&region.code, &mut ctx) };
         drop(views);
-        region.runs.set(runs + 1);
+        hand_over(&ctx, stack);
         let (to, rest) = (ctx.pc as usize, ctx.left);
+        let runs = region.runs.get() + 1;
+        let units = region.units.get() + left.saturating_sub(rest);
+        let failures = region.failures.get() + u64::from(status != j::EXIT);
+        region.runs.set(runs);
+        region.units.set(units);
+        region.failures.set(failures);
+        if status != j::EXIT {
+            count_failure();
+        }
+        let failing = failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs;
+        let idle = runs >= EARN_AFTER && units < runs * EARN_UNITS;
+        if failing || idle {
+            give_up(region);
+        }
         match status {
             // Native code that ran nothing would be entered again
             // immediately, without end: the head's own entry runs instead. `run_fused` has
@@ -353,13 +395,23 @@ impl Native {
             // code, not something a program can make happen.
             j::EXIT if (to, rest) == (pc, left) => Entered::Interpret(&h.original),
             j::EXIT => Entered::Ran { pc: to, left: rest },
-            _ => {
-                region.failures.set(failures + 1);
-                count_failure(failures + 1, runs + 1);
-                Entered::Failed { pc: to, left: rest }
-            }
+            _ => Entered::Failed { pc: to, left: rest },
         }
     }
+}
+
+/// Pushes the stack values native code left in `ctx`, bottom first: the
+/// numbers the interpreter's entries would have left on the stack up to
+/// the point where native code stopped.
+fn hand_over(ctx: &j::Ctx, stack: &mut Vec<Value>) {
+    let left = ctx.stack.iter().take(ctx.depth as usize);
+    stack.extend(left.map(|n| match n.tag {
+        t if t == u32::from(INT_TAG) => Value::Int(n.bits as i32),
+        t if t == u32::from(REAL_TAG) => Value::Real(f64::from_bits(n.bits)),
+        // Native code writes stack values with one of the two tags only
+        // (sb_jit's `write_stack`); no program can make it write another.
+        tag => unreachable!("native code left a stack value with tag {tag}"),
+    }));
 }
 
 /// The views of a call of `region`, each emptied: `None` if they are
@@ -374,16 +426,21 @@ fn empty_views(region: &Region) -> Option<std::cell::RefMut<'_, Box<[j::View]>>>
     Some(views)
 }
 
-/// Counts a failure of a region in [`Stats`], and the region as given up
-/// if it now has failed often enough: a region given up is not entered
-/// again, so this is the only time it crosses the line.
+/// Counts a failure of a region in [`Stats`].
 #[cold]
-fn count_failure(failures: u64, runs: u64) {
+fn count_failure() {
     let mut stats = stats();
     stats.failures += 1;
-    if failures >= MOST_FAILURES && failures * FAILING_SHARE >= runs {
-        stats.given_up += 1;
-    }
+    STATS.with(|s| s.set(stats));
+}
+
+/// Leaves `region` to the interpreter from now on, and counts it in
+/// [`Stats`]: a region given up is not called again, so this runs once.
+#[cold]
+fn give_up(region: &Region) {
+    region.given_up.set(true);
+    let mut stats = stats();
+    stats.given_up += 1;
     STATS.with(|s| s.set(stats));
 }
 
@@ -430,6 +487,8 @@ fn make<'a>(program: &Compiled, table: &Table, h: &'a Head) -> Option<&'a Region
         code,
         runs: Cell::new(0),
         failures: Cell::new(0),
+        units: Cell::new(0),
+        given_up: Cell::new(false),
         views: RefCell::new(views),
     };
     // Only this call sets it, after `countdown` went to 0.
@@ -466,11 +525,18 @@ fn layout() -> j::Layout {
     }
 }
 
-/// An entry's native form, and the addresses that can follow it.
+/// An entry's native form, and the addresses that can follow it, each with
+/// the depth of the stack there.
 struct Lowered {
     entry: j::Entry,
-    next: Vec<usize>,
+    next: Vec<(usize, u8)>,
 }
+
+/// The depth [`attach`] gives the stack where it only asks which entries
+/// have native forms and where they lead: deep enough for what an entry
+/// takes, with room for what it pushes. A loop's entries get their own
+/// depths, from 0 at the head, in [`closes`] and [`gather`].
+const SOME_DEPTH: u8 = j::MOST_STACK as u8 / 2;
 
 /// Finds the loops of `program` that may have native code and puts
 /// [`FastOp::Native`] at the head of each. Runs after
@@ -495,7 +561,7 @@ pub(crate) fn attach(program: &mut Compiled) {
     // Each jump back, as (head, from), between entries with native forms.
     let mut back = Vec::new();
     for pc in 0..program.fast.len() {
-        goes_to(program, pc, &mut |to| {
+        goes_to(program, pc, SOME_DEPTH, &mut |to, _| {
             if to <= pc {
                 back.push((to, pc));
             }
@@ -509,7 +575,7 @@ pub(crate) fn attach(program: &mut Compiled) {
             h.end = from;
             continue;
         }
-        if !goes_to(program, head, &mut |_| {}) {
+        if !goes_to(program, head, 0, &mut |_, _| {}) {
             continue;
         }
         heads.push(Head {
@@ -544,10 +610,11 @@ pub(crate) fn attach(program: &mut Compiled) {
     }
 }
 
-/// Whether the entry at `pc` has a native form, calling `to` with each
-/// address that can follow it if it has. It allocates nothing: what [`lower`]
-/// would make of the entry, but for a chain's list of steps.
-fn goes_to(program: &Compiled, pc: usize, to: &mut dyn FnMut(usize)) -> bool {
+/// Whether the entry at `pc` has a native form with the stack `depth`
+/// deep, calling `to` with each address that can follow it, and the depth
+/// there, if it has. It allocates nothing: what [`lower`] would make of the
+/// entry, but for its list of steps.
+fn goes_to(program: &Compiled, pc: usize, depth: u8, to: &mut dyn FnMut(usize, u8)) -> bool {
     let p = Places {
         globals: program.globals.len(),
         constants: &program.constants,
@@ -555,31 +622,75 @@ fn goes_to(program: &Compiled, pc: usize, to: &mut dyn FnMut(usize)) -> bool {
     let Some(fast) = program.fast.get(pc) else {
         return false;
     };
-    match shape(program, &p, fast.op, pc) {
+    match shape(program, &p, fast.op, pc, depth) {
         None => false,
         Some(Shape::Step(step, next)) => {
-            to(next);
+            to(next, depth);
             if let Some(j::Step::Jump { target, .. }) = step {
-                to(target as usize);
+                to(target as usize, depth);
             }
             true
         }
         Some(Shape::For(_, [cont, exit])) => {
-            to(cont);
-            to(exit);
+            to(cont, depth);
+            to(exit, depth);
             true
         }
         Some(Shape::Chain(micro, next)) => {
-            if !micro.iter().all(|m| lower_micro(&p, m).is_some()) {
+            let Some(out) = chain_depth(&p, micro, depth) else {
                 return false;
-            }
-            to(next);
+            };
+            to(next, out);
             for m in micro {
                 if let Some(j::Step::Jump { target, .. }) = lower_micro(&p, m) {
-                    to(target as usize);
+                    to(target as usize, depth);
                 }
             }
             true
+        }
+        Some(Shape::Stack(form, next)) => {
+            to(next, form.out);
+            if let Some(target) = form.jump {
+                to(target as usize, form.out);
+            }
+            true
+        }
+    }
+}
+
+/// The depth of the stack after a chain's steps, from `depth` before them,
+/// if each has a native form. Only a chain's last steps push
+/// (`fuse::chain`), so its jumps and commits see the depth it starts at;
+/// a chain made otherwise has no native form.
+fn chain_depth(p: &Places, micro: &[Micro], depth: u8) -> Option<u8> {
+    let mut out = depth;
+    for m in micro {
+        match m {
+            Micro::Push(a) => {
+                p.operand(*a)?;
+                out = out
+                    .checked_add(1)
+                    .filter(|&d| usize::from(d) <= j::MOST_STACK)?;
+            }
+            _ if out != depth => return None,
+            m => {
+                lower_micro(p, m)?;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// Looks at the address `to`, reached with the stack `depth` deep, for
+/// [`closes`] and [`gather`]: whether it is new, and `None` if it was
+/// reached before at another depth, which native code cannot follow.
+fn reach(tried: &mut Vec<(usize, u8)>, to: usize, depth: u8) -> Option<bool> {
+    match tried.iter().find(|t| t.0 == to) {
+        Some(&(_, before)) if before == depth => Some(false),
+        Some(_) => None,
+        None => {
+            tried.push((to, depth));
+            Some(true)
         }
     }
 }
@@ -590,29 +701,33 @@ fn goes_to(program: &Compiled, pc: usize, to: &mut dyn FnMut(usize)) -> bool {
 fn closes(
     program: &Compiled,
     h: &Head,
-    tried: &mut Vec<usize>,
-    queue: &mut VecDeque<usize>,
+    tried: &mut Vec<(usize, u8)>,
+    queue: &mut VecDeque<(usize, u8)>,
 ) -> bool {
     let (head, end) = (h.pc, h.end);
     tried.clear();
     queue.clear();
-    tried.push(head);
-    queue.push_back(head);
-    let mut entries = 0;
-    while let Some(pc) = queue.pop_front() {
+    tried.push((head, 0));
+    queue.push_back((head, 0));
+    let (mut entries, mut back, mut apart) = (0, false, false);
+    while let Some((pc, depth)) = queue.pop_front() {
         entries += 1;
-        let mut back = false;
-        goes_to(program, pc, &mut |to| {
+        goes_to(program, pc, depth, &mut |to, depth| {
             back |= to == head;
-            if (head..=end).contains(&to)
-                && !tried.contains(&to)
-                && entries + queue.len() < MOST_ENTRIES
-                && goes_to(program, to, &mut |_| {})
-            {
-                tried.push(to);
-                queue.push_back(to);
+            if !(head..=end).contains(&to) || entries + queue.len() >= MOST_ENTRIES {
+                return;
+            }
+            match reach(tried, to, depth) {
+                Some(true) if goes_to(program, to, depth, &mut |_, _| {}) => {
+                    queue.push_back((to, depth));
+                }
+                Some(_) => {}
+                None => apart = true,
             }
         });
+        if apart {
+            return false;
+        }
         if back {
             return true;
         }
@@ -623,28 +738,30 @@ fn closes(
 /// The region of head `h`'s loop: the entries with native forms it reaches
 /// up to the last that goes back to the head, at most [`MOST_ENTRIES`];
 /// `None` if none of them goes back to the head, because a region that does
-/// not come back saves less than entering native code costs. Only the entries
+/// not come back saves less than entering native code costs, or if an
+/// entry is reached with the stack at two depths. Only the entries
 /// reached get their native forms.
 fn gather(program: &Compiled, table: &Table, h: &Head) -> Option<j::Region> {
     let (head, end) = (h.pc, h.end);
-    let first = lower(program, table, head)?;
+    let first = lower(program, table, head, 0)?;
     // Entries looked at, with or without a native form.
-    let mut tried = vec![head];
+    let mut tried = vec![(head, 0)];
     let mut queue = VecDeque::from([first]);
     let mut entries = Vec::new();
     let mut closes = false;
     while let Some(l) = queue.pop_front() {
-        closes |= l.next.contains(&head);
+        closes |= l.next.iter().any(|n| n.0 == head);
         entries.push(l.entry);
-        for &to in &l.next {
-            if !(head..=end).contains(&to) || tried.contains(&to) {
+        for &(to, depth) in &l.next {
+            if !(head..=end).contains(&to) {
                 continue;
             }
             if entries.len() + queue.len() >= MOST_ENTRIES {
                 break;
             }
-            tried.push(to);
-            queue.extend(lower(program, table, to));
+            if reach(&mut tried, to, depth)? {
+                queue.extend(lower(program, table, to, depth));
+            }
         }
     }
     let viewer = Some(helpers::view_address());
@@ -744,12 +861,31 @@ enum Shape<'a> {
     For(j::Body, [usize; 2]),
     /// A chain's steps, each to lower, then on to the address.
     Chain(&'a [Micro], usize),
+    /// An entry that works on the stack, with steps from [`stack_form`],
+    /// then on to the address.
+    Stack(StackForm, usize),
 }
 
-/// The shape of entry `op` at `pc`, if it has a native form. An entry
-/// that costs nothing has none: a loop of such entries would never use up
-/// the budget, and native code would not return.
-fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option<Shape<'a>> {
+/// What an entry that works on the stack leaves: the depth after it, the
+/// address it may jump to, and whether it declines instead of failing.
+#[derive(Clone, Copy)]
+struct StackForm {
+    out: u8,
+    jump: Option<u32>,
+    declines: bool,
+}
+
+/// The shape of entry `op` at `pc`, with the stack `depth` deep, if it has
+/// a native form. An entry that costs nothing has none: a loop of such
+/// entries would never use up the budget, and native code would not
+/// return.
+fn shape<'a>(
+    program: &'a Compiled,
+    p: &Places,
+    op: FastOp,
+    pc: usize,
+    depth: u8,
+) -> Option<Shape<'a>> {
     use FastOp as F;
     let fast = program.fast.get(pc).filter(|f| f.len > 0)?;
     let after = pc + usize::from(fast.len);
@@ -861,18 +997,34 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
             let micro = program.micro.get(first..first + usize::from(count))?;
             Some(Shape::Chain(micro, next as usize))
         }
-        // PROTOTYPE LIMIT: these use the stack or call out to the
-        // interpreter; a FOR's NEXT whose TO or STEP is one of its own
-        // slots reads them in an order native code does not keep.
-        F::ForNext { apart: false, .. }
-        | F::Slow
-        | F::Push(_)
+        // The entries that work on numbers on the stack.
+        F::Push(_)
         | F::Push2(..)
         | F::Store(_)
         | F::Swap
         | F::Reverse(_)
         | F::JumpIfFalse(_)
         | F::JumpIfTrue(_)
+        | F::Builtin { .. }
+        | F::Unary(_)
+        | F::Truthy
+        | F::Binary(_)
+        | F::Swapped(_)
+        | F::SwappedStore(..)
+        | F::Vars { .. }
+        | F::Under { .. }
+        | F::UnderStore { .. }
+        | F::Index1Vars { .. }
+        | F::Index1Nested { .. }
+        | F::StoreIndex1Vars { .. }
+        | F::StoreIndex1Nested { .. } => Some(Shape::Stack(stack_form(p, op, depth, None)?, after)),
+        // PROTOTYPE LIMIT: these call out to the interpreter, push
+        // something that is not a number (`Str`, `CallIdx` from the VM's
+        // state), or take an array from the stack, where native code
+        // keeps only numbers; a FOR's NEXT whose TO or STEP is one of its
+        // own slots reads them in an order native code does not keep.
+        F::ForNext { apart: false, .. }
+        | F::Slow
         | F::On { .. }
         | F::Gosub(_)
         | F::Return
@@ -881,35 +1033,225 @@ fn shape<'a>(program: &'a Compiled, p: &Places, op: FastOp, pc: usize) -> Option
         | F::ReturnValue
         | F::Call { .. }
         | F::Host { .. }
-        | F::Builtin { .. }
-        | F::Unary(_)
-        | F::Truthy
         | F::Str(_)
         | F::CallIdx
         | F::CallbackNext(_)
         | F::CallChain { .. }
-        | F::Binary(_)
-        | F::Swapped(_)
-        | F::SwappedStore(..)
-        | F::Vars { .. }
-        | F::Under { .. }
-        | F::UnderStore { .. }
         | F::Index1
         | F::Index2
-        | F::Index1Vars { .. }
-        | F::Index1Nested { .. }
         | F::StoreIndex1
-        | F::StoreIndex2
-        | F::StoreIndex1Vars { .. }
-        | F::StoreIndex1Nested { .. } => None,
+        | F::StoreIndex2 => None,
         // A head: [`lower`] looks at the entry it replaced instead.
         F::Native(_) => None,
     }
 }
 
-/// The native form of the entry at `pc`, if it has one: for a head, of the
-/// entry it replaced.
-fn lower(program: &Compiled, table: &Table, pc: usize) -> Option<Lowered> {
+/// The steps of the entry `op`, which works on the stack, `depth` deep
+/// before it, added to `steps` if given; `None` if it has no native form
+/// there: it takes more than the stack holds above the head's depth, or
+/// goes past [`j::MOST_STACK`]. Stack value `k` is the number at depth `k`
+/// counted from the head's stack. The interpreter's entries of these kinds
+/// change nothing when they cannot do their work, and neither do these
+/// steps: each checks before it writes.
+fn stack_form(
+    p: &Places,
+    op: FastOp,
+    depth: u8,
+    mut steps: Option<&mut Vec<j::Step>>,
+) -> Option<StackForm> {
+    use FastOp as F;
+    use j::Dest::Stack as To;
+    use j::Operand::Stack as At;
+    let most = j::MOST_STACK as u8;
+    // The value `n` from the top, and the depth after pushing `n`.
+    let below = |n: u8| depth.checked_sub(n);
+    let above = |n: u8| depth.checked_add(n).filter(|&d| d <= most);
+    let mut add = |step: j::Step| {
+        if let Some(steps) = steps.as_deref_mut() {
+            steps.push(step);
+        }
+    };
+    let binary = |op: BinaryOp, a: j::Operand, b: j::Operand, to: j::Dest| {
+        Some(j::Step::Binary {
+            op: bin_op(op)?,
+            a,
+            b,
+            to,
+        })
+    };
+    let mv = |from: j::Operand, to: j::Dest| j::Step::Move { from, to };
+    let hidden = (j::Operand::Hidden(0), j::Dest::Hidden(0));
+    let (mut jump, mut declines) = (None, false);
+    let out = match op {
+        F::Push(a) => {
+            let out = above(1)?;
+            add(mv(p.operand(a)?, To(depth)));
+            declines = true;
+            out
+        }
+        F::Push2(a, b) => {
+            let out = above(2)?;
+            add(mv(p.operand(a)?, To(depth)));
+            add(mv(p.operand(b)?, To(depth + 1)));
+            declines = true;
+            out
+        }
+        F::Store(to) => {
+            let top = below(1)?;
+            add(mv(At(top), p.dest(to)?));
+            top
+        }
+        F::Swap | F::Reverse(_) => {
+            let count = match op {
+                F::Reverse(n) => u8::try_from(n).ok()?,
+                _ => 2,
+            };
+            let low = below(count)?;
+            for k in 0..count / 2 {
+                let (a, b) = (low + k, depth - 1 - k);
+                add(mv(At(a), hidden.1));
+                add(mv(At(b), To(a)));
+                add(mv(hidden.0, To(b)));
+            }
+            depth
+        }
+        F::JumpIfFalse(target) | F::JumpIfTrue(target) => {
+            let top = below(1)?;
+            add(j::Step::Depth(top));
+            add(j::Step::Jump {
+                cond: j::Cond::Truth(At(top)),
+                target,
+                when: matches!(op, F::JumpIfTrue(_)),
+            });
+            jump = Some(target);
+            top
+        }
+        F::Unary(op) => {
+            let top = below(1)?;
+            add(j::Step::Unary {
+                op: un_op(op),
+                a: At(top),
+                to: To(top),
+            });
+            depth
+        }
+        F::Truthy => {
+            let top = below(1)?;
+            add(j::Step::Unary {
+                op: j::UnOp::Truthy,
+                a: At(top),
+                to: To(top),
+            });
+            depth
+        }
+        F::Binary(op) => {
+            let (l, r) = (below(2)?, below(1)?);
+            add(binary(op, At(l), At(r), To(l))?);
+            r
+        }
+        F::Swapped(op) => {
+            let (l, r) = (below(2)?, below(1)?);
+            add(binary(op, At(r), At(l), To(l))?);
+            r
+        }
+        F::SwappedStore(op, to) => {
+            let (l, r) = (below(2)?, below(1)?);
+            add(binary(op, At(r), At(l), p.dest(to)?)?);
+            l
+        }
+        F::Vars { op, a, b } => {
+            let out = above(1)?;
+            add(binary(op, p.operand(a)?, p.operand(b)?, To(depth))?);
+            out
+        }
+        F::Under { op, a } => {
+            let top = below(1)?;
+            add(binary(op, p.operand(a)?, At(top), To(top))?);
+            depth
+        }
+        F::UnderStore { op, a, to } => {
+            let top = below(1)?;
+            add(binary(op, p.operand(a)?, At(top), p.dest(to)?)?);
+            top
+        }
+        F::Index1Vars { base, i } => {
+            let out = above(1)?;
+            add(j::Step::Load {
+                array: array(p, base)?,
+                index: j::Index::One(p.operand(i)?),
+                to: To(depth),
+            });
+            out
+        }
+        F::Index1Nested { base, inner, i } => {
+            let out = above(1)?;
+            add(j::Step::Load {
+                array: array(p, inner)?,
+                index: j::Index::One(p.operand(i)?),
+                to: hidden.1,
+            });
+            add(j::Step::Load {
+                array: array(p, base)?,
+                index: j::Index::One(hidden.0),
+                to: To(depth),
+            });
+            out
+        }
+        F::StoreIndex1Vars { base, i } => {
+            let top = below(1)?;
+            add(j::Step::Store {
+                array: array(p, base)?,
+                index: j::Index::One(p.operand(i)?),
+                value: At(top),
+            });
+            top
+        }
+        F::StoreIndex1Nested { base, inner, i } => {
+            let top = below(1)?;
+            add(j::Step::Load {
+                array: array(p, inner)?,
+                index: j::Index::One(p.operand(i)?),
+                to: hidden.1,
+            });
+            add(j::Step::Store {
+                array: array(p, base)?,
+                index: j::Index::One(hidden.0),
+                value: At(top),
+            });
+            top
+        }
+        F::Builtin { id, argc } => {
+            if !crate::builtins::is_pure_call(id, usize::from(argc)) {
+                return None;
+            }
+            let first = below(argc)?;
+            let mut operands = [At(0); 3];
+            for (k, operand) in operands.iter_mut().enumerate().take(usize::from(argc)) {
+                *operand = At(first + k as u8);
+            }
+            add(pure_call(
+                id,
+                operands.get(..usize::from(argc))?,
+                To(first),
+            )?);
+            first + 1
+        }
+        _ => return None,
+    };
+    // A jump is the entry's last step and has set the depth before it.
+    if jump.is_none() {
+        add(j::Step::Depth(out));
+    }
+    Some(StackForm {
+        out,
+        jump,
+        declines,
+    })
+}
+
+/// The native form of the entry at `pc`, with the stack `depth` deep, if
+/// it has one: for a head, of the entry it replaced.
+fn lower(program: &Compiled, table: &Table, pc: usize, depth: u8) -> Option<Lowered> {
     let p = Places {
         globals: program.globals.len(),
         constants: &program.constants,
@@ -920,43 +1262,68 @@ fn lower(program: &Compiled, table: &Table, pc: usize) -> Option<Lowered> {
         op => op,
     };
     let at = |pc: usize| u32::try_from(pc).ok();
-    let (steps, next) = match shape(program, &p, op, pc)? {
-        Shape::Step(step, next) => (step.into_iter().collect::<Vec<_>>(), next),
+    let entry = |declines: bool, body: j::Body| {
+        Some(j::Entry {
+            pc: at(pc)?,
+            len: u32::from(fast.len),
+            depth,
+            declines,
+            body,
+        })
+    };
+    // The depth at `next`, and at the targets of the steps' jumps.
+    let (steps, next, out, at_jumps, declines) = match shape(program, &p, op, pc, depth)? {
+        Shape::Step(step, next) => (
+            step.into_iter().collect::<Vec<_>>(),
+            next,
+            depth,
+            depth,
+            false,
+        ),
         Shape::For(body, next) => {
-            let entry = j::Entry {
-                pc: at(pc)?,
-                len: u32::from(fast.len),
-                depth: 0,
-                declines: false,
-                body,
-            };
             return Some(Lowered {
-                entry,
-                next: next.to_vec(),
+                entry: entry(false, body)?,
+                next: next.map(|to| (to, depth)).to_vec(),
             });
         }
         Shape::Chain(micro, next) => {
-            let steps = (micro.iter().map(|m| lower_micro(&p, m))).collect::<Option<Vec<_>>>()?;
-            (steps, next)
+            let out = chain_depth(&p, micro, depth)?;
+            let mut steps = Vec::with_capacity(micro.len());
+            let mut pushed = depth;
+            for m in micro {
+                match m {
+                    Micro::Push(a) => {
+                        steps.push(j::Step::Move {
+                            from: p.operand(*a)?,
+                            to: j::Dest::Stack(pushed),
+                        });
+                        pushed += 1;
+                    }
+                    m => steps.push(lower_micro(&p, m)?),
+                }
+            }
+            steps.push(j::Step::Depth(out));
+            (steps, next, out, depth, false)
+        }
+        Shape::Stack(form, next) => {
+            let mut steps = Vec::new();
+            stack_form(&p, op, depth, Some(&mut steps))?;
+            (steps, next, form.out, form.out, form.declines)
         }
     };
-    let mut ahead = vec![next];
+    let mut ahead = vec![(next, out)];
     ahead.extend(steps.iter().filter_map(|s| match s {
-        j::Step::Jump { target, .. } => Some(*target as usize),
+        j::Step::Jump { target, .. } => Some((*target as usize, at_jumps)),
         _ => None,
     }));
     let body = j::Body::Steps {
         steps,
         next: at(next)?,
     };
-    let entry = j::Entry {
-        pc: at(pc)?,
-        len: u32::from(fast.len),
-        depth: 0,
-        declines: false,
-        body,
-    };
-    Some(Lowered { entry, next: ahead })
+    Some(Lowered {
+        entry: entry(declines, body)?,
+        next: ahead,
+    })
 }
 
 fn lower_micro(p: &Places, m: &Micro) -> Option<j::Step> {
@@ -1081,7 +1448,8 @@ fn lower_micro(p: &Places, m: &Micro) -> Option<j::Step> {
             }
             pure_call(id, operands.get(..argc)?, p.dest(to)?)
         }
-        // PROTOTYPE LIMIT: a pushed value needs the stack.
+        // A chain's pushes need the depth: [`lower`] and [`chain_depth`]
+        // take them.
         M::Push(_) => None,
     }
 }
@@ -1744,6 +2112,8 @@ mod tests {
             )]),
             runs: Cell::new(0),
             failures: Cell::new(0),
+            units: Cell::new(0),
+            given_up: Cell::new(false),
             views: RefCell::new(views.into_boxed_slice()),
         };
         assert!(empty_views(&region(Vec::new())).is_none());
@@ -2011,7 +2381,8 @@ mod tests {
         let mut globals = vec![Value::Int(0); places];
         let mut locals = Vec::new();
         let mut vars = Vars::new(&mut globals, &mut locals, places);
-        let got = program.native.enter(&program, head, &mut vars, at, len - 1);
+        let mut stack = Vec::new();
+        let got = (program.native).enter(&program, head, &mut vars, &mut stack, at, len - 1);
         assert!(matches!(
             got,
             Entered::Interpret(f) if f.len == program.fast[at].len
@@ -2052,6 +2423,43 @@ mod tests {
         assert_eq!(after.given_up - before.given_up, 1);
     }
 
+    /// A region that leaves in every iteration before an entry that
+    /// declines (`DEC M%[K]` pushes its array) is given up once it has
+    /// run too little of the program per call, without a failure. The
+    /// same loop with more work before that entry earns its calls and is
+    /// entered once per iteration to its end. Both print what the
+    /// interpreter prints.
+    #[test]
+    fn a_region_must_earn_its_calls() {
+        if !j::SUPPORTED {
+            return;
+        }
+        let run = |source: &str, native: bool| {
+            let mut host = crate::host::TextHost::default();
+            let program = crate::compile(source, &host).expect("compiles");
+            set_enabled(native);
+            set_hot_after(1);
+            let mut vm = crate::vm::Vm::new(program);
+            set_enabled(true);
+            set_hot_after(HOT_AFTER);
+            while let Ok(crate::vm::Status::Running) = vm.run(&mut host, 1_000_000) {}
+            let native = &vm.program().native;
+            (host.output, native.runs(), native.failures())
+        };
+        let idle = "DIM M%[8]\nFOR I=1 TO 300\nDEC M%[I AND 7]\nNEXT\n?M%[1],M%[7]";
+        let busy = "DIM M%[8]\nFOR I=1 TO 300\nA=A+I*3:B=B+A*2:C=C+B-A:D=D+C*2-B\n\
+                    DEC M%[I AND 7]\nNEXT\n?M%[1],M%[7],D";
+        let before = stats();
+        let (shown, runs, failures) = run(idle, true);
+        assert_eq!(shown, run(idle, false).0);
+        assert_eq!((runs, failures), (EARN_AFTER, 0));
+        assert_eq!(stats().given_up - before.given_up, 1);
+        let (shown, runs, failures) = run(busy, true);
+        assert_eq!(shown, run(busy, false).0);
+        assert_eq!((runs, failures), (300, 0));
+        assert_eq!(stats().given_up - before.given_up, 1);
+    }
+
     /// An entry that costs nothing has no native form.
     #[test]
     fn entries_that_cost_nothing_are_not_lowered() {
@@ -2064,13 +2472,13 @@ mod tests {
         let host = crate::host::TextHost::default();
         let mut program = crate::compile(LOOPS[0], &host).expect("compiles");
         let pcs: Vec<usize> = (0..program.fast.len())
-            .filter(|&pc| lower(&program, &table, pc).is_some())
+            .filter(|&pc| lower(&program, &table, pc, SOME_DEPTH).is_some())
             .collect();
         assert!(!pcs.is_empty());
         for &pc in &pcs {
             program.fast[pc].len = 0;
-            assert!(lower(&program, &table, pc).is_none(), "{pc}");
-            assert!(!goes_to(&program, pc, &mut |_| {}), "{pc}");
+            assert!(lower(&program, &table, pc, SOME_DEPTH).is_none(), "{pc}");
+            assert!(!goes_to(&program, pc, SOME_DEPTH, &mut |_, _| {}), "{pc}");
         }
     }
 
@@ -2089,12 +2497,16 @@ mod tests {
             let host = crate::host::TextHost::default();
             let program = crate::compile(source, &host).expect("compiles");
             for pc in 0..program.fast.len() {
-                let mut next = Vec::new();
-                let may = goes_to(&program, pc, &mut |to| next.push(to));
-                if let Some(l) = lower(&program, &table, pc) {
-                    lowered += 1;
-                    assert!(may, "{source} {pc}");
-                    assert_eq!(next, l.next, "{source} {pc}");
+                for depth in [0, 1, 2, SOME_DEPTH, j::MOST_STACK as u8] {
+                    let mut next = Vec::new();
+                    let may = goes_to(&program, pc, depth, &mut |to, d| next.push((to, d)));
+                    let l = lower(&program, &table, pc, depth);
+                    assert_eq!(may, l.is_some(), "{source} {pc} {depth}");
+                    if let Some(l) = l {
+                        lowered += 1;
+                        assert_eq!(next, l.next, "{source} {pc} {depth}");
+                        assert_eq!(l.entry.depth, depth);
+                    }
                 }
             }
         }

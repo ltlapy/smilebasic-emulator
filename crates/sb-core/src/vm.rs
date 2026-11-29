@@ -1813,7 +1813,7 @@ impl Vm {
                 // chain's failure.
                 #[cfg(feature = "jit")]
                 FastOp::Native(head) => {
-                    match program.native.enter(program, head, &mut vars, pc, left) {
+                    match program.native.enter(program, head, &mut vars, stack, pc, left) {
                         crate::jit::Entered::Ran { pc: to, left: rest } => {
                             (pc, left) = (to, rest);
                             continue 'run;

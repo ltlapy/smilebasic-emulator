@@ -63,6 +63,19 @@ fn cases() -> Vec<(String, String)> {
             for op in COMPARE {
                 add(setup.clone(), format!("IF A {op} B THEN C=C+1"));
             }
+            // `&&` and `||` leave their value on the stack (a comparison
+            // pushed, `Truthy`, a jump on the top), and SWAP goes through
+            // it: stack values that native code keeps in registers.
+            for body in [
+                "IF A>B && B<A+1 THEN C=C+1",
+                "IF A<B || B>A-1 THEN C=C+1",
+                "IF A && B THEN C=C+1",
+                "IF A || B THEN C=C+1",
+                "C=A>0 && B:D=A || B<0",
+                "SWAP A,B:C=C+A-B",
+            ] {
+                add(setup.clone(), body.into());
+            }
             // A divisor that is not zero, as a real.
             if !b.trim_start_matches('-').starts_with('0') {
                 add(setup.clone(), "C=A / B".into());
