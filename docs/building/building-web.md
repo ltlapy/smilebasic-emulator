@@ -26,6 +26,9 @@ It writes `target/web` and, with `--serve`, serves it at <http://127.0.0.1:8766/
 Without `--emsdk`, it takes the folder from the `EMSDK` variable, or uses the `emcc` on
 `PATH` after `source emsdk_env.sh`.
 
+To try it on a phone, add `--host 0.0.0.0`: the page is then served to your network, and
+the tool prints the address to open. Anyone on that network can open it meanwhile.
+
 | File | What it is |
 |---|---|
 | `index.html`, `page.js`, `files.js` | The page, from `web/` |

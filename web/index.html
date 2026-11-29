@@ -62,7 +62,7 @@
     display: flex; align-items: center; justify-content: center;
     background: #fff3; border: 1px solid #fff6; box-sizing: border-box;
   }
-  #pad .key { top: calc(var(--u) * 0.3); width: calc(var(--u) * 1.5); height: calc(var(--u) * 0.9); border-radius: calc(var(--u) * 0.3); }
+  #pad .key { width: calc(var(--u) * 1.5); height: calc(var(--u) * 0.9); border-radius: calc(var(--u) * 0.3); }
   #pad .down, #pad-face > .down { background: #fff9; }
   #pad-cross {
     left: calc(var(--u) * 0.5); bottom: calc(var(--u) * 0.4); width: calc(var(--u) * 2.6); height: calc(var(--u) * 2.6);
@@ -81,11 +81,16 @@
   #pad-face > [data-button=B] { left: 32%; bottom: 0; }
   #pad-face > [data-button=Y] { left: 0; top: 32%; }
   #pad-face > [data-button=A] { right: 0; top: 32%; }
-  /* ZL - menu + ZR in the top row, L and R under ZL and ZR. */
+  /* ZL over L, right above the stick, and ZR over R, right above the face
+     buttons, within a thumb's reach of them. -, the menu and + are at the
+     top. */
   #pad [data-button=ZL], #pad [data-button=L] { left: calc(var(--u) * 0.5); }
   #pad [data-button=ZR], #pad [data-button=R] { right: calc(var(--u) * 0.5); }
-  #pad [data-button=L], #pad [data-button=R] { top: calc(var(--u) * 1.4); }
-  #pad [data-button='-'], #pad [data-button='+'], #pad #pad-menu { width: var(--u); }
+  #pad [data-button=L] { bottom: calc(var(--u) * 5.5); }
+  #pad [data-button=ZL] { bottom: calc(var(--u) * 6.55); }
+  #pad [data-button=R] { bottom: calc(var(--u) * 3.85); }
+  #pad [data-button=ZR] { bottom: calc(var(--u) * 4.9); }
+  #pad [data-button='-'], #pad [data-button='+'], #pad #pad-menu { top: calc(var(--u) * 0.3); width: var(--u); }
   #pad [data-button='-'] { left: calc(50% - var(--u) * 1.65); }
   #pad #pad-menu { left: calc(50% - var(--u) * 0.5); }
   #pad [data-button='+'] { left: calc(50% + var(--u) * 0.65); }

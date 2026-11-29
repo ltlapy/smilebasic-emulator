@@ -13,6 +13,7 @@ import functools
 import http.server
 import os
 import shutil
+import socket
 import subprocess
 import sys
 from pathlib import Path
@@ -88,10 +89,25 @@ def build(env: dict[str, str]) -> None:
     print(f"build_web: wrote {OUT.relative_to(REPO)}", flush=True)
 
 
-def serve(port: int) -> None:
+def lan_address() -> str | None:
+    """This computer's address on its network, as other devices reach it."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as probe:
+        try:
+            # Sends nothing: connecting a datagram socket only chooses the route.
+            probe.connect(("192.0.2.1", 9))
+        except OSError:
+            return None
+        return probe.getsockname()[0]
+
+
+def serve(host: str, port: int) -> None:
     handler = functools.partial(http.server.SimpleHTTPRequestHandler, directory=str(OUT))
-    with http.server.ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
-        print(f"build_web: open http://127.0.0.1:{port}/ (Ctrl+C stops)", flush=True)
+    with http.server.ThreadingHTTPServer((host, port), handler) as server:
+        shown = host
+        if host in ("0.0.0.0", ""):
+            shown = lan_address() or "this computer's address"
+            print("build_web: anyone on your network can open this page while it is served")
+        print(f"build_web: open http://{shown}:{port}/ (Ctrl+C stops)", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
@@ -103,10 +119,15 @@ def main() -> None:
     parser.add_argument("--emsdk", default=os.environ.get("EMSDK"), help="the emsdk folder")
     parser.add_argument("--serve", action="store_true", help="serve target/web on this computer")
     parser.add_argument("--port", type=int, default=8766, help="the port for --serve")
+    parser.add_argument(
+        "--host",
+        default="127.0.0.1",
+        help="the address --serve listens on; 0.0.0.0 lets a phone on your network open the page",
+    )
     args = parser.parse_args()
     build(environment(args.emsdk))
     if args.serve:
-        serve(args.port)
+        serve(args.host, args.port)
 
 
 if __name__ == "__main__":
