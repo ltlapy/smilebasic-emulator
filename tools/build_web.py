@@ -28,9 +28,9 @@ SOUNDS = REPO / "crates" / "sb-sdl" / "sounds"
 SOUND_FILES = ("GeneralUser-GS.sf2", "GeneralUser-GS-LICENSE.txt")
 
 LINK_ARGS = (
-    # What the emulator holds once DIRECT mode shows, so that it starts without growing. A
-    # program that fills the graphic pages and its own memory takes it to about 330 MiB.
-    "-sINITIAL_MEMORY=168MB",
+    # What the emulator holds once DIRECT mode shows (92 MiB), so that it starts without
+    # growing. Each graphic page a program draws on adds 16.5 MiB.
+    "-sINITIAL_MEMORY=96MB",
     "-sALLOW_MEMORY_GROWTH=1",
     # A phone's browser closes a page that takes much more.
     "-sMAXIMUM_MEMORY=1GB",
