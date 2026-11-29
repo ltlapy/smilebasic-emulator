@@ -419,7 +419,7 @@ checking the rules.
 
 The frontend is `crates/sb-sdl`.
 
-**Screen texture.** `frame_texture` (`main.rs`) creates one `ARGB8888` streaming
+**Screen texture.** `frame_texture` (`textures.rs`) creates one `ARGB8888` streaming
 texture per (frame size, filter). Before creating it, it sets the renderer's
 default scale mode:
 

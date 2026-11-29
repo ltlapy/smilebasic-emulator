@@ -11,7 +11,7 @@ Fedora ships libdecor 0.2.5; SDL skips that work with libdecor 0.3 and later.
 
 ## The design: a standby thread
 
-`crates/sb-sdl/src/standby.rs` keeps one thread waiting. The machine lives on
+`crates/sb-sdl/src/frontend/standby.rs` keeps one thread waiting. The machine lives on
 the main thread, as before. Around each call that can block the main thread,
 the loop lends the machine to the standby thread:
 

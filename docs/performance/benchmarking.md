@@ -667,7 +667,7 @@ frontend's frame.
 
 ## The GPU path
 
-`crates/sb-sdl/src/gpu.rs` and [renderer.md](../rendering/renderer.md) describe the path
+`crates/sb-sdl/src/render/gpu.rs` and [renderer.md](../rendering/renderer.md) describe the path
 itself.
 
 ### `SB_GPU`

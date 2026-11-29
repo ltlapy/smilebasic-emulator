@@ -63,7 +63,7 @@ runs on an open system and has to do it itself.
 - **Project packages from a link.** In the browser build, the page can
   hand the emulator a project that it downloaded from a link. Nothing runs
   until the user chooses Run or Import and Run in the window that shows
-  the project's metadata (`crates/sb-sdl/src/package.rs`). The emulator
+  the project's metadata (`crates/sb-sdl/src/windows/package.rs`). The emulator
   refuses a package over 50 MB, over 4096 files or 8 levels of folders,
   whatever the page checked. Run puts a separate storage, whose only
   project is the package folder, in place of the user's

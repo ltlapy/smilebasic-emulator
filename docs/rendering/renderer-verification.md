@@ -365,7 +365,7 @@ into the pixels of the next character on the font page.
 
 The CPU is the reference for the GPU path, and hardware for the CPU.
 
-**Golden scenes.** `crates/sb-sdl/src/gpu_golden.rs` holds small programs, each
+**Golden scenes.** `crates/sb-sdl/src/render/gpu_golden.rs` holds small programs, each
 drawn by the GPU path and by the CPU in the same run and compared frame by
 frame, so no frames are kept. They cover:
 

@@ -1,6 +1,6 @@
 //! The GPU path against the CPU, on any GPU this machine has, with no window
 //! shown. Ignored because CI has no GPU: `cargo test -p sb-sdl --test
-//! gpu_golden -- --ignored --nocapture`. The scenes are in `src/gpu_golden.rs`.
+//! gpu_golden -- --ignored --nocapture`. The scenes are in `src/render/gpu_golden.rs`.
 
 use std::process::Command;
 
