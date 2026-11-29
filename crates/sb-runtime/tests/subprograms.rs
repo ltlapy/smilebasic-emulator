@@ -6,8 +6,8 @@ use sb_runtime::Runtime;
 use sb_runtime::commands::dialog::DialogAnswer;
 use sb_runtime::font::Font;
 use sb_runtime::graphics::text::TextScreen;
+use sb_runtime::keys;
 use sb_runtime::machine::Machine;
-use sb_runtime::runtime::keys;
 use sb_runtime::storage::Storage;
 use sb_runtime::storage::confirm::FileConfirm;
 

@@ -7,9 +7,9 @@ use sb_core::bytecode::Want;
 use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::value::{Value, new_str};
 
-use crate::editor::line::codes;
+use crate::keys::{self, codes};
 use crate::runtime::{
-    Runtime, checking, command::Command, give, keys, no_form, one, opt_int, put_ints, put_reals,
+    Runtime, checking, command::Command, give, no_form, one, opt_int, put_ints, put_reals,
 };
 
 /// Controllers 1 to 4; controller 0 combines them.
@@ -1312,7 +1312,7 @@ impl Runtime {
     }
 
     /// PUSHKEY's keys: a number is one key's code, a character or one of
-    /// [`crate::editor::line::codes`].
+    /// [`crate::keys::codes`].
     pub(crate) fn pushkey(&mut self, keys: &Value) -> Result<()> {
         if !matches!(keys, Value::Str(_)) {
             let code = keys.to_int()? as u32;

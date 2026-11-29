@@ -6,8 +6,8 @@ use std::time::Instant;
 
 use sb_runtime::editor::help::Help;
 use sb_runtime::editor::{self, Mode};
+use sb_runtime::keys;
 use sb_runtime::machine::Machine;
-use sb_runtime::runtime::keys;
 use sdl3::clipboard::ClipboardUtil;
 use sdl3::event::{Event, WindowEvent};
 use sdl3::gamepad::Button;

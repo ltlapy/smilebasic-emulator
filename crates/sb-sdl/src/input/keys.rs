@@ -2,7 +2,7 @@
 //! DIRECT mode and INPUT, the INKEY$ codes of keys that type no text, and
 //! the keys of the desktop that the Simple UI leaves alone.
 
-use sb_runtime::runtime::keys;
+use sb_runtime::keys;
 use sdl3::keyboard::{Keycode, Mod};
 
 /// The keys of the desktop windows and tools, which the Simple UI ignores:

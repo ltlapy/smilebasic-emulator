@@ -22,7 +22,8 @@ use crate::graphics::framebuffer::Framebuffer;
 use crate::graphics::raster::SceneBackend;
 use crate::graphics::screen::ScreenMode;
 use crate::graphics::text::CONSOLE;
-use crate::runtime::{Request, Runtime, SLOTS, Stopped, keys};
+use crate::keys;
+use crate::runtime::{Request, Runtime, SLOTS, Stopped};
 use crate::storage::{self, Storage};
 use crate::sub::Linked;
 use debug::{follow, give_breakpoints};
@@ -2033,7 +2034,7 @@ mod tests {
     }
     use crate::editor::palette::Part;
     use crate::font::Font;
-    use crate::runtime::keys;
+    use crate::keys;
 
     /// Draws the editor frame the same way the frontend does, and again
     /// from scratch for the same frame; true if the two are the same.

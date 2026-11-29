@@ -7,6 +7,7 @@ pub mod editor;
 pub mod error_lines;
 pub mod font;
 pub mod graphics;
+pub mod keys;
 pub mod machine;
 pub mod runtime;
 pub mod settings;

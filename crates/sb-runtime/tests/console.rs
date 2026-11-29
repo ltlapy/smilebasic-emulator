@@ -4,7 +4,7 @@ use sb_core::error::ErrorKind;
 use sb_core::vm::{Status, Vm};
 use sb_runtime::Runtime;
 use sb_runtime::font::Font;
-use sb_runtime::runtime::keys;
+use sb_runtime::keys;
 
 fn run(source: &str) -> Result<Runtime, sb_core::error::Error> {
     let mut rt = Runtime::for_tests(Font::blank());

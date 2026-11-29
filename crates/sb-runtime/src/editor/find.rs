@@ -3,7 +3,7 @@
 
 use super::{Editor, Merge, Mode, Pos};
 
-use crate::runtime::keys;
+use crate::keys;
 
 impl Editor {
     /// Starts typing the text to find (F3, Ctrl+F) or, with `replace`, the

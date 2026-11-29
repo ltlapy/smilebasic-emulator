@@ -27,7 +27,8 @@ use crate::font::half_width::{HalfGlyphs, is_half_width};
 use crate::font::{Font, FontSize};
 use crate::graphics::framebuffer::Framebuffer;
 use crate::graphics::text::TextScreen;
-use crate::runtime::{SLOTS, keys};
+use crate::keys;
+use crate::runtime::SLOTS;
 use draw::Over;
 
 /// The cursor keys that Shift turns into selecting, as [`select_key`]

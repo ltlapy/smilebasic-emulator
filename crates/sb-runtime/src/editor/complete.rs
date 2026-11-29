@@ -18,7 +18,7 @@ use crate::editor::syntax::{ALSO_RESERVED, COMMANDS, Role, highlight, is_ident_c
 use crate::font::extra_glyphs::Fonts;
 use crate::graphics::framebuffer::Framebuffer;
 use crate::graphics::text::TextScreen;
-use crate::runtime::keys;
+use crate::keys;
 use crate::settings::Settings;
 
 /// The list scrolls through the entries past these.

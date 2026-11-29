@@ -997,7 +997,7 @@ fn keys_that_type_a_code_repeat_it_with_ctrl() {
 /// it is released; the arrow keys repeat all along.
 #[test]
 fn enter_and_backspace_type_nothing_with_ctrl() {
-    use sb_runtime::runtime::keys::{BACKSPACE, ENTER, LEFT};
+    use sb_runtime::keys::{BACKSPACE, ENTER, LEFT};
     for (key, code, typed) in [
         (ENTER_KEY, ENTER, "0D 19D 69D 72D"),
         (BACKSPACE_KEY, BACKSPACE, "08 198 698 728"),
@@ -1241,7 +1241,7 @@ fn a_key_held_in_the_editor_follows_shift_and_l() {
 /// Backspace and the other keys that edit repeat the same way.
 #[test]
 fn an_editing_key_held_in_the_editor_repeats_as_for_programs() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = editing();
     m.edit().paste("ABCDEFGH");
     let changed = editor_changes(&mut m, 23, |i, rt| {
@@ -1280,8 +1280,8 @@ fn a_key_held_in_the_editor_stops_when_it_closes() {
 /// every 3.
 #[test]
 fn a_key_held_at_the_prompt_repeats_into_the_program_it_runs() {
+    use sb_runtime::keys;
     use sb_runtime::machine::Machine;
-    use sb_runtime::runtime::keys;
     let mut m = Machine::new(Runtime::for_tests(Font::blank()));
     m.boot();
     // In the form TEST70K logs them: the frame, counted from the start of

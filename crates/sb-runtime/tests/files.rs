@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use sb_runtime::Runtime;
 use sb_runtime::font::Font;
+use sb_runtime::keys;
 use sb_runtime::machine::Machine;
-use sb_runtime::runtime::keys;
 use sb_runtime::storage::Storage;
 use sb_runtime::storage::confirm::FileConfirm;
 
@@ -291,7 +291,7 @@ fn failures_set_result_and_explain() {
 
 #[test]
 fn edits_are_unsaved_until_save() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let dir = TempDir::new("unsaved");
     let mut m = machine(&dir);
     m.set_slot(1, "?1".to_string());
@@ -327,7 +327,7 @@ fn make_unsaved(m: &mut Machine, slot: usize) {
 /// Types a line and runs frames until it asks a question.
 fn ask(m: &mut Machine, line: &str) -> sb_runtime::storage::confirm::Confirm {
     m.type_text(line);
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     for _ in 0..10 {
         m.frame();
         if let Some(c) = m.rt.confirmation() {

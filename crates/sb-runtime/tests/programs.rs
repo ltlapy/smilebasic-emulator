@@ -2,8 +2,8 @@
 
 use sb_runtime::Runtime;
 use sb_runtime::font::Font;
+use sb_runtime::keys;
 use sb_runtime::machine::Machine;
-use sb_runtime::runtime::keys;
 
 fn machine() -> Machine {
     let mut m = Machine::new(Runtime::for_tests(Font::blank()));

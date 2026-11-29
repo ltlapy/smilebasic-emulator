@@ -54,7 +54,7 @@ fn machine() -> Machine {
 /// for input again.
 fn enter(m: &mut Machine, line: &str) {
     m.type_text(line);
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     for _ in 0..100 {
         m.frame();
         if !m.is_running() {
@@ -226,7 +226,7 @@ fn errors_follow_the_cursor() {
 fn stop_breaks_out_of_a_loop() {
     let mut m = machine();
     m.type_text("@l:i=i+1:goto @l");
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     m.frame();
     m.frame();
     assert!(m.is_running());
@@ -503,7 +503,7 @@ fn press(m: &mut Machine, codes: &[u16]) {
 
 #[test]
 fn list_edits_a_slot_and_f4_returns() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = machine();
     m.set_slot(0, "?1\r\n?2".to_string());
     enter(&mut m, "list 2");
@@ -616,7 +616,7 @@ fn typed_lines_run_and_cont_start_frames() {
     let frames = |m: &mut Machine, line: &str, tag: &str| {
         m.type_text(line);
         m.frame();
-        m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+        m.rt.key_press(sb_runtime::keys::ENTER);
         for n in 1..10 {
             m.frame();
             if rows(m).iter().any(|r| r.starts_with(tag)) {
@@ -823,7 +823,7 @@ fn typed(m: &mut Machine, keys: &[u16]) -> String {
 
 #[test]
 fn up_and_down_walk_the_history() {
-    use sb_runtime::runtime::keys::{BACKSPACE, DOWN, UP};
+    use sb_runtime::keys::{BACKSPACE, DOWN, UP};
     let mut m = machine();
     enter(&mut m, "a=1");
     enter(&mut m, "a=22");
@@ -845,7 +845,7 @@ fn up_and_down_walk_the_history() {
 
 #[test]
 fn the_same_line_twice_is_one_history_entry() {
-    use sb_runtime::runtime::keys::UP;
+    use sb_runtime::keys::UP;
     let mut m = machine();
     enter(&mut m, "a=1");
     enter(&mut m, "a=2");
@@ -856,7 +856,7 @@ fn the_same_line_twice_is_one_history_entry() {
 
 #[test]
 fn split_editor_sides() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = machine();
     m.set_slot(0, "?0".to_string());
     m.set_slot(1, "?1".to_string());
@@ -940,7 +940,7 @@ fn split_editor_shows_the_side_with_the_keys() {
 
 #[test]
 fn direct_mode_completes_words() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = machine();
     // The program's names are offered only when asked for.
     m.rt.settings.complete_names = true;
@@ -962,7 +962,7 @@ fn direct_mode_completes_words() {
 
 #[test]
 fn completion_offers_other_slots_names_when_asked() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let typed = |all: bool| {
         let mut m = machine();
         m.rt.settings.complete_names = true;
@@ -1010,7 +1010,7 @@ fn keys_left_by_a_program_are_dropped() {
     m.set_slot(0, "@L:VSYNC:GOTO @L".to_string());
     m.set_slot(1, "FOR I=0 TO 4:VSYNC:NEXT".to_string());
     m.type_text("RUN");
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     m.frame();
     m.type_text("XYZ");
     m.frame();
@@ -1018,7 +1018,7 @@ fn keys_left_by_a_program_are_dropped() {
     enter(&mut m, "?1");
     assert_eq!(rows(&m)[rows(&m).len() - 2], "1");
     m.type_text("RUN 1");
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     m.frame();
     m.type_text("ABC");
     for _ in 0..20 {
@@ -1245,14 +1245,14 @@ fn inspect_pages_long_arrays() {
     assert_eq!(s[27], " [26]: 0");
     assert_eq!(s[28], "");
     assert_eq!(s[29], "=== Press ENTER ===");
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     for _ in 0..3 {
         m.frame();
     }
     let s = screen(&m);
     assert_eq!(s[27], " [54]: 0");
     assert_eq!(s[29], "=== Press ENTER ===");
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     for _ in 0..3 {
         m.frame();
     }
@@ -1338,7 +1338,7 @@ fn inspect_pages_show_every_line_in_order() {
             if !prompt {
                 break;
             }
-            m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+            m.rt.key_press(sb_runtime::keys::ENTER);
             for _ in 0..3 {
                 m.frame();
             }
@@ -1754,7 +1754,7 @@ fn the_panel_shows_before_a_program_runs() {
 
 #[test]
 fn breakpoints_follow_edited_lines() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = debug_machine();
     m.set_slot(0, "A=1\nB=2\nC=3\nD=4".to_string());
     m.toggle_breakpoint(0, 2);
@@ -1856,8 +1856,8 @@ fn jump_to_a_line_in_the_same_def() {
 
 #[test]
 fn stopped_program_keeps_its_lines_after_edits() {
+    use sb_runtime::keys;
     use sb_runtime::machine::Resume;
-    use sb_runtime::runtime::keys;
     let mut m = debug_machine();
     m.set_slot(0, "STOP\nA=1\nB=2\nC=3\nD=4".to_string());
     m.toggle_breakpoint(0, 4);
@@ -1932,7 +1932,7 @@ fn breakpoints_where_the_program_goes_on_are_passed() {
 
 #[test]
 fn undo_gives_breakpoints_back() {
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = debug_machine();
     m.set_slot(0, "A=1\nB=2\nC=3".to_string());
     m.toggle_breakpoint(0, 2);
@@ -1982,8 +1982,8 @@ fn debugger_stops_open_the_editor() {
 #[test]
 fn steps_waiting_for_input_show_the_screen() {
     use sb_core::vm::Step;
+    use sb_runtime::keys;
     use sb_runtime::machine::Resume;
-    use sb_runtime::runtime::keys;
     let mut m = machine();
     m.set_slot(
         0,
@@ -2093,7 +2093,7 @@ fn detached_machine() -> Machine {
 #[test]
 fn detached_editor_fills_the_area_it_is_given() {
     use sb_runtime::editor::Area;
-    use sb_runtime::runtime::keys;
+    use sb_runtime::keys;
     let mut m = detached_machine();
     let text: String = (1..=200).map(|i| format!("A={i}\n")).collect();
     m.set_slot(0, text);
@@ -2217,8 +2217,8 @@ fn detached_editor_stays_open_on_cont() {
 #[test]
 fn detached_editor_stays_open_while_a_step_waits_for_input() {
     use sb_core::vm::Step;
+    use sb_runtime::keys;
     use sb_runtime::machine::Resume;
-    use sb_runtime::runtime::keys;
     let mut m = detached_machine();
     m.set_slot(0, "STOP\nINPUT X\n?X*2".to_string());
     enter(&mut m, "RUN");
@@ -2244,7 +2244,7 @@ fn detached_editor_stays_open_while_a_step_waits_for_input() {
 /// Types a line and presses Enter, running one frame for it.
 fn enter_no_wait(m: &mut Machine, line: &str) {
     m.type_text(line);
-    m.rt.key_press(sb_runtime::runtime::keys::ENTER);
+    m.rt.key_press(sb_runtime::keys::ENTER);
     m.frame();
 }
 

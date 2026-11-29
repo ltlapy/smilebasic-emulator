@@ -17,7 +17,7 @@ use crate::commands::input::Input;
 use crate::commands::system::System;
 use crate::editor::complete::{self, Completion, Library, Options};
 use crate::editor::hint;
-use crate::editor::line::{self, LineEdit, codes};
+use crate::editor::line::{self, LineEdit};
 use crate::editor::split_lines;
 use crate::editor::syntax::is_ident_char;
 use crate::font::extra_glyphs::{ExtraGlyphs, FontSource, Fonts};
@@ -33,6 +33,7 @@ use crate::graphics::scene::{Scene, SceneInput};
 use crate::graphics::screen::{Fade, ScreenMode, darken};
 use crate::graphics::sprites::{self, Sprites};
 use crate::graphics::text::{CONSOLE, FONT_PAGE, SCREENS, SPRITE_PAGE, TextScreen};
+use crate::keys::{self, codes, key_code, key_value};
 pub use crate::settings::Settings;
 use crate::sound::Sound;
 use crate::speed::Meter;
@@ -265,67 +266,6 @@ const SPLIT_FLASH_FADE: u32 = 30;
 /// that the debugger panel takes at the bottom of the frame.
 const PANEL_SHARE: u32 = 7;
 const PANEL_SHARES: u32 = 20;
-
-/// Character codes for keys that do not produce text, as INKEY$ returns them.
-pub mod keys {
-    pub const HOME: u16 = 0x02;
-    pub const END: u16 = 0x03;
-    pub const BACKSPACE: u16 = 0x08;
-    pub const TAB: u16 = 0x09;
-    pub const ENTER: u16 = 0x0D;
-    pub const DELETE: u16 = 0x10;
-    pub const PAGE_UP: u16 = 0x11;
-    pub const PAGE_DOWN: u16 = 0x12;
-    pub const INSERT: u16 = 0x1A;
-    pub const ESCAPE: u16 = 0x1B;
-    pub const RIGHT: u16 = 0x1C;
-    pub const LEFT: u16 = 0x1D;
-    pub const UP: u16 = 0x1E;
-    pub const DOWN: u16 = 0x1F;
-}
-
-/// Converts a key that the frontend reports as one of the [`keys`] values
-/// to SmileBASIC 4's code.
-fn key_code(key: u16) -> u32 {
-    match key {
-        keys::UP => codes::UP,
-        keys::DOWN => codes::DOWN,
-        keys::LEFT => codes::LEFT,
-        keys::RIGHT => codes::RIGHT,
-        keys::BACKSPACE => codes::BACKSPACE,
-        keys::DELETE => codes::DELETE,
-        keys::PAGE_UP => codes::PAGE_UP,
-        keys::PAGE_DOWN => codes::PAGE_DOWN,
-        keys::TAB => codes::TAB,
-        keys::HOME => codes::HOME,
-        keys::END => codes::END,
-        keys::ESCAPE => codes::ESCAPE,
-        keys::INSERT => codes::INSERT,
-        c => u32::from(c),
-    }
-}
-
-/// The character INKEY$ returns for a code, a [`keys`] value or a
-/// character; 0 when the code has none, and the next key is then read
-/// instead.
-pub(crate) fn key_value(code: u32) -> u16 {
-    match code & codes::CODE {
-        codes::UP => keys::UP,
-        codes::DOWN => keys::DOWN,
-        codes::LEFT => keys::LEFT,
-        codes::RIGHT => keys::RIGHT,
-        codes::BACKSPACE => keys::BACKSPACE,
-        codes::DELETE => keys::DELETE,
-        codes::PAGE_UP => keys::PAGE_UP,
-        codes::PAGE_DOWN => keys::PAGE_DOWN,
-        codes::TAB => keys::TAB,
-        codes::HOME | 0x1000C => keys::HOME,
-        codes::END | 0x1000D => keys::END,
-        codes::ESCAPE => keys::ESCAPE,
-        codes::INSERT => keys::INSERT,
-        c => u16::try_from(c).unwrap_or(0),
-    }
-}
 
 /// A code the system takes on its way to the program, such as
 /// #SOFTKEY_HIDDEN's &H10056. No more keys move to the program's buffer

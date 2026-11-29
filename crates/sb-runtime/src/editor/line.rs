@@ -4,6 +4,7 @@
 
 use crate::editor::complete::Completion;
 use crate::graphics::text::{Cell, TextScreen, attr};
+use crate::keys::codes;
 
 /// Editing commands that only the line takes, queued with the keys so
 /// that they come in order with them. The frontend queues them only while
@@ -18,39 +19,6 @@ pub mod commands {
     pub const DELETE_LINE: u16 = 0xF8F5;
     /// Ctrl+Delete: removes the line from the cursor on.
     pub const DELETE_TO_END: u16 = 0xF8F6;
-}
-
-/// SmileBASIC 4's codes for keys that are not characters, as `PUSHKEY` takes
-/// them and as they wait in the key buffers. INKEY$ returns other values for
-/// them: see [`crate::runtime::key_value`].
-pub mod codes {
-    pub const UP: u32 = 0x10000;
-    pub const DOWN: u32 = 0x10001;
-    pub const LEFT: u32 = 0x10002;
-    pub const RIGHT: u32 = 0x10003;
-    pub const BACKSPACE: u32 = 0x10004;
-    pub const DELETE: u32 = 0x10005;
-    pub const PAGE_UP: u32 = 0x10006;
-    pub const PAGE_DOWN: u32 = 0x10007;
-    pub const TAB: u32 = 0x10008;
-    pub const HOME: u32 = 0x10009;
-    pub const END: u32 = 0x1000A;
-    pub const FILE_TOP: u32 = 0x1000C;
-    pub const FILE_END: u32 = 0x1000D;
-    pub const DELETE_LINE: u32 = 0x1000F;
-    pub const SELECT_START: u32 = 0x10013;
-    pub const SELECT_STOP: u32 = 0x10014;
-    pub const COPY: u32 = 0x10015;
-    pub const CUT: u32 = 0x10016;
-    pub const PASTE: u32 = 0x10017;
-    pub const CLEAR_LINE: u32 = 0x10018;
-    pub const ESCAPE: u32 = 0x10029;
-    pub const INSERT: u32 = 0x10053;
-    pub const ENTER: u32 = 0x0D;
-    /// Marks a key typed by a controller, which `INKEY$(1)` skips.
-    pub const FROM_PAD: u32 = 0x20000;
-    /// The code itself, without [`FROM_PAD`].
-    pub const CODE: u32 = FROM_PAD - 1;
 }
 
 /// The most characters a line holds, for any console size. A character

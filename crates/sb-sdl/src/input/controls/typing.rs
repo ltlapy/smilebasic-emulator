@@ -459,7 +459,7 @@ mod tests {
         let mut keys = typing();
         let mut rt = runtime();
         keys.any_key_down(&mut rt, Some(Scancode::Return), false);
-        let code = sb_runtime::runtime::keys::ENTER;
+        let code = sb_runtime::keys::ENTER;
         keys.key_down(&mut rt, Mod::NOMOD, false, Some(code));
         assert_eq!(inkey(&mut rt), "D");
     }
@@ -478,7 +478,7 @@ mod tests {
     /// nothing then either, while the arrow keys, Home and End still type.
     #[test]
     fn keys_type_nothing_with_l_or_r_or_ctrl_held() {
-        use sb_runtime::runtime::keys::{BACKSPACE, DELETE, END, ENTER, ESCAPE, HOME, LEFT, TAB};
+        use sb_runtime::keys::{BACKSPACE, DELETE, END, ENTER, ESCAPE, HOME, LEFT, TAB};
         let mut keys = typing();
         keys.hold(&holding(0b11 << 8));
         assert_eq!(press(&mut keys, Scancode::A, Mod::NOMOD, "a", true), "");

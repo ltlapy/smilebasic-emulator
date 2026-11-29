@@ -884,7 +884,7 @@ mod tests {
         let page = m.rt.text[CONSOLE].size().1 as usize - 2;
         let made = |m: &Machine| m.rt.inspect_left.as_ref().map(|l| l.made());
         assert_eq!(made(&m), Some(page));
-        m.rt.key_press(crate::runtime::keys::ENTER);
+        m.rt.key_press(crate::keys::ENTER);
         for _ in 0..3 {
             m.frame();
         }

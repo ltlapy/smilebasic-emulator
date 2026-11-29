@@ -9,8 +9,8 @@ use std::time::{Duration, Instant};
 
 use sb_runtime::Runtime;
 use sb_runtime::font::Font;
+use sb_runtime::keys;
 use sb_runtime::machine::Machine;
-use sb_runtime::runtime::keys;
 use sb_runtime::storage::Storage;
 use sb_runtime::storage::confirm::FileConfirm;
 use sdl3::sys::render::SDL_Renderer;
