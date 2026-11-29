@@ -33,6 +33,7 @@ struct fits.
 | Struct | Module | Holds |
 |---|---|---|
 | `Screens` | `screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
+| `Home` | `home.rs` | Where Projects and the game list were left, and the program to restart, for the return to them when a program ends |
 | `Inputs` | `inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
 | `Debugger` | `main.rs` | The debugger's panel, its menu, the stop it last showed |
 | `SidePanel` | `main.rs` | The help or the index beside the editor |
@@ -49,6 +50,7 @@ struct fits.
 | What a menu bar item does | `events::menu_action` |
 | A key that does what a menu item does | The key gives the `Action` and calls `menu_action` (`debug_key`, `events::editor_ctrl_action`, the `act!` macro) |
 | The Simple UI's hotkeys (Select+A, Select+Start, F8) | `events::pause_hotkeys` |
+| The screen a program returns to when it ends, after Projects, the game list or a package ran it, and the wait for A after its error | `home.rs` (`Home::follow`, `Home::waiting_event`) |
 | Whether Select is held | `stick_mouse::Select`, the only place that follows it |
 | Uploading the frame to the main window's texture | `upload_frame` in `main.rs` |
 | Drawing a subprogram's screen | `draw_sub_screen` in `main.rs` |
