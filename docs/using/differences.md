@@ -767,8 +767,9 @@ For a subprogram's screen, see `FADE` under
 - `METASAVE` keeps a project's title and description in `@META.TXT` and its icon
   in `@ICON.PNG`, in the project's folder, and then deletes SmileBASIC 4's own
   `META` file there. `METALOAD` reads `META` when those are missing.
-- `LOADG "PNG:..."` of a `#` project's file fails with `RESULT` 0, as the
-  emulator reads no `PNG:` files.
+- `LOADG "PNG:NAME"` in a `#` project loads that project's GRP file `NAME`,
+  the form `smilebasic-import` copies SmileBASIC 4's PNG images in. That is how
+  `#TOOL/ICONED.PRG` loads its sample icons from `PNG:ICONED.PNG`.
 - `SAVE`, `SAVEV`, `SAVEG`, `DELETE` and `RENAME` of a file in a `#` project,
   named or the current one, and `METASAVE` in a current `#` project, are
   error 75, `Can't SAVE to system project`, as on SmileBASIC 4. Ctrl+S in a

@@ -1787,6 +1787,32 @@ fn loadg_types_of_file() {
     assert_eq!(e.kind.code(), 74);
 }
 
+/// LOADG `PNG:` in one of SmileBASIC 4's own projects loads the GRP file of
+/// that name, as `#TOOL/ICONED.PRG` loads its samples, and gives `RESULT`
+/// 0 for a name no file has.
+#[test]
+fn loadg_png_loads_a_system_projects_image() {
+    let dir = TempDir::new("loadg-png");
+    let mut m = machine(&dir);
+    enter(&mut m, "gcls &hff112233:saveg \"p.png\",0,0,0,4,4");
+    m.rt.storage.create_project("#TOOL").unwrap();
+    let projects = &dir.0;
+    std::fs::copy(
+        projects.join("@WORKSPACE").join("GP.PNG"),
+        projects.join("#TOOL").join("GP.PNG"),
+    )
+    .unwrap();
+    m.rt.storage.set_project("#TOOL").unwrap();
+    let program = [
+        "GCLS",
+        "LOADG \"PNG:P.PNG\",0 OUT W,H:?RESULT();W;H;HEX$(GPGET(3,3))",
+        "LOADG \"png:none\",0:?RESULT()",
+    ];
+    m.set_slot(0, program.join("\n"));
+    enter(&mut m, "run");
+    assert_eq!(tail(&m, 3), ["144FF112233", "0", "OK"]);
+}
+
 /// ENVSAVE in a main program copies nothing and gives no error, for a
 /// kind it takes.
 #[test]

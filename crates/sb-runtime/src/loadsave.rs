@@ -71,6 +71,16 @@ fn value_type(spec: &str) -> Result<()> {
     Err(Error::with_detail(ErrorKind::FileTypeMismatch, detail))
 }
 
+/// LOADG's name for a `PNG:` file. SmileBASIC 4's own projects keep their
+/// PNG images as GRP files: `#TOOL`'s `PNG:ICONED.PNG` is its
+/// `GRP:ICONED.PNG`.
+fn png_as_grp(spec: &str) -> std::borrow::Cow<'_, str> {
+    match storage::split_name(spec).and_then(|parts| parts.kind) {
+        Some(NamedKind::Png) => format!("GRP:{}", &spec[4..]).into(),
+        _ => spec.into(),
+    }
+}
+
 /// SAVEG's type of file, checked the same way as for SAVEV: GRP, JPG or
 /// none, which is GRP. `TXT:`, `DAT:` and `PNG:` are File type mismatch.
 fn saveg_type(spec: &str) -> Result<()> {
@@ -466,6 +476,7 @@ impl Runtime {
                 let page = page_arg(page)?;
                 check_file_name(&spec, 0)?;
                 self.loadg_type(&spec)?;
+                let spec = png_as_grp(&spec);
                 let at = match rest {
                     [x, y] => (opt_int(x)?.unwrap_or(0), opt_int(y)?.unwrap_or(0)),
                     _ => (0, 0),
@@ -554,8 +565,7 @@ impl Runtime {
     /// LOADG's type of file, once the name is checked, in a program, a
     /// subprogram or in DIRECT mode: `PNG:` is Can't access other project
     /// in this mode, unless SmileBASIC 4's own `#` projects are involved
-    /// (and then fails, because the emulator cannot load those), and `TXT:`
-    /// File type mismatch. An unknown type (`XYZ:`) is Illegal format, from
+    /// (see [`png_as_grp`]), and `TXT:` File type mismatch. An unknown type (`XYZ:`) is Illegal format, from
     /// the name check. JPG and DAT files load, and so do files named with
     /// any project.
     fn loadg_type(&self, spec: &str) -> Result<()> {
