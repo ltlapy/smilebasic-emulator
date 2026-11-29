@@ -95,7 +95,7 @@ use sb_runtime::sound::synth::Instruments;
 use sb_runtime::sprites::Sprites;
 use sb_runtime::storage::Storage;
 use sb_runtime::{Framebuffer, Runtime, resources, sbfile};
-use screens::Screens;
+use screens::{Belongs, Group, Kind, Screens};
 use sdl3::VideoSubsystem;
 use sdl3::clipboard::ClipboardUtil;
 use sdl3::event::Event;
@@ -885,18 +885,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         };
         if wanted != (display_w, display_h) {
             (display_w, display_h) = wanted;
-            if let Some((open, _)) = &mut screens.dialog {
-                open.set_size(wanted);
-            }
-            if let Some(open) = &mut screens.game_list {
-                open.set_size(wanted);
-            }
-            if let Some(open) = &mut screens.pause_menu {
-                open.set_size(wanted);
-            }
-            if let Some(open) = &mut screens.welcome {
-                open.set_size(wanted);
-            }
+            screens.set_size(wanted);
             // Made again below at the new size, from the machine's dialog.
             program_dialog = None;
         }
@@ -1113,12 +1102,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         // The pad repeats on the screen that has it, once per frame
         // regardless of the events. A new screen or mode starts without the
         // old hold.
-        let screen = input_screen(
-            screens.pause_menu.is_some(),
-            screens.dialog.is_some(),
-            screens.manager.as_ref().map(ProjectManager::mode_id),
-            screens.game_list.as_ref().map(GameList::mode_id),
-        );
+        let screen = screens.input_screen();
         let repeats = inputs.repeats(screen);
         // Pumping the events can block the loop for seconds.
         let ((), held) = standby.hold(lend!(), || {
@@ -1137,12 +1121,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             (repeats.into_iter().map(|e| (true, e))).chain(polled.drain(..).map(|e| (false, e)))
         {
             // A repeat that changes the screen ends the rest of them.
-            let now = input_screen(
-                screens.pause_menu.is_some(),
-                screens.dialog.is_some(),
-                screens.manager.as_ref().map(ProjectManager::mode_id),
-                screens.game_list.as_ref().map(GameList::mode_id),
-            );
+            let now = screens.input_screen();
             if repeated && now != screen {
                 continue;
             }
@@ -1351,17 +1330,8 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                     machine.rt.settings.fullscreen = desktop;
                     let _ = window.set_fullscreen(true);
                     // Everything that needs a keyboard or a mouse closes.
-                    (
-                        screens.manager,
-                        screens.file_dialog,
-                        side_panel.open,
-                        debugger.menu,
-                    ) = (None, None, None, None);
-                    (
-                        screens.settings_window,
-                        screens.shortcuts_window,
-                        screens.color_window,
-                    ) = (None, None, None);
+                    screens.close_all(Belongs::Desktop);
+                    (side_panel.open, debugger.menu) = (None, None);
                     menu.shown = false;
                     menu.leave();
                     if !machine.rt.settings.simple_ui_welcome_shown {
@@ -1369,7 +1339,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                     }
                 } else {
                     let _ = window.set_fullscreen(machine.rt.settings.fullscreen);
-                    (screens.game_list, screens.pause_menu, screens.welcome) = (None, None, None);
+                    screens.close_all(Belongs::SimpleUi);
                 }
                 inputs.plus_down = None;
                 continue;
@@ -1445,10 +1415,26 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             ) {
                 continue;
             }
-            if screens.pause_menu.is_some() {
-                let (memory, ran) = (&list_memory, &ran_from_list);
-                events::pause_menu(event, &mut screens, memory, ran, cx!());
-                continue;
+            // The emulator's screens take the event in the order of
+            // `screens::Kind`, offered in three groups.
+            match screens.taking(Group::First) {
+                Some(Kind::PauseMenu) => {
+                    let (memory, ran) = (&list_memory, &ran_from_list);
+                    events::pause_menu(event, &mut screens, memory, ran, cx!());
+                    continue;
+                }
+                Some(
+                    Kind::Dialog
+                    | Kind::Welcome
+                    | Kind::Package
+                    | Kind::GameList
+                    | Kind::Manager
+                    | Kind::FileDialog
+                    | Kind::Shortcuts
+                    | Kind::Settings
+                    | Kind::Colors,
+                )
+                | None => {}
             }
             // After an error in the program that Projects ran, only a new
             // press of A or Enter does anything on the keyboard and the
@@ -1535,21 +1521,34 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 } if !screens.any() => inputs.plus_down = Some(Instant::now()),
                 _ => {}
             }
-            if screens.dialog.is_some() {
-                let list = &mut ran_from_list;
-                if events::dialog(&event, &mut screens, list, cx!(), to_display) == Taken::Quit {
-                    break 'running;
+            match screens.taking(Group::OverProgram) {
+                Some(Kind::Dialog) => {
+                    let list = &mut ran_from_list;
+                    if events::dialog(&event, &mut screens, list, cx!(), to_display) == Taken::Quit
+                    {
+                        break 'running;
+                    }
+                    continue;
                 }
-                continue;
-            }
-            if screens.welcome.is_some() {
-                events::welcome(&event, &mut screens, cx!());
-                continue;
-            }
-            if screens.package_shown() {
-                let ran = &mut ran_from_list;
-                events::package(&event, &mut screens, ran, cx!(), to_display);
-                continue;
+                Some(Kind::Welcome) => {
+                    events::welcome(&event, &mut screens, cx!());
+                    continue;
+                }
+                Some(Kind::Package) => {
+                    let ran = &mut ran_from_list;
+                    events::package(&event, &mut screens, ran, cx!(), to_display);
+                    continue;
+                }
+                Some(
+                    Kind::PauseMenu
+                    | Kind::GameList
+                    | Kind::Manager
+                    | Kind::FileDialog
+                    | Kind::Shortcuts
+                    | Kind::Settings
+                    | Kind::Colors,
+                )
+                | None => {}
             }
             if let (Some(open), false) = (&mut program_dialog, from_editor)
                 && events::program_dialog(&event, open, machine, to_display)
@@ -1589,34 +1588,38 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             {
                 continue;
             }
-            if screens.game_list.is_some() {
-                let (memory, ran) = (&mut list_memory, &mut ran_from_list);
-                events::game_list(&event, &mut screens, memory, ran, cx!());
-                // Nothing else goes past it, because typing would reach
-                // DIRECT mode under it.
-                continue;
-            }
-            if screens.manager.is_some() {
-                let memory = &mut home_memory;
-                events::manager(&event, &mut screens, memory, choosers!(), cx!(), to_display);
-                continue;
-            }
-            if screens.file_dialog.is_some() {
-                events::file_dialog(event, &mut screens, cx!(), to_display);
-                continue;
-            }
-            if screens.shortcuts_window.is_some() {
-                events::shortcuts_window(event, &mut screens, cx!(), to_display);
-                continue;
-            }
-            if screens.settings_window.is_some() {
-                let bank = bank.as_ref();
-                events::settings_window(event, &mut screens, bank, choosers!(), cx!(), to_display);
-                continue;
-            }
-            if screens.color_window.is_some() {
-                events::color_window(event, &mut screens, choosers!(), cx!(), to_display);
-                continue;
+            match screens.taking(Group::Last) {
+                Some(Kind::GameList) => {
+                    let (memory, ran) = (&mut list_memory, &mut ran_from_list);
+                    events::game_list(&event, &mut screens, memory, ran, cx!());
+                    // Nothing else goes past it, because typing would reach
+                    // DIRECT mode under it.
+                    continue;
+                }
+                Some(Kind::Manager) => {
+                    let memory = &mut home_memory;
+                    events::manager(&event, &mut screens, memory, choosers!(), cx!(), to_display);
+                    continue;
+                }
+                Some(Kind::FileDialog) => {
+                    events::file_dialog(event, &mut screens, cx!(), to_display);
+                    continue;
+                }
+                Some(Kind::Shortcuts) => {
+                    events::shortcuts_window(event, &mut screens, cx!(), to_display);
+                    continue;
+                }
+                Some(Kind::Settings) => {
+                    let bank = bank.as_ref();
+                    let choosers = choosers!();
+                    events::settings_window(event, &mut screens, bank, choosers, cx!(), to_display);
+                    continue;
+                }
+                Some(Kind::Colors) => {
+                    events::color_window(event, &mut screens, choosers!(), cx!(), to_display);
+                    continue;
+                }
+                Some(Kind::PauseMenu | Kind::Dialog | Kind::Welcome | Kind::Package) | None => {}
             }
             match event {
                 Event::Quit { .. } => quit = true,
@@ -2545,12 +2548,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         if debug.is_none() || !apart {
             textures.editor_grp.release();
         }
-        // The colors window leaves the editor behind it bright, to show
-        // its colors.
-        let dims = screens.dialog.is_some()
-            || screens.manager.is_some()
-            || screens.pause_menu.is_some()
-            || screens.package_shown();
+        let dims = screens.dims();
         // A running program shows the mouse cursor only if it asks to,
         // unless the emulator's own screens or the editor's window need
         // it, or Select has the right stick for the pointer. The Simple

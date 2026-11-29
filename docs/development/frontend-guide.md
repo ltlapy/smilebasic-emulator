@@ -32,7 +32,7 @@ struct fits.
 
 | Struct | Module | Holds |
 |---|---|---|
-| `Screens` | `main.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
+| `Screens` | `screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
 | `Inputs` | `inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
 | `Debugger` | `main.rs` | The debugger's panel, its menu, the stop it last showed |
 | `SidePanel` | `main.rs` | The help or the index beside the editor |
@@ -60,10 +60,12 @@ struct fits.
 | The window's size, shape, which window takes input | `window.rs` |
 | A notice in the bottom right corner | `corner.rs` |
 
-A new screen needs four things: a field in `Screens`, its place in
-`Screens::any`, a handler in `events.rs`, and its drawing in
-`draw::Ui::draw`. Call the handler from the loop at the place its layer has
-in the order. A new layer or texture that lives on the renderer needs its
+A new screen needs a field in `Screens`, a variant of `screens::Kind`, a
+handler in `events.rs`, and its drawing in `draw::Ui::draw`. The variant's
+place in `Kind::ORDER` and its `Group` say when it gets an event; the
+compiler then asks for its answers in `Screens::is_open`, `Kind::dims`,
+`Kind::pauses`, `Kind::belongs`, `Screens::set_size` and the loop's
+`match screens.taking(...)`, where its handler goes. A new layer or texture that lives on the renderer needs its
 line in `Overlays::forget` or `Held::forget_device`. Without it, the layer
 or texture survives the loss of its renderer.
 
@@ -105,9 +107,12 @@ that order.
 - **`screens.any()` at different points of an iteration.** The events between two
   calls open and close windows. Ask where the loop asks; do not cache one
   answer for the iteration.
-- **The order in which screens get an event.** A dialog first, then the
-  welcome screen, the pause menu, and so on down to the program. A screen
-  that takes the event ends its handling. Moving a block moves a priority.
+- **The order in which screens get an event.** `screens::Kind` lists it:
+  the pause menu first, then a dialog, the welcome screen, and so on down
+  to the program. A screen that takes the event ends its handling. The
+  loop offers the event in three groups, with its own handling between
+  them; moving a block moves a priority. The drawing order in
+  `draw::Ui::draw` is separate and not the reverse of this one.
 - **A key and its menu item.** Most are the same and share `menu_action`.
   F1 is not: in DIRECT mode it shows the help over the screen and leaves
   the editor closed, while the menu item opens the editor. Before merging

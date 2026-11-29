@@ -1,7 +1,7 @@
 //! The handling of an event by each of the emulator's own screens. The
 //! frontend's loop gives an event to the screen that is open, in the
-//! order they are stacked: a dialog first, then the welcome screen, and
-//! so on down to the program. A screen that takes the event ends its
+//! order of [`crate::screens::Kind`]: the pause menu first, then a dialog,
+//! and so on down to the program. A screen that takes the event ends its
 //! handling.
 
 use std::path::{Path, PathBuf};
