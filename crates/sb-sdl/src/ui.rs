@@ -1,4 +1,14 @@
-//! Drawing for the emulator's own UI, at display resolution.
+//! Drawing for the emulator's own UI, at display resolution, and the
+//! widgets and notices that its windows share.
+
+pub mod corner;
+pub mod dialog;
+pub mod keyhint;
+pub mod menu;
+pub mod popup;
+pub mod slow_hint;
+pub mod text_field;
+pub mod toast;
 
 use std::cell::RefCell;
 use std::hash::{DefaultHasher, Hash, Hasher};
@@ -448,9 +458,9 @@ pub fn side_rect((w, h): (u32, u32), left: bool, min_w: u32) -> Rect {
     let pw = (w / 2).max(min_w).min(w);
     Rect {
         x: if left { 0 } else { w - pw },
-        y: crate::menu::MenuBar::HEIGHT,
+        y: crate::ui::menu::MenuBar::HEIGHT,
         w: pw,
-        h: h.saturating_sub(crate::menu::MenuBar::HEIGHT),
+        h: h.saturating_sub(crate::ui::menu::MenuBar::HEIGHT),
     }
 }
 

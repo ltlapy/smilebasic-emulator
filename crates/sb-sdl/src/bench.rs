@@ -117,10 +117,10 @@ use sdl3::sys::events::{
 };
 use sdl3::video::Window;
 
-use crate::inputs::Inputs;
-use crate::renderer::{EditorWindow, push_render_event};
-use crate::standby::Kept;
-use crate::{controls, gpu, set_window_scale, window};
+use crate::frontend::standby::Kept;
+use crate::input::inputs::Inputs;
+use crate::render::renderer::{EditorWindow, push_render_event};
+use crate::{frontend::window, input::controls, render::gpu, set_window_scale};
 
 /// Bytes given to textures since the iteration began.
 static UPLOADED: AtomicU64 = AtomicU64::new(0);
@@ -778,7 +778,7 @@ impl Bench {
         if self.vblank {
             let frame = crate::FRAME.as_nanos();
             let left = frame - began.elapsed().as_nanos() % frame;
-            crate::pacing::delay(Duration::from_nanos(left as u64));
+            crate::frontend::pacing::delay(Duration::from_nanos(left as u64));
         }
         if !self.slow.is_zero() {
             std::thread::sleep(self.slow);
