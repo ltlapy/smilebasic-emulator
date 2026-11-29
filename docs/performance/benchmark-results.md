@@ -59,8 +59,11 @@ This list holds as of `8a7d9e7`, the commit that last revised it.
 - **Sound** is small: 16 voices of a bank instrument at 3.5 million
   instructions per frame, in runs of samples between envelope steps; reverb
   0.4 million more.
-- **Memory:** peak RSS is about 180 MiB, 158 of it from start-up. A sprite is
-  about 360 bytes, and free ones are not walked.
+- **Memory:** with SmileBASIC 4's resources imported, start-up takes 132 MiB
+  of peak RSS (`smilebasic-check --bench --fixed 0`, 2026-11-29; 169 MiB
+  before the copies of the font page, the sprite page and the instrument
+  file at start-up were removed). A sprite is about 360 bytes, and free ones
+  are not walked.
 - **Uploading** a frame is a copy of 3.5 MB at 1280x720, 0.4 MB at 400x240.
   Its cost on a slow memory bus was not measured.
 
