@@ -103,7 +103,7 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use sb_runtime::help::Help;
+use sb_runtime::editor::help::Help;
 use sb_runtime::machine::{Machine, Missed};
 use sb_runtime::settings::Renderer;
 use sb_runtime::sound::RATE;

@@ -302,9 +302,9 @@ pub fn game_list(
             *memory = open.memory();
             let unsaved = machine.unsaved_slots();
             if !unsaved.is_empty() {
-                let label = sb_runtime::confirm::project_label(&project);
+                let label = sb_runtime::storage::confirm::project_label(&project);
                 let mut lines = vec![format!("Run {file} of {label}."), String::new()];
-                lines.extend(sb_runtime::confirm::unsaved_lines(&unsaved));
+                lines.extend(sb_runtime::storage::confirm::unsaved_lines(&unsaved));
                 let ask = Dialog::new("Unsaved programs", lines, "Run", size);
                 screens.dialog = Some((ask, Asking::Run(project, file)));
             } else if run_from_list(machine, &project, &file, toasts) {
@@ -576,7 +576,7 @@ pub fn file_dialog(
                 ];
                 if !originals.is_empty() {
                     lines.push(String::new());
-                    lines.extend(sb_runtime::confirm::original_lines(&originals));
+                    lines.extend(sb_runtime::storage::confirm::original_lines(&originals));
                 }
                 let open = Dialog::new("Save file", lines, "Save", size);
                 screens.dialog = Some((open, Asking::Overwrite(name)));

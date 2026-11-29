@@ -129,7 +129,7 @@ fn input_waits_for_enter_and_edits() {
 }
 
 /// The screen of a program waiting in INPUT, one frame later.
-fn next_frame(rt: &mut Runtime) -> sb_runtime::framebuffer::Framebuffer {
+fn next_frame(rt: &mut Runtime) -> sb_runtime::graphics::framebuffer::Framebuffer {
     rt.begin_frame();
     rt.render().clone()
 }
@@ -143,7 +143,7 @@ fn input_cursor_is_a_white_bar_that_blinks() {
     // "N? " leaves the cursor in the fourth cell. It is 2 by 8 at the left
     // of the cell, white regardless of COLOR, and leaves the rest of the cell
     // alone.
-    let at = |fb: &sb_runtime::framebuffer::Framebuffer, x: usize, y: usize| {
+    let at = |fb: &sb_runtime::graphics::framebuffer::Framebuffer, x: usize, y: usize| {
         fb.pixels()[y * fb.width() as usize + x]
     };
     const BACK: u32 = 0xFF10_2030;
@@ -175,7 +175,7 @@ fn input_cursor_starts_again_on_each_key_that_does_something() {
     assert_eq!(vm.run(&mut rt, 10_000).unwrap(), Status::Retry);
     let flips_after = |rt: &mut Runtime, from: u32| -> usize {
         rt.begin_frame();
-        let bar = |fb: &sb_runtime::framebuffer::Framebuffer, x: u32| {
+        let bar = |fb: &sb_runtime::graphics::framebuffer::Framebuffer, x: u32| {
             fb.pixels()[x as usize] == 0xFFFF_FFFF
         };
         let first = bar(rt.render(), from);
@@ -212,7 +212,7 @@ fn input_cursor_is_a_block_after_insert() {
     let src = "BACKCOLOR &HFF102030:INPUT A$:INPUT B$";
     let mut vm = Vm::new(sb_core::compile(src, &rt).unwrap());
     assert_eq!(vm.run(&mut rt, 10_000).unwrap(), Status::Retry);
-    let width = |fb: &sb_runtime::framebuffer::Framebuffer, y: usize| {
+    let width = |fb: &sb_runtime::graphics::framebuffer::Framebuffer, y: usize| {
         let row = &fb.pixels()[y * fb.width() as usize..];
         (row[16..32].iter()).filter(|&&p| p == 0xFFFF_FFFF).count()
     };

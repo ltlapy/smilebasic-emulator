@@ -3,9 +3,9 @@ use super::*;
 use crate::ui::{BACKGROUND, text_width};
 use crate::windows::project_ui::BIG_ICON;
 use sb_runtime::Framebuffer;
-use sb_runtime::env::{ICON_SIZE, Meta, TITLE_CHARS};
+use sb_runtime::commands::env::{ICON_SIZE, Meta, TITLE_CHARS};
 use sb_runtime::font::Font;
-use sb_runtime::image;
+use sb_runtime::graphics::image;
 use sb_runtime::runtime::SLOTS;
 use sdl3::gamepad::Button as Pad;
 use std::path::PathBuf;
@@ -394,12 +394,12 @@ fn rows_show_titles_and_icons() {
     s.create_project("PLAIN").unwrap();
     let mut icon = vec![0; ICON_SIZE * ICON_SIZE];
     icon[0] = 0xFF12_3456_u32 as i32;
-    let meta = sb_runtime::env::Meta {
+    let meta = sb_runtime::commands::env::Meta {
         title: "Space game".encode_utf16().collect(),
         icon,
         ..Default::default()
     };
-    for (name, bytes) in sb_runtime::env::meta_files(&meta).unwrap() {
+    for (name, bytes) in sb_runtime::commands::env::meta_files(&meta).unwrap() {
         s.write_file_in("GAME", name, &bytes).unwrap();
     }
     let m = ProjectManager::new(&s, (1280, 720));
@@ -432,11 +432,11 @@ fn the_info_area_shows_the_icon_at_twice_its_size() {
     // One pixel at (1, 0), so that its square starts at (2, 0).
     let mut icon = vec![0; ICON_SIZE * ICON_SIZE];
     icon[1] = 0xFF12_3456_u32 as i32;
-    let meta = sb_runtime::env::Meta {
+    let meta = sb_runtime::commands::env::Meta {
         icon,
         ..Default::default()
     };
-    for (name, bytes) in sb_runtime::env::meta_files(&meta).unwrap() {
+    for (name, bytes) in sb_runtime::commands::env::meta_files(&meta).unwrap() {
         s.write_file_in("GAME", name, &bytes).unwrap();
     }
     let mut m = ProjectManager::new(&s, (1280, 720));
@@ -722,11 +722,11 @@ fn the_info_follows_the_list_clicked_last() {
     let mut s = Storage::new(tmp.0.clone());
     s.write(FileKind::Txt, "A.PRG", b"OPTION STRICT\n\tVAR A\n", None)
         .unwrap();
-    let data = sb_runtime::sbfile::Data {
+    let data = sb_runtime::storage::sbfile::Data {
         dims: vec![2, 2],
-        values: sb_runtime::sbfile::DataValues::Int(vec![1, 2, 3, 4]),
+        values: sb_runtime::storage::sbfile::DataValues::Int(vec![1, 2, 3, 4]),
     };
-    let body = sb_runtime::sbfile::data_body(&data);
+    let body = sb_runtime::storage::sbfile::data_body(&data);
     s.write(FileKind::Dat, "D", &body, None).unwrap();
     s.write(FileKind::Grp, "G", &grp(512, 256), None).unwrap();
     let mut m = ProjectManager::new(&s, (1280, 720));
@@ -825,12 +825,12 @@ fn metadata_is_edited_and_saved() {
     s.create_project("GAME").unwrap();
     // SmileBASIC 4's own META is read until the emulator's files are
     // saved, and then it is deleted.
-    let sb4 = sb_runtime::transfer::export_meta(
+    let sb4 = sb_runtime::storage::transfer::export_meta(
         &Meta {
             title: "Old".encode_utf16().collect(),
             ..Meta::default()
         },
-        sb_runtime::sbfile::Date::now(),
+        sb_runtime::storage::sbfile::Date::now(),
     );
     s.write_file_in("GAME", "META", &sb4).unwrap();
     s.write_file_in("GAME", "G", &grp(80, 40)).unwrap();

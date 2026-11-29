@@ -12,18 +12,18 @@ use sb_core::value::{Value, format_number};
 use sb_core::vm::{Breakpoint, Call, DebugNote, Status, Step, Vm};
 use sb_core::watch::Watch;
 
-use crate::complete::Options;
-use crate::confirm::Confirm;
-use crate::dialog::{DialogAnswer, ProgramDialog};
+use crate::commands::dialog::{DialogAnswer, ProgramDialog};
+use crate::commands::prg::SlotEdit;
+use crate::editor::complete::Options;
 use crate::editor::{Area, Editor, Marks};
-use crate::framebuffer::Framebuffer;
-use crate::prg::SlotEdit;
-use crate::raster::SceneBackend;
+use crate::graphics::framebuffer::Framebuffer;
+use crate::graphics::raster::SceneBackend;
+use crate::graphics::screen::ScreenMode;
+use crate::graphics::text::CONSOLE;
 use crate::runtime::{Request, Runtime, SLOTS, Stopped, keys};
-use crate::screen::ScreenMode;
+use crate::storage::confirm::Confirm;
 use crate::storage::{self, FileKind, Storage, StorageError};
 use crate::sub::{Linked, status};
-use crate::text::CONSOLE;
 
 /// Instructions a frame runs for code that does not VSYNC, when the
 /// frame has no time limit (see [`Machine::time_limit`]), so that tests
@@ -334,7 +334,7 @@ pub struct SetAside {
     slots: Vec<String>,
     names: Vec<String>,
     modified: Vec<bool>,
-    meta: crate::env::Meta,
+    meta: crate::commands::env::Meta,
     breakpoints: Vec<BTreeMap<u32, Option<Rc<Watch>>>>,
     file_breakpoints: HashMap<String, BTreeMap<u32, Option<Rc<Watch>>>>,
 }
@@ -1221,7 +1221,7 @@ impl Machine {
     /// dropped, because it holds a copy of the storage.
     pub fn isolate(&mut self, storage: Storage) -> SetAside {
         self.leave_programs();
-        let meta = crate::env::project_meta(storage.project(), |_| None);
+        let meta = crate::commands::env::project_meta(storage.project(), |_| None);
         SetAside {
             storage: std::mem::replace(&mut self.rt.storage, storage),
             slots: self.rt.slots.clone(),
@@ -3039,7 +3039,7 @@ impl Machine {
         mouse.x = dx * fw / w.max(1);
         mouse.y = dy * fh / h.max(1);
         mouse.on_screen = (0..w).contains(&dx) && (0..h).contains(&dy) && self.sub_shown;
-        sub.rt.input.live = crate::input::State { mouse, ..live };
+        sub.rt.input.live = crate::commands::input::State { mouse, ..live };
     }
 
     /// Runs the subprogram's frame, if there is a sub interpreter, and
@@ -3252,7 +3252,7 @@ impl Machine {
     /// of either.
     fn link_dialogs(&mut self) {
         let sub = self.sub.as_mut().map(|sub| &mut sub.rt);
-        crate::dialog::link_dialogs(&mut self.rt, sub);
+        crate::commands::dialog::link_dialogs(&mut self.rt, sub);
     }
 
     /// The question a command waits on, from either interpreter, the
@@ -3344,8 +3344,8 @@ impl Machine {
 
 /// The input that an interpreter without the focus reads: controllers
 /// still connected, but nothing pressed or touched.
-fn idle(live: &crate::input::State) -> crate::input::State {
-    let mut state = crate::input::State::default();
+fn idle(live: &crate::commands::input::State) -> crate::commands::input::State {
+    let mut state = crate::commands::input::State::default();
     for (pad, now) in state.pads.iter_mut().zip(&live.pads) {
         pad.connected = now.connected;
         pad.gamepad = now.gamepad;
@@ -3402,8 +3402,8 @@ mod tests {
         // And VSYNC 200 takes 140.
         assert_eq!(vsync_wait(Some(40), 200, 100, 100), (240, Some(140)));
     }
+    use crate::editor::palette::Part;
     use crate::font::Font;
-    use crate::palette::Part;
     use crate::runtime::keys;
 
     /// Draws the editor frame the same way the frontend does, and again

@@ -16,7 +16,7 @@ mod temp_dir;
 
 use std::path::PathBuf;
 
-use sb_runtime::resources::{RESOURCE_DIR, data_dir};
+use sb_runtime::storage::resources::{RESOURCE_DIR, data_dir};
 
 /// The folder of the emulator's data directory that holds the projects.
 const PROJECTS_DIR: &str = "projects";

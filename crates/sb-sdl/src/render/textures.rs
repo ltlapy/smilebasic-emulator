@@ -3,9 +3,9 @@
 //! screen, and the other textures that the loop keeps.
 
 use sb_runtime::Framebuffer;
+use sb_runtime::graphics::raster::SceneBackend;
+use sb_runtime::graphics::screen::Filter;
 use sb_runtime::machine::Machine;
-use sb_runtime::raster::SceneBackend;
-use sb_runtime::screen::Filter;
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::sys::blendmode::SDL_BLENDMODE_BLEND_PREMULTIPLIED;
@@ -222,7 +222,7 @@ pub struct SmartFrame<'a> {
     doubled: Option<(Texture<'a>, (u32, u32))>,
     /// The frame scaled to the window on the CPU, and that size.
     scaled: Option<(Texture<'a>, (u32, u32))>,
-    scale: sb_runtime::smart_scale::SmartScale,
+    scale: sb_runtime::graphics::smart_scale::SmartScale,
     pixels: Vec<u32>,
     /// Sizes the renderer has refused for the doubled frame.
     refused: Option<(u32, u32)>,

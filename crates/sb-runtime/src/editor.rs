@@ -3,23 +3,29 @@
 //! name at the bottom, and long lines either scrolled or wrapped. Text is
 //! selected with Shift and the cursor keys or by dragging the mouse.
 //!
-//! The code is colored by [`crate::syntax`] in the settings' palette, in
+//! The code is colored by [`crate::editor::syntax`] in the settings' palette, in
 //! the 8- or 16-pixel font at one of three sizes.
+
+pub mod complete;
+pub mod help;
+pub mod hint;
+pub mod line;
+pub mod palette;
+pub mod syntax;
 
 use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use crate::complete::{self, Completion, Item, Library, Options};
-use crate::extra_glyphs::{ExtraGlyphs, FontSource, Fonts, Glyph, Shown};
+use crate::editor::complete::{Completion, Item, Library, Options};
+use crate::editor::palette::{Palette, Part};
+use crate::editor::syntax::{definition, highlight, is_ident_char};
+use crate::font::extra_glyphs::{ExtraGlyphs, FontSource, Fonts, Glyph, Shown};
+use crate::font::half_width::{HalfGlyphs, is_half_width};
 use crate::font::{Font, FontSize};
-use crate::framebuffer::Framebuffer;
-use crate::half_width::{HalfGlyphs, is_half_width};
-use crate::hint;
-use crate::palette::{Palette, Part};
+use crate::graphics::framebuffer::Framebuffer;
+use crate::graphics::text::TextScreen;
 use crate::runtime::{SLOTS, keys};
-use crate::syntax::{definition, highlight, is_ident_char};
-use crate::text::TextScreen;
 
 /// The cursor keys that Shift turns into selecting, as [`select_key`]
 /// gives their codes.
@@ -34,7 +40,7 @@ const MOVEMENTS: [u16; 8] = [
     keys::PAGE_DOWN,
 ];
 /// The code of Shift and the first of [`MOVEMENTS`], in the Private Use
-/// Area beside the codes of [`crate::line::commands`].
+/// Area beside the codes of [`crate::editor::line::commands`].
 const SELECT: u16 = 0xF8E0;
 /// The code of Shift+Tab, which removes the indent.
 pub const UNINDENT: u16 = SELECT + MOVEMENTS.len() as u16;
@@ -2449,7 +2455,7 @@ fn put_str(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::palette::SMILEBASIC;
+    use crate::editor::palette::SMILEBASIC;
 
     #[test]
     fn decimal_digits_match_the_written_number() {

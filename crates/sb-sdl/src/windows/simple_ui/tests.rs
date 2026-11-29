@@ -8,7 +8,7 @@ use super::pause_menu::{
 use super::welcome::{WELCOME_LINES, Welcome, Welcomed};
 use super::*;
 use crate::windows::projects::{ERROR, usable};
-use sb_runtime::env::ICON_SIZE;
+use sb_runtime::commands::env::ICON_SIZE;
 use sb_runtime::settings::Settings;
 use sb_runtime::storage::Storage;
 use sdl3::gamepad::Button;
@@ -729,14 +729,14 @@ fn titles_descriptions_and_icons_fit_their_places() {
     for i in 0..20 {
         long.push_str(&format!("\nLine {i:02}"));
     }
-    let meta = sb_runtime::env::Meta {
+    let meta = sb_runtime::commands::env::Meta {
         // As long as a title gets, in full-width characters.
         title: "宇宙".repeat(12).encode_utf16().collect(),
         description: long.encode_utf16().collect(),
         icon,
         ..Default::default()
     };
-    for (name, bytes) in sb_runtime::env::meta_files(&meta).unwrap() {
+    for (name, bytes) in sb_runtime::commands::env::meta_files(&meta).unwrap() {
         s.write_file_in("GAME00", name, &bytes).unwrap();
     }
     for size in SIZES {
@@ -784,7 +784,7 @@ fn titles_descriptions_and_icons_fit_their_places() {
     assert_eq!(list.view.infos[0].about.len(), 9);
     let mut meta = meta;
     meta.title = "SHORT".encode_utf16().collect();
-    for (name, bytes) in sb_runtime::env::meta_files(&meta).unwrap() {
+    for (name, bytes) in sb_runtime::commands::env::meta_files(&meta).unwrap() {
         s.write_file_in("GAME00", name, &bytes).unwrap();
     }
     let list = GameList::new(&s, (640, 480), &Memory::default());

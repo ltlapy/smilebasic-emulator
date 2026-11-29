@@ -2,13 +2,13 @@
 //! runs: one `key=value` per line, `#` for comments. Unknown keys and bad
 //! values are skipped, so files from other versions still load.
 
-use crate::confirm::FileConfirm;
 use crate::editor::EditorSize;
-use crate::extra_glyphs::{BundledSet, FontSource};
+use crate::editor::palette::Palette;
 use crate::font::FontSize;
-use crate::palette::Palette;
-use crate::screen::Filter;
+use crate::font::extra_glyphs::{BundledSet, FontSource};
+use crate::graphics::screen::Filter;
 use crate::speed::Speed;
+use crate::storage::confirm::FileConfirm;
 
 /// The Switch's language, as SYSPARAM("LANG") reports it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,7 +35,7 @@ pub enum UiFont {
     #[default]
     Large,
     /// Outlines drawn at 16 pixels with gray edges (see
-    /// [`crate::ui_glyphs`]).
+    /// [`crate::font::ui_glyphs`]).
     Smooth,
 }
 
@@ -885,7 +885,7 @@ mod tests {
             editor_number_tiles: false,
             editor_font: FontSize::Small,
             editor_size: EditorSize::Small,
-            editor_colors: crate::palette::PRESETS[2].1,
+            editor_colors: crate::editor::palette::PRESETS[2].1,
             file_confirm: FileConfirm::Notify,
             file_hint_shown: true,
             screen_filter: None,

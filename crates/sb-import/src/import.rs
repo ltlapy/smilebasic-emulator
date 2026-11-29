@@ -7,14 +7,14 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use sb_runtime::editor::help::Help;
 use sb_runtime::font::{Font, FontError};
-use sb_runtime::help::Help;
-use sb_runtime::resources::{
+use sb_runtime::sound::bank::Bank;
+use sb_runtime::sound::seq::Sequences;
+use sb_runtime::storage::resources::{
     self, FONT_MAP, FONT_PAGE, HELP_DATA, HELP_INDEX, INSTRUMENTS, SEQUENCES, SPRITE_DEFS,
     SPRITE_PAGE,
 };
-use sb_runtime::sound::bank::Bank;
-use sb_runtime::sound::seq::Sequences;
 
 use crate::{bfsar, nso, spdef};
 

@@ -4,8 +4,8 @@
 //! editor behind shows the colors as they change.
 
 use sb_runtime::Framebuffer;
+use sb_runtime::editor::palette::{PRESETS, Palette, Part, format_color, parse_color};
 use sb_runtime::font::Font;
-use sb_runtime::palette::{PRESETS, Palette, Part, format_color, parse_color};
 use sdl3::keyboard::Keycode;
 use std::path::Path;
 
@@ -296,7 +296,7 @@ pub fn save_colors(palette: &Palette, path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sb_runtime::palette::SMILEBASIC;
+    use sb_runtime::editor::palette::SMILEBASIC;
 
     #[test]
     fn presets_and_typed_colors() {

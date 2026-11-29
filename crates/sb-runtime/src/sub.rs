@@ -15,8 +15,8 @@ use sb_core::host::{Exec, Host};
 use sb_core::value::{ArrayRef, Value};
 
 use crate::graphics::PAGES;
+use crate::graphics::sprites::{DEFS, Sprites};
 use crate::runtime::{COMMANDS, Command, Runtime, SLOTS};
-use crate::sprites::{DEFS, Sprites};
 
 /// The state of the main interpreter, as ENVSTAT returns it to the sub
 /// interpreter.
@@ -125,7 +125,7 @@ impl Runtime {
             // nothing: the SNDMVOL of the main program sets the level of
             // both.
             (Command::Sndmvol, Want::Outs(0), [_] | [_, _]) => {
-                crate::snd::sndmvol_args(args).map(|_| vec![])
+                crate::commands::snd::sndmvol_args(args).map(|_| vec![])
             }
             // The keys go to the interpreter with the focus, so that a
             // subprogram can type into the main one's DIRECT mode.
@@ -155,7 +155,7 @@ fn copy_across(
     from: &Value,
     to: &Value,
 ) -> Result<()> {
-    if !load && matches!(crate::env::envsave_kind(kind)?, 3 | 4) {
+    if !load && matches!(crate::commands::env::envsave_kind(kind)?, 3 | 4) {
         return Ok(());
     }
     let (kind, from, to) = (kind.to_int()?, from.to_int()?, to.to_int()?);

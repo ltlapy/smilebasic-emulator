@@ -10,7 +10,7 @@ use sb_core::bytecode::Want;
 use sb_core::error::Result;
 use sb_core::host::Host;
 use sb_core::value::Value;
-use sb_runtime::sbfile::{self, Kind};
+use sb_runtime::storage::sbfile::{self, Kind};
 
 /// Resolves every command name, so that only language errors are reported
 /// while the host commands are still missing.

@@ -4,7 +4,7 @@
 //! the emulator adds it.
 
 use sb_runtime::font::Font;
-use sb_runtime::framebuffer::Framebuffer;
+use sb_runtime::graphics::framebuffer::Framebuffer;
 use sb_runtime::sound::inspect::{BeepInfo, BeepKind, ChannelInfo, State, TrackInfo};
 use sb_runtime::sound::{Sound, TRACKS};
 

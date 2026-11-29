@@ -6,8 +6,8 @@
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use sb_core::value::{Value, format_number};
-use sb_runtime::image;
-use sb_runtime::sbfile::{self, Data, DataValues};
+use sb_runtime::graphics::image;
+use sb_runtime::storage::sbfile::{self, Data, DataValues};
 use sb_runtime::storage::{FileKind, MAX_FILE, Storage};
 
 /// Pixels to draw with [`crate::ui::image`].

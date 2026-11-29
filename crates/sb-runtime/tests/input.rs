@@ -4,8 +4,8 @@ use sb_core::error::ErrorKind;
 use sb_core::host::Host;
 use sb_core::vm::{Status, Vm};
 use sb_runtime::Runtime;
+use sb_runtime::commands::input::{KeyText, State, alt_key_code};
 use sb_runtime::font::Font;
-use sb_runtime::input::{KeyText, State, alt_key_code};
 
 /// Runs `source` after one frame each of `frames`, returning what it
 /// printed on the console's first row.
@@ -282,7 +282,7 @@ fn mouse_and_touch() {
         "310200"
     );
     let off = State {
-        mouse: sb_runtime::input::Mouse {
+        mouse: sb_runtime::commands::input::Mouse {
             on_screen: false,
             ..s.mouse
         },

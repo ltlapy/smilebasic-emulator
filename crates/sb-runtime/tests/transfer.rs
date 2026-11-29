@@ -3,10 +3,10 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use sb_runtime::image::{self, Image};
-use sb_runtime::sbfile::{self, Data, DataValues, FOOTER_SIZE, Kind, usage};
+use sb_runtime::graphics::image::{self, Image};
+use sb_runtime::storage::sbfile::{self, Data, DataValues, FOOTER_SIZE, Kind, usage};
+use sb_runtime::storage::transfer::{self, Summary};
 use sb_runtime::storage::{self, FileKind, Storage};
-use sb_runtime::transfer::{self, Summary};
 
 struct TempDir(PathBuf);
 

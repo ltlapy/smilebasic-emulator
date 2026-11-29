@@ -3,11 +3,11 @@
 use std::path::PathBuf;
 
 use sb_runtime::Runtime;
-use sb_runtime::confirm::FileConfirm;
 use sb_runtime::font::Font;
 use sb_runtime::machine::Machine;
 use sb_runtime::runtime::keys;
 use sb_runtime::storage::Storage;
+use sb_runtime::storage::confirm::FileConfirm;
 
 struct TempDir(PathBuf);
 
@@ -325,7 +325,7 @@ fn make_unsaved(m: &mut Machine, slot: usize) {
 }
 
 /// Types a line and runs frames until it asks a question.
-fn ask(m: &mut Machine, line: &str) -> sb_runtime::confirm::Confirm {
+fn ask(m: &mut Machine, line: &str) -> sb_runtime::storage::confirm::Confirm {
     m.type_text(line);
     m.rt.key_press(sb_runtime::runtime::keys::ENTER);
     for _ in 0..10 {
@@ -1089,7 +1089,7 @@ fn metadata_saves_with_the_project() {
 
 #[test]
 fn metadata_from_smilebasic() {
-    use sb_runtime::sbfile::{self, Date, Kind, ProjectMeta};
+    use sb_runtime::storage::sbfile::{self, Date, Kind, ProjectMeta};
     let dir = TempDir::new("sb4meta");
     let mut m = machine(&dir);
     let meta = ProjectMeta {
@@ -2079,7 +2079,7 @@ fn saves_to_a_missing_project_ask_and_then_fail() {
 }
 
 /// Runs the program in slot 0 until it waits on a dialog.
-fn run_to_dialog(m: &mut Machine) -> sb_runtime::dialog::ProgramDialog {
+fn run_to_dialog(m: &mut Machine) -> sb_runtime::commands::dialog::ProgramDialog {
     m.type_text("run");
     m.rt.key_press(keys::ENTER);
     for _ in 0..10 {
@@ -2093,7 +2093,7 @@ fn run_to_dialog(m: &mut Machine) -> sb_runtime::dialog::ProgramDialog {
 
 #[test]
 fn a_programs_file_failure_waits_on_a_dialog() {
-    use sb_runtime::dialog::DialogAnswer;
+    use sb_runtime::commands::dialog::DialogAnswer;
     let dir = TempDir::new("failure-dialog");
     let mut m = machine(&dir);
     m.rt.settings.file_confirm = FileConfirm::Ask;
@@ -2117,7 +2117,7 @@ fn a_programs_file_failure_waits_on_a_dialog() {
         "DIM A%[1]:LOADV \"DAT:NONE\",A%\n?\"PAST\";RESULT()".to_string(),
     );
     run_to_dialog(&mut m);
-    let a = 1 << sb_runtime::input::A;
+    let a = 1 << sb_runtime::commands::input::A;
     for buttons in [a, a, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();
@@ -2168,7 +2168,7 @@ fn a_programs_file_failure_waits_on_a_dialog() {
 }
 
 /// Runs frames of a running program until it waits on a dialog.
-fn frames_to_dialog(m: &mut Machine) -> sb_runtime::dialog::ProgramDialog {
+fn frames_to_dialog(m: &mut Machine) -> sb_runtime::commands::dialog::ProgramDialog {
     for _ in 0..10 {
         m.frame();
         if let Some(d) = m.program_dialog() {
@@ -2387,7 +2387,7 @@ fn package(dir: &TempDir, main: &str) -> std::path::PathBuf {
         .write_file_in("PKG", "TSUB.PRG", b"SAVEV \"TXT:SUBOUT\",\"S\"")
         .unwrap();
     let out = dir.0.join("out");
-    sb_runtime::transfer::export_project(&maker, "PKG", &out).unwrap();
+    sb_runtime::storage::transfer::export_project(&maker, "PKG", &out).unwrap();
     out.join("PKG")
 }
 

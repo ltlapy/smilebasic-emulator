@@ -55,17 +55,17 @@ use std::mem::ManuallyDrop;
 use std::ptr::{null, null_mut};
 use std::time::{Duration, Instant};
 
-use sb_runtime::compose::{Affine, Compose, Placement, page_signs};
-use sb_runtime::filter::FilterOp;
 use sb_runtime::font::{Font, FontSize};
-use sb_runtime::framebuffer::Framebuffer;
+use sb_runtime::graphics::compose::{Affine, Compose, Placement, page_signs};
+use sb_runtime::graphics::filter::FilterOp;
+use sb_runtime::graphics::framebuffer::Framebuffer;
+use sb_runtime::graphics::page;
+use sb_runtime::graphics::raster::{CpuRasterizer, RasterInput, SceneBackend};
+use sb_runtime::graphics::scene::{Item, LayerPass, Projection, Scene, SpriteItem, TextItem};
+use sb_runtime::graphics::sprites::attr;
+use sb_runtime::graphics::text::{self, Cell, FONT_PAGE, USER_CHARS};
 use sb_runtime::graphics::{COUNT_BITS, Clip, Dirty, GRP_SIZE, Graphics, PAGES};
-use sb_runtime::page;
-use sb_runtime::raster::{CpuRasterizer, RasterInput, SceneBackend};
-use sb_runtime::scene::{Item, LayerPass, Projection, Scene, SpriteItem, TextItem};
 use sb_runtime::settings::Renderer;
-use sb_runtime::sprites::attr;
-use sb_runtime::text::{self, Cell, FONT_PAGE, USER_CHARS};
 use sdl3::render::{Canvas, Texture};
 use sdl3::sys::blendmode::{
     SDL_BLENDFACTOR_ONE, SDL_BLENDFACTOR_ONE_MINUS_DST_COLOR, SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
@@ -395,7 +395,7 @@ fn fcolor2(c1: u32, c2: u32) -> SDL_FColor {
 /// `D`. It is one draw, so that it rounds once: light `c*a*D`, and an alpha of
 /// `1 - (1-a)*D`.
 fn fade_color(fade: u32, dimmed: bool) -> SDL_FColor {
-    const DIM: f32 = sb_runtime::screen::DIM as f32 / 255.0;
+    const DIM: f32 = sb_runtime::graphics::screen::DIM as f32 / 255.0;
     let c = fcolor(fade);
     let d = if dimmed { DIM } else { 1.0 };
     SDL_FColor {
@@ -2182,7 +2182,7 @@ impl Paths {
 mod tests {
     use super::filters::blur_draws;
     use super::*;
-    use sb_runtime::filter;
+    use sb_runtime::graphics::filter;
 
     fn scaled(scale: f64, tx: f64) -> Affine {
         Affine {
@@ -2374,7 +2374,7 @@ mod tests {
     /// one rounding of the two.
     #[test]
     fn fade_and_dimming_are_one_sum() {
-        const DIM: u32 = sb_runtime::screen::DIM;
+        const DIM: u32 = sb_runtime::graphics::screen::DIM;
         for fade in [0_u32, 0x8040_80C0, 0xFF12_3456, 0x0120_3040] {
             for dimmed in [false, true] {
                 for d in [0_u32, 1, 96, 200, 255] {

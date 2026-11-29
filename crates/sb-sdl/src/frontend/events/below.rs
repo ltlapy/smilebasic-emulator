@@ -4,8 +4,8 @@
 
 use std::time::Instant;
 
+use sb_runtime::editor::help::Help;
 use sb_runtime::editor::{self, Mode};
-use sb_runtime::help::Help;
 use sb_runtime::machine::Machine;
 use sb_runtime::runtime::keys;
 use sdl3::clipboard::ClipboardUtil;

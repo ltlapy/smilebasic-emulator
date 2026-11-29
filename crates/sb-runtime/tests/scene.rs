@@ -4,13 +4,13 @@
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
 
-use sb_runtime::compose::{Compose, LAYERS, Layer};
-use sb_runtime::filter::{Filter, FilterOp};
+use sb_runtime::graphics::compose::{Compose, LAYERS, Layer};
+use sb_runtime::graphics::filter::{Filter, FilterOp};
+use sb_runtime::graphics::scene::{Item, Scene, SceneInput};
+use sb_runtime::graphics::screen::ScreenMode;
+use sb_runtime::graphics::sprites::{SPRITES, Sprites};
+use sb_runtime::graphics::text::{CONSOLE, SCREENS, TextScreen};
 use sb_runtime::graphics::{Blend, Clip, Graphics};
-use sb_runtime::scene::{Item, Scene, SceneInput};
-use sb_runtime::screen::ScreenMode;
-use sb_runtime::sprites::{SPRITES, Sprites};
-use sb_runtime::text::{CONSOLE, SCREENS, TextScreen};
 
 /// Counts allocations, to see that a frame's scene makes none.
 struct Counting;
@@ -165,7 +165,7 @@ fn links_are_followed() {
     w.sprite(0, 2, 10);
     w.sprite(1, 0, 5);
     w.sprites.sprite_mut(1).parent = Some(0);
-    w.sprites.sprite_mut(1).link_flags = sb_runtime::sprites::link::LAYER;
+    w.sprites.sprite_mut(1).link_flags = sb_runtime::graphics::sprites::link::LAYER;
     w.sprites.sprite_mut(1).u = 1;
     let scene = w.scene();
     // Z 15 goes behind the parent's 10, on the parent's layer.
@@ -353,6 +353,6 @@ fn building_the_largest_scene() {
     println!(
         "scene: {} bytes, of which an item for each sprite {} bytes",
         scene.memory(),
-        size_of::<sb_runtime::scene::SpriteItem>(),
+        size_of::<sb_runtime::graphics::scene::SpriteItem>(),
     );
 }

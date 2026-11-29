@@ -9,7 +9,7 @@
 //! pixel, W above 0 and Z / W from -1 to 1, cut the element along straight lines.
 //! Those cuts are made here before any drawing, the same as the frame's edges.
 
-use sb_runtime::compose::{self, Affine};
+use sb_runtime::graphics::compose::{self, Affine};
 
 /// The most cells along a side of a grid.
 const MOST_CELLS: u32 = 256;
@@ -268,8 +268,8 @@ fn cut_by(from: &Corners, plane: [f64; 3], to: &mut Corners) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sb_runtime::compose::{Mixed, Placement, project_image};
-    use sb_runtime::framebuffer::Framebuffer;
+    use sb_runtime::graphics::compose::{Mixed, Placement, project_image};
+    use sb_runtime::graphics::framebuffer::Framebuffer;
 
     const FRAME: (u32, u32) = (320, 180);
 

@@ -3,9 +3,9 @@
 
 use std::ptr::null_mut;
 
-use sb_runtime::compose::Compose;
-use sb_runtime::filter::{self, BlurKernel, FilterOp, MosaicGrid};
-use sb_runtime::scene::{LayerPass, Scene};
+use sb_runtime::graphics::compose::Compose;
+use sb_runtime::graphics::filter::{self, BlurKernel, FilterOp, MosaicGrid};
+use sb_runtime::graphics::scene::{LayerPass, Scene};
 use sdl3::sys::blendmode::{
     SDL_BLENDMODE_BLEND, SDL_BLENDMODE_BLEND_PREMULTIPLIED, SDL_BLENDMODE_NONE, SDL_BlendMode,
 };

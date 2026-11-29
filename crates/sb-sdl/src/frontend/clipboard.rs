@@ -10,7 +10,7 @@ use crate::ui::toast::Toasts;
 /// main thread, so on the standby thread CLIPBOARD reads the text last read
 /// or set, and a text set there waits for [`Clipboard::settle`].
 ///
-/// [`Clipboard::settle`]: sb_runtime::env::Clipboard::settle
+/// [`Clipboard::settle`]: sb_runtime::commands::env::Clipboard::settle
 pub struct SystemClipboard {
     sdl: ClipboardUtil,
     main: std::thread::ThreadId,
@@ -33,7 +33,7 @@ impl SystemClipboard {
     }
 }
 
-impl sb_runtime::env::Clipboard for SystemClipboard {
+impl sb_runtime::commands::env::Clipboard for SystemClipboard {
     // An empty or unreadable clipboard reads as an empty string.
     fn text(&mut self) -> String {
         if self.on_main() {

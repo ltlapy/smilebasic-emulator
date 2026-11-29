@@ -2,7 +2,7 @@
 //! the index of the program's labels and DEFs.
 
 use sb_runtime::editor::Place;
-use sb_runtime::help::{Help, Lookup};
+use sb_runtime::editor::help::{Help, Lookup};
 use sb_runtime::machine::Machine;
 
 use crate::editor::help::HelpViewer;
@@ -135,7 +135,7 @@ pub fn open_help(
     };
     let topic = match lookup {
         Lookup::Topic(topic) => topic,
-        Lookup::Nothing => sb_runtime::help::INTRO.to_string(),
+        Lookup::Nothing => sb_runtime::editor::help::INTRO.to_string(),
         Lookup::Unknown(word) => {
             toasts.push(format!("No help for {word}"));
             return None;

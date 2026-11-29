@@ -1,9 +1,9 @@
 //! What the projects window does with the mouse, the keys and a
 //! controller.
 
-use sb_runtime::confirm::project_label;
 use sb_runtime::runtime::SLOTS;
 use sb_runtime::storage::Storage;
+use sb_runtime::storage::confirm::project_label;
 use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Keycode;
 

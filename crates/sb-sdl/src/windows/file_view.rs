@@ -4,7 +4,7 @@
 
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
-use sb_runtime::sbfile::Data;
+use sb_runtime::storage::sbfile::Data;
 use sb_runtime::storage::{FileKind, Storage};
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
@@ -355,7 +355,7 @@ impl Viewer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sb_runtime::sbfile::DataValues;
+    use sb_runtime::storage::sbfile::DataValues;
 
     #[test]
     fn tables_follow_the_dimensions() {

@@ -8,7 +8,7 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use sb_runtime::storage::FileKind;
-use sb_runtime::transfer;
+use sb_runtime::storage::transfer;
 
 use crate::import::ImportError;
 
@@ -139,7 +139,7 @@ pub fn import_projects(dirs: &[PathBuf], projects: &Path) -> Result<Projects, Im
 mod tests {
     use super::*;
     use crate::temp_dir::TempDir;
-    use sb_runtime::sbfile::{self, Date, Kind, usage};
+    use sb_runtime::storage::sbfile::{self, Date, Kind, usage};
 
     fn program(text: &str) -> Vec<u8> {
         let date = Date {

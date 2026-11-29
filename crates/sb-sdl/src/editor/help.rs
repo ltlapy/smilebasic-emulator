@@ -2,8 +2,8 @@
 //! beside the editor: one page at a time, scrolled when it is long.
 
 use sb_runtime::Framebuffer;
+use sb_runtime::editor::help::{INTRO, Page, Style};
 use sb_runtime::font::Font;
-use sb_runtime::help::{INTRO, Page, Style};
 use sdl3::keyboard::Keycode;
 
 use crate::ui::{

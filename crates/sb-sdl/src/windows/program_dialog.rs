@@ -4,7 +4,7 @@
 //! also move.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::dialog::{DialogAnswer, DialogKind, ProgramDialog, name_char};
+use sb_runtime::commands::dialog::{DialogAnswer, DialogKind, ProgramDialog, name_char};
 use sb_runtime::font::Font;
 use sdl3::keyboard::Keycode;
 

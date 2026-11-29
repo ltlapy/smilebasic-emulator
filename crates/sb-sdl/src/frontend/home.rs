@@ -199,7 +199,7 @@ pub fn run_from_list(
     if storage.project() != project
         && let Err(e) = storage.set_project(project)
     {
-        let label = sb_runtime::confirm::project_label(project);
+        let label = sb_runtime::storage::confirm::project_label(project);
         toasts.push(format!("Could not switch to project {label}: {e}"));
         return false;
     }

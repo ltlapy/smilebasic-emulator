@@ -42,17 +42,18 @@ use render::renderer::{EditorWindow, RendererWait, make_canvas, new_renderer, pu
 use render::textures::{Held, Showing, draw_sub_screen, frame_texture, upload_frame};
 use render::{gpu, gpu_golden, overlays, pointer};
 use sb_profiles::Profile;
-use sb_runtime::confirm::Confirm;
+use sb_runtime::editor::help::Help;
 use sb_runtime::font::Font;
-use sb_runtime::help::Help;
+use sb_runtime::graphics::screen::{Filter, ScreenMode};
+use sb_runtime::graphics::sprites::Sprites;
 use sb_runtime::machine::Machine;
-use sb_runtime::screen::{Filter, ScreenMode};
 use sb_runtime::settings::Settings;
 use sb_runtime::sound::bank::Bank;
 use sb_runtime::sound::synth::Instruments;
-use sb_runtime::sprites::Sprites;
 use sb_runtime::storage::Storage;
-use sb_runtime::{Framebuffer, Runtime, resources, sbfile};
+use sb_runtime::storage::confirm::Confirm;
+use sb_runtime::storage::{resources, sbfile};
+use sb_runtime::{Framebuffer, Runtime};
 use sdl3::event::Event;
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
@@ -252,7 +253,7 @@ fn run(program: Option<&Path>, simple_ui_flag: bool) -> Result<(), AnyError> {
     }
     rt.apply_bundled_glyphs();
     // Completion and argument hints take the forms of the help's pages.
-    rt.library = std::rc::Rc::new(sb_runtime::complete::Library::new(help.as_deref()));
+    rt.library = std::rc::Rc::new(sb_runtime::editor::complete::Library::new(help.as_deref()));
     rt.help = help.clone();
     let saved_settings = rt.settings.clone();
     // The flag applies to this run only: the saved setting is unchanged.
@@ -2261,7 +2262,7 @@ fn close_bar_on_start(menu: &mut MenuBar, was_running: &mut bool, running: bool)
 /// The bar's right side: the project, the slot being edited (with `*`
 /// for unsaved changes) or DIRECT mode, and a running or paused program.
 fn status_line(machine: &Machine, paused: bool) -> String {
-    let project = sb_runtime::confirm::project_label(machine.rt.storage.project());
+    let project = sb_runtime::storage::confirm::project_label(machine.rt.storage.project());
     let place = if machine.is_editing() {
         let slot = machine.edited_slot();
         let unsaved = if machine.unsaved_slots().contains(&slot) {

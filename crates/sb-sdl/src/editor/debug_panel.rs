@@ -1328,7 +1328,7 @@ fn draw_thumb(fb: &mut Framebuffer, thumb: &[u32], (x, y): (u32, u32), side: u32
             if p >> 24 != 0
                 && let Some(d) = fb.get(x + dx, y + dy)
             {
-                fb.set(x + dx, y + dy, sb_runtime::compose::over(d, p));
+                fb.set(x + dx, y + dy, sb_runtime::graphics::compose::over(d, p));
             }
         }
     }

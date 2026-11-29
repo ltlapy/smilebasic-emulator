@@ -3,13 +3,13 @@
 use std::path::PathBuf;
 
 use sb_runtime::Runtime;
-use sb_runtime::confirm::FileConfirm;
-use sb_runtime::dialog::DialogAnswer;
+use sb_runtime::commands::dialog::DialogAnswer;
 use sb_runtime::font::Font;
+use sb_runtime::graphics::text::TextScreen;
 use sb_runtime::machine::Machine;
 use sb_runtime::runtime::keys;
 use sb_runtime::storage::Storage;
-use sb_runtime::text::TextScreen;
+use sb_runtime::storage::confirm::FileConfirm;
 
 struct TempDir(PathBuf);
 
@@ -775,7 +775,7 @@ fn the_controls_answer_a_subprograms_dialog_without_the_focus() {
     frames(&mut m, 10);
     assert!(!m.sub_has_focus() && m.program_dialog().is_some());
     let before = rows(&m);
-    let a = 1 << sb_runtime::input::A;
+    let a = 1 << sb_runtime::commands::input::A;
     for buttons in [a, a, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();
@@ -808,7 +808,7 @@ fn one_press_answers_the_dialogs_of_both_sides() {
             .program_dialog()
             .is_some()
     );
-    let a = 1 << sb_runtime::input::A;
+    let a = 1 << sb_runtime::commands::input::A;
     for buttons in [a, a, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();
@@ -829,7 +829,7 @@ fn the_controls_answer_the_main_dialog_while_a_subprogram_has_the_focus() {
     m.run_slot(0);
     frames(&mut m, 2);
     assert!(m.program_dialog().is_some() && m.rt.program_dialog().is_some());
-    let a = 1 << sb_runtime::input::A;
+    let a = 1 << sb_runtime::commands::input::A;
     for buttons in [a, a, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();
@@ -915,7 +915,7 @@ fn two_dialogs(tag: &str, main: (&str, u32), sub: (&str, u32)) -> (TempDir, Mach
 }
 
 fn press_a(m: &mut Machine) {
-    let a = 1 << sb_runtime::input::A;
+    let a = 1 << sb_runtime::commands::input::A;
     for buttons in [a, a, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();
@@ -1007,7 +1007,7 @@ fn the_focus_of_the_one_dialog_moves_for_both_sides() {
     frames(&mut m, 44);
     assert_eq!(m.program_dialog().unwrap().lines, ["SUB"]);
     assert_eq!(m.dialog_focus(), Some(1));
-    let left = 1 << sb_runtime::input::LEFT;
+    let left = 1 << sb_runtime::commands::input::LEFT;
     for buttons in [left, 0] {
         m.rt.input.live.pads[0].buttons = buttons;
         m.frame();

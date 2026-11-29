@@ -44,7 +44,7 @@ pub fn slot_key(key: Keycode) -> Option<usize> {
 /// The line editing command of a key with Shift or Ctrl, for the line
 /// typed in DIRECT mode or for INPUT.
 pub fn line_command(key: Keycode, shift: bool, ctrl: bool) -> Option<u16> {
-    use sb_runtime::line::commands::*;
+    use sb_runtime::editor::line::commands::*;
     Some(match (key, shift, ctrl) {
         (Keycode::Left, true, false) => SELECT_LEFT,
         (Keycode::Right, true, false) => SELECT_RIGHT,

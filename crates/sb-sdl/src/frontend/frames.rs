@@ -201,7 +201,7 @@ pub(crate) mod tests {
     use sb_runtime::font::Font;
 
     fn console_rows(m: &Machine) -> Vec<String> {
-        let console = &m.rt.text[sb_runtime::text::CONSOLE];
+        let console = &m.rt.text[sb_runtime::graphics::text::CONSOLE];
         let (w, h) = console.size();
         (0..h)
             .map(|y| {

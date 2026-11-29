@@ -1,7 +1,7 @@
 //! The default sprite definitions (SPDEF), which SmileBASIC 4 keeps in its
 //! executable rather than in a file.
 
-use sb_runtime::sprites::{DEF_BYTES, DEFS, FIRST_RELEASE_DEFS, defs_from_bytes};
+use sb_runtime::graphics::sprites::{DEF_BYTES, DEFS, FIRST_RELEASE_DEFS, defs_from_bytes};
 
 /// Finds SmileBASIC 4's built-in template table in its executable's
 /// read-only data: it starts with 16x16 cells at (0,0) and (16,0). Returns
@@ -34,7 +34,7 @@ pub fn find_default_defs(ro: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sb_runtime::sprites::SpriteDef;
+    use sb_runtime::graphics::sprites::SpriteDef;
 
     #[test]
     fn default_table_is_found() {

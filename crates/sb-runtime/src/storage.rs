@@ -14,6 +14,11 @@
 //! (see [`Storage::open_folder`]). Its files may have plain names too
 //! (`HGLIB.PRG.txt`), and it takes no links either.
 
+pub mod confirm;
+pub mod resources;
+pub mod sbfile;
+pub mod transfer;
+
 use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::fmt;
@@ -31,7 +36,7 @@ pub const BACKUP_NAME: &str = "@BACKUP.PRG";
 /// that a huge file in a project cannot take all the memory. SmileBASIC 4
 /// has about 128 MiB for a program, so an array filling that, in strings
 /// that grow as UTF-8 too, still fits.
-pub const MAX_FILE: u64 = crate::sbfile::MAX_BODY as u64;
+pub const MAX_FILE: u64 = crate::storage::sbfile::MAX_BODY as u64;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum FileKind {
@@ -1230,7 +1235,7 @@ fn starts_as(path: &Path, kind: FileKind) -> bool {
         && (start.starts_with(&[4, 0])
             || match kind {
                 FileKind::Txt => false,
-                FileKind::Dat => start.starts_with(crate::sbfile::DATA_MAGIC),
+                FileKind::Dat => start.starts_with(crate::storage::sbfile::DATA_MAGIC),
                 FileKind::Grp => start.starts_with(b"\x89PNG"),
                 FileKind::Jpg => start.starts_with(&[0xFF, 0xD8]),
             })
@@ -1254,7 +1259,7 @@ impl Folder {
         let entries = folder_entries(&dir)?;
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let sb4 = entries.iter().any(|entry| {
-            entry.eq_ignore_ascii_case(crate::env::SB4_META)
+            entry.eq_ignore_ascii_case(crate::commands::env::SB4_META)
                 || matches!(sb4_name(entry), Some((FileKind::Txt, name))
                     if name.starts_with('@') || starts_as(&dir.join(entry), FileKind::Txt))
         });
@@ -1278,7 +1283,7 @@ impl Folder {
     /// The type and name that the file `entry` maps to, if any, with the
     /// form of its name.
     fn reading(&self, entry: &str) -> Option<(FileKind, String, Form)> {
-        if crate::env::is_meta_file(&entry.to_ascii_uppercase()) {
+        if crate::commands::env::is_meta_file(&entry.to_ascii_uppercase()) {
             return None;
         }
         if let Some((kind, name)) = sb4_name(entry)

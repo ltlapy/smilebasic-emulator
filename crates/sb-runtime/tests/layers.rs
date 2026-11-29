@@ -3,10 +3,10 @@
 
 use sb_runtime::Runtime;
 use sb_runtime::font::{Font, FontSize};
-use sb_runtime::framebuffer::Framebuffer;
+use sb_runtime::graphics::framebuffer::Framebuffer;
+use sb_runtime::graphics::raster::{RasterInput, SceneBackend};
+use sb_runtime::graphics::scene::Scene;
 use sb_runtime::machine::Machine;
-use sb_runtime::raster::{RasterInput, SceneBackend};
-use sb_runtime::scene::Scene;
 
 const RED: u32 = 0xFFFF_0000;
 const BLUE: u32 = 0xFF00_00FF;

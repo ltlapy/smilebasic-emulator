@@ -1,7 +1,7 @@
 //! What an item of the menu bar does, for a click on it and for a key
 //! that stands for it.
 
-use sb_runtime::help::Help;
+use sb_runtime::editor::help::Help;
 use sdl3::clipboard::ClipboardUtil;
 use sdl3::video::Window;
 

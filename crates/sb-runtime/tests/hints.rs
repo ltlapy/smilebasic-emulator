@@ -11,8 +11,8 @@
 //! Run with `SB_HELP=/path/resources cargo test -p sb-runtime --test
 //! hints -- --nocapture`.
 
-use sb_runtime::complete::Library;
-use sb_runtime::hint::{self, Spans};
+use sb_runtime::editor::complete::Library;
+use sb_runtime::editor::hint::{self, Spans};
 
 /// Forms the help writes in a way no split fits.
 const UNCLEAN: &[&str] = &[
@@ -119,7 +119,8 @@ fn every_form_of_the_help() {
     let Some(dir) = std::env::var_os("SB_HELP") else {
         return;
     };
-    let help = sb_runtime::resources::load_help(dir.as_ref()).expect("SB_HELP holds the help");
+    let help =
+        sb_runtime::storage::resources::load_help(dir.as_ref()).expect("SB_HELP holds the help");
     let library = Library::new(Some(&help));
     let mut topics: Vec<&str> = help.topics().collect();
     topics.sort_unstable();

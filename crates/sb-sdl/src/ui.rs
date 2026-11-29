@@ -15,11 +15,11 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::atomic::{AtomicU8, Ordering};
 
 use sb_runtime::Framebuffer;
-use sb_runtime::extra_glyphs::BundledSet;
+use sb_runtime::font::extra_glyphs::BundledSet;
+use sb_runtime::font::half_width::is_half_width;
+use sb_runtime::font::ui_glyphs::UiGlyphs;
 use sb_runtime::font::{Font, FontSize};
-use sb_runtime::half_width::is_half_width;
 use sb_runtime::settings::UiFont;
-use sb_runtime::ui_glyphs::UiGlyphs;
 
 /// Glyphs are the console's 16x16 font or smooth outlines of that size
 /// (see [`set_font`]). Text drawn at an odd scale takes its 8x8 font.

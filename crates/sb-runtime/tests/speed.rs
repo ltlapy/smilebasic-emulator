@@ -2,11 +2,11 @@
 //! console, with frames missed when a program needs more.
 
 use sb_runtime::Runtime;
-use sb_runtime::confirm::FileConfirm;
 use sb_runtime::font::Font;
 use sb_runtime::machine::Machine;
 use sb_runtime::speed::Speed;
 use sb_runtime::storage::Storage;
+use sb_runtime::storage::confirm::FileConfirm;
 
 /// The passes of a busy loop in three frames, from the start of a frame.
 const BUSY: &str = "VSYNC:T=MAINCNT():WHILE MAINCNT()-T<3:INC N:WEND:?N\n";

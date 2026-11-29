@@ -13,7 +13,7 @@ pub mod welcome;
 
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
-use sb_runtime::screen::{Filter, ScreenMode};
+use sb_runtime::graphics::screen::{Filter, ScreenMode};
 use sb_runtime::settings::{SimpleUiFilter, SimpleUiSize};
 use sdl3::render::FRect;
 

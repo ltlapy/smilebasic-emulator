@@ -4,7 +4,7 @@
 
 pub mod typing;
 
-use sb_runtime::input::{KeysRead, Mouse, PADS, State, Tap};
+use sb_runtime::commands::input::{KeysRead, Mouse, PADS, State, Tap};
 use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button, Gamepad};
 use sdl3::keyboard::{KeyboardState, Scancode};
@@ -175,7 +175,7 @@ pub(crate) const CARRIED_STICK: f64 = 0.3;
 pub const BENCH_KEYBOARD: u32 = u32::MAX;
 
 /// The presses or releases of an event for the program, for
-/// [`sb_runtime::input::Input::tap`]: a key, and the controller button it
+/// [`sb_runtime::commands::input::Input::tap`]: a key, and the controller button it
 /// presses; or a controller's button.
 pub type Taps = [Option<(Tap, bool)>; 2];
 
@@ -415,7 +415,7 @@ impl Controls {
     }
 
     /// The presses and releases of `event` for the program, which
-    /// [`sb_runtime::input::Input::tap`] keeps for the next frame in case
+    /// [`sb_runtime::commands::input::Input::tap`] keeps for the next frame in case
     /// what is held then misses them. Called after [`Controls::event`], for
     /// events the system gave. `keys_press_buttons` means the keyboard
     /// presses controller 1's buttons too.

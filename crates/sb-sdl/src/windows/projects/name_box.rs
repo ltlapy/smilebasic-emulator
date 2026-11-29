@@ -4,7 +4,7 @@
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
 use sb_runtime::storage::Storage;
-use sb_runtime::transfer;
+use sb_runtime::storage::transfer;
 use std::path::PathBuf;
 
 use super::{ERROR, Mode, Outcome, ProjectManager, Source};

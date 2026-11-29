@@ -3,9 +3,9 @@
 //! project's icon.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::env::ICON_SIZE;
+use sb_runtime::commands::env::ICON_SIZE;
 use sb_runtime::font::Font;
-use sb_runtime::image;
+use sb_runtime::graphics::image;
 
 use crate::ui::fit;
 use crate::ui::{BORDER, PAD, Rect, TEXT, draw_text, fill, outline};

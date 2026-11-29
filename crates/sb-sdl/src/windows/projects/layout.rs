@@ -1,7 +1,7 @@
 //! Where the parts of the projects window go: the lists and their rows,
 //! the info area, the toolbars' buttons, and what a point is over.
 
-use sb_runtime::env::ICON_SIZE;
+use sb_runtime::commands::env::ICON_SIZE;
 
 use super::meta_edit::Field;
 use super::{

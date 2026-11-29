@@ -7,10 +7,10 @@
 
 use sb_runtime::Framebuffer;
 use sb_runtime::editor::EditorSize;
+use sb_runtime::editor::palette::PRESETS;
 use sb_runtime::font::{Font, FontSize};
-use sb_runtime::palette::PRESETS;
+use sb_runtime::graphics::screen::Filter;
 use sb_runtime::runtime::Settings;
-use sb_runtime::screen::Filter;
 
 use crate::editor::editor_layout::SIZES;
 use crate::frontend::window::SCALES;

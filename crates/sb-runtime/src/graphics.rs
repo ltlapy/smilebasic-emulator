@@ -1,16 +1,30 @@
 //! Graphic pages GRP0-GRP5 and drawing on them. A page takes memory only
 //! once something is drawn on it; until then every pixel is 0.
 
+pub mod anim;
+pub mod collision;
+pub mod compose;
+pub mod filter;
+pub mod framebuffer;
+pub mod image;
+pub mod page;
+pub mod raster;
+pub mod scene;
+pub mod screen;
+pub mod smart_scale;
+pub mod sprites;
+pub mod text;
+
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use sb_core::value::{Array, ArrayData, ArrayRef, ElemType};
 
-use crate::compose::{Lit, Over1, Over3, Paint};
 use crate::font::{Font, FontSize, Span};
-use crate::page::Page;
-use crate::text::{FONT_PAGE, USER_CHARS, UserPage, glyph_origin_px, glyph_pixel_px};
+use crate::graphics::compose::{Lit, Over1, Over3, Paint};
+use crate::graphics::page::Page;
+use crate::graphics::text::{FONT_PAGE, USER_CHARS, UserPage, glyph_origin_px, glyph_pixel_px};
 
 pub const PAGES: usize = 6;
 /// `#GRPWIDTH` and `#GRPHEIGHT`.
@@ -428,7 +442,7 @@ impl Default for Graphics {
 
 /// The offset of a pixel in an image of [`GRP_SIZE`] rows of [`GRP_SIZE`]
 /// pixels one after another, the way GARRAY arrays and files hold a page.
-/// The page itself has another layout; see [`crate::page`].
+/// The page itself has another layout; see [`crate::graphics::page`].
 fn row_major(x: i32, y: i32) -> usize {
     (y * GRP_SIZE + x) as usize
 }
@@ -1370,7 +1384,12 @@ impl Graphics {
 
     /// LOADG: copies an image unchanged onto a page at `(x, y)`, without
     /// clipping or blending; the pixels that fall off the page are dropped.
-    pub fn put_image(&mut self, page: usize, (x, y): (i32, i32), image: &crate::image::Image) {
+    pub fn put_image(
+        &mut self,
+        page: usize,
+        (x, y): (i32, i32),
+        image: &crate::graphics::image::Image,
+    ) {
         let width = image.width.max(1);
         let height = image.pixels.len().div_ceil(width);
         let last =
@@ -1929,8 +1948,8 @@ mod tests {
         for page in [0, 1] {
             let raw = g.page(page).raw();
             for y in 0..GRP_SIZE as usize {
-                let between =
-                    &raw[crate::page::at(GRP_SIZE as usize, y)..crate::page::at(0, y + 1)];
+                let between = &raw[crate::graphics::page::at(GRP_SIZE as usize, y)
+                    ..crate::graphics::page::at(0, y + 1)];
                 assert!(between.iter().all(|&p| p == 0), "page {page} after row {y}");
             }
             assert_ne!(g.pixel(page, last, last), 0, "page {page}");
@@ -2061,7 +2080,7 @@ mod tests {
     fn every_write_marks_what_it_changes() {
         let font = Font::fallback();
         let text: Vec<u16> = "AB".encode_utf16().collect();
-        let image = crate::image::Image {
+        let image = crate::graphics::image::Image {
             width: 3,
             height: 2,
             pixels: vec![RED; 6],
@@ -3269,7 +3288,7 @@ mod tests {
             if page.is_some_and(|p| g.sample[p] == 0) && !Clip::PAGE.contains(x, y) {
                 return None;
             }
-            Some(crate::sprites::sample(g, user.page, x, y))
+            Some(crate::graphics::sprites::sample(g, user.page, x, y))
         } else {
             Some(glyph_pixel_px(font, g, code, px, x as u32, y as u32))
         }

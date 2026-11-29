@@ -3,8 +3,8 @@
 //! with the emulator's other windows.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::confirm::{Confirm, unsaved_lines};
 use sb_runtime::font::Font;
+use sb_runtime::storage::confirm::{Confirm, unsaved_lines};
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
 

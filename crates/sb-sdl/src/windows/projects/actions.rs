@@ -2,11 +2,11 @@
 //! to its questions: switching, opening, copying, exporting and
 //! importing.
 
-use sb_runtime::confirm::{project_label, switch_lines};
-use sb_runtime::env::ICON_SIZE;
-use sb_runtime::image;
+use sb_runtime::commands::env::ICON_SIZE;
+use sb_runtime::graphics::image;
+use sb_runtime::storage::confirm::{project_label, switch_lines};
+use sb_runtime::storage::transfer;
 use sb_runtime::storage::{self, FileKind, Storage, suggest_project_name};
-use sb_runtime::transfer;
 use std::path::{Path, PathBuf};
 
 use super::name_box::Naming;

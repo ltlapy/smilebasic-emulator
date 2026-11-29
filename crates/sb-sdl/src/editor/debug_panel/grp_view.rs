@@ -6,9 +6,9 @@
 
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
+use sb_runtime::graphics::page;
+use sb_runtime::graphics::text::{FONT_PAGE, SPRITE_PAGE};
 use sb_runtime::graphics::{GRP_SIZE, Graphics, PAGES};
-use sb_runtime::page;
-use sb_runtime::text::{FONT_PAGE, SPRITE_PAGE};
 use sdl3::pixels::{Color, PixelFormat};
 use sdl3::render::{BlendMode, Canvas, FRect, ScaleMode, Texture, TextureCreator};
 use sdl3::sys::render::SDL_RenderTextureTiled;

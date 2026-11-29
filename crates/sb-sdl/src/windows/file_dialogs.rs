@@ -4,9 +4,9 @@
 //! pick the tools of F9 to F11 from the same list.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::confirm::project_label;
 use sb_runtime::font::Font;
 use sb_runtime::machine::Machine;
+use sb_runtime::storage::confirm::project_label;
 use sb_runtime::storage::{FileKind, Storage};
 use sdl3::keyboard::Keycode;
 use std::time::SystemTime;

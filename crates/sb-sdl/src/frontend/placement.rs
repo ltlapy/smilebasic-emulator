@@ -7,7 +7,7 @@
 use crate::{editor::editor_layout, windows::simple_ui};
 use sb_runtime::editor::{Area, EditorSize};
 use sb_runtime::font::FontSize;
-use sb_runtime::screen::{Filter, ScreenMode};
+use sb_runtime::graphics::screen::{Filter, ScreenMode};
 use sb_runtime::settings::Settings;
 use sdl3::render::FRect;
 

@@ -6,10 +6,10 @@
 
 use sb_core::value::{Value, format_number};
 use sb_runtime::Runtime;
-use sb_runtime::collision::Collision;
-use sb_runtime::framebuffer::Framebuffer;
 use sb_runtime::graphics::PAGES;
-use sb_runtime::sprites::{self, Sprite, VarKey, attr, link};
+use sb_runtime::graphics::collision::Collision;
+use sb_runtime::graphics::framebuffer::Framebuffer;
+use sb_runtime::graphics::sprites::{self, Sprite, VarKey, attr, link};
 
 use crate::ui::Rect;
 

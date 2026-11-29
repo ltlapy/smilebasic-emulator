@@ -17,12 +17,12 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use sb_runtime::Framebuffer;
-use sb_runtime::confirm::unsaved_lines;
-use sb_runtime::env::{ICON_SIZE, project_meta};
+use sb_runtime::commands::env::{ICON_SIZE, project_meta};
 use sb_runtime::font::Font;
 use sb_runtime::machine::{Machine, SetAside};
+use sb_runtime::storage::confirm::unsaved_lines;
+use sb_runtime::storage::transfer;
 use sb_runtime::storage::{FileKind, MAX_NAME, Storage, check_project_name};
-use sb_runtime::transfer;
 use sdl3::gamepad::Button as Pad;
 use sdl3::keyboard::Keycode;
 
@@ -908,7 +908,7 @@ fn cut(mut lines: Vec<String>, most: usize, width: u32) -> Vec<String> {
 mod tests {
     use super::*;
     use sb_runtime::Runtime;
-    use sb_runtime::confirm::FileConfirm;
+    use sb_runtime::storage::confirm::FileConfirm;
 
     /// A fresh folder under the system temp directory, removed on drop.
     struct TempDir(PathBuf);

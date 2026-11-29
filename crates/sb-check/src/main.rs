@@ -12,18 +12,20 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use sb_profiles::Profile;
-use sb_runtime::confirm::FileConfirm;
+use sb_runtime::Runtime;
+use sb_runtime::commands::input::{State, Tap};
 use sb_runtime::font::Font;
-use sb_runtime::input::{State, Tap};
+use sb_runtime::graphics::image;
+use sb_runtime::graphics::screen::ScreenMode;
+use sb_runtime::graphics::sprites::Sprites;
+use sb_runtime::graphics::text::CONSOLE;
 use sb_runtime::machine::{Machine, Missed, StopReason, SubScreen};
 use sb_runtime::runtime::keys;
-use sb_runtime::screen::ScreenMode;
 use sb_runtime::sound::synth::Instruments;
 use sb_runtime::speed::Speed;
-use sb_runtime::sprites::Sprites;
 use sb_runtime::storage::Storage;
-use sb_runtime::text::CONSOLE;
-use sb_runtime::{Runtime, image, resources, sbfile};
+use sb_runtime::storage::confirm::FileConfirm;
+use sb_runtime::storage::{resources, sbfile};
 
 mod wav;
 use wav::Wav;
@@ -903,8 +905,8 @@ fn key_code(name: &str) -> Option<u16> {
         "HOME" => keys::HOME,
         "END" => keys::END,
         "INSERT" => keys::INSERT,
-        "SELECTLEFT" => sb_runtime::line::commands::SELECT_LEFT,
-        "SELECTRIGHT" => sb_runtime::line::commands::SELECT_RIGHT,
+        "SELECTLEFT" => sb_runtime::editor::line::commands::SELECT_LEFT,
+        "SELECTRIGHT" => sb_runtime::editor::line::commands::SELECT_RIGHT,
         "SPACE" => u16::from(b' '),
         _ => {
             let mut chars = name.chars();

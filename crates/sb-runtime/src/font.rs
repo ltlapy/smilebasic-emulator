@@ -2,7 +2,7 @@
 //! the `GDEFFONT` page holds the glyph images.
 //!
 //! Both files come from the user's own copy of SmileBASIC 4 (see
-//! [`crate::resources`]); nothing from them is part of this repository.
+//! [`crate::storage::resources`]); nothing from them is part of this repository.
 //! Without them, [`Font::fallback`] draws the 8-pixel font with
 //! GalmuriMono7 and the 16-pixel one with the set of bundled 16-pixel
 //! glyphs the settings pick ([`BundledSet`]): by default M PLUS 1p Bold,
@@ -16,6 +16,15 @@
 //! font page that a program draws for SmileBASIC 4 shows the right
 //! characters.
 
+pub(crate) mod cell_glyph;
+// build.rs uses it; the crate only tests it.
+#[cfg(test)]
+mod dot_bold;
+pub mod extra_glyphs;
+pub mod half_width;
+pub(crate) mod program_font;
+pub mod ui_glyphs;
+
 use std::cell::{Cell, OnceCell};
 use std::collections::HashMap;
 use std::fmt;
@@ -24,12 +33,12 @@ use std::sync::{Mutex, OnceLock};
 
 use ab_glyph::{Font as _, FontRef, PxScale, point};
 
-use crate::cell_glyph::full_width_form;
-use crate::extra_glyphs::{self, BundledSet};
+use crate::font::cell_glyph::full_width_form;
+use crate::font::extra_glyphs::BundledSet;
+use crate::font::half_width::HalfGlyphs;
 use crate::graphics::Graphics;
-use crate::half_width::HalfGlyphs;
-use crate::page::Page;
-use crate::sbfile::{self, DataView, FileError};
+use crate::graphics::page::Page;
+use crate::storage::sbfile::{self, DataView, FileError};
 
 /// Width and height of the font page in pixels.
 pub const PAGE_SIZE: u32 = 2048;
@@ -470,7 +479,7 @@ impl Font {
     pub fn pages(&self) -> &Graphics {
         self.cache.font_page.get_or_init(|| {
             let mut grp = Graphics::default();
-            grp.set_page(crate::text::FONT_PAGE, self.grp_page());
+            grp.set_page(crate::graphics::text::FONT_PAGE, self.grp_page());
             Rc::new(grp)
         })
     }
@@ -910,7 +919,10 @@ mod tests {
         // 16 pixels...
         let dot = |code: u16| {
             let mut cell = Vec::new();
-            assert!(crate::extra_glyphs::dot16_cell(u32::from(code), &mut cell));
+            assert!(crate::font::extra_glyphs::dot16_cell(
+                u32::from(code),
+                &mut cell
+            ));
             cell.iter()
                 .map(|&a| {
                     if a == 0 {
@@ -1089,7 +1101,7 @@ mod tests {
 
     #[test]
     fn a_program_drawn_font_page_is_read_at_smilebasic_4s_places() {
-        use crate::text::{FONT_PAGE, glyph_pixel};
+        use crate::graphics::text::{FONT_PAGE, glyph_pixel};
         let font = Font::fallback();
         let sb4 = sb4_glyphs();
         // A code SmileBASIC 4 has that the bundled glyphs lack shows the
@@ -1111,7 +1123,7 @@ mod tests {
             }
         }
         let mut grp = Graphics::default();
-        grp.set_page(FONT_PAGE, crate::page::Page::from_rows(page));
+        grp.set_page(FONT_PAGE, crate::graphics::page::Page::from_rows(page));
         for code in codes {
             let n = u32::from(sb4[usize::from(code)]);
             for size in [FontSize::Small, FontSize::Large] {

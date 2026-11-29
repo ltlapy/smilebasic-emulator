@@ -10,33 +10,33 @@ use sb_core::error::{Error, ErrorKind, Result};
 use sb_core::host::{Exec, Host};
 use sb_core::value::{Value, new_str};
 
-use crate::complete::{self, Completion, Library, Options};
-use crate::compose::{self, LAYERS, Layer};
-use crate::confirm::{Ask, Confirm, unsaved_lines};
+use crate::commands::input::Input;
+use crate::commands::system::System;
+use crate::editor::complete::{self, Completion, Library, Options};
+use crate::editor::hint;
+use crate::editor::line::{self, LineEdit, codes};
+use crate::editor::palette::Part;
 use crate::editor::split_lines;
+use crate::editor::syntax::is_ident_char;
 use crate::editor::{Area, Editor, Look, blend, frame_size, menu_height};
-use crate::extra_glyphs::{ExtraGlyphs, FontSource, Fonts};
+use crate::font::extra_glyphs::{ExtraGlyphs, FontSource, Fonts};
+use crate::font::half_width::HalfGlyphs;
+use crate::font::program_font::FontPatch;
 use crate::font::{Font, FontSize};
-use crate::framebuffer::Framebuffer;
 use crate::graphics::Graphics;
-use crate::half_width::HalfGlyphs;
-use crate::hint;
-use crate::input::Input;
-use crate::line::{self, LineEdit, codes};
-use crate::page::Page;
-use crate::palette::Part;
-use crate::program_font::FontPatch;
-use crate::raster::{CpuRasterizer, RasterInput, Rasterizer, SceneBackend};
-use crate::scene::{Scene, SceneInput};
-use crate::screen::{Fade, ScreenMode, darken};
+use crate::graphics::compose::{self, LAYERS, Layer};
+use crate::graphics::framebuffer::Framebuffer;
+use crate::graphics::page::Page;
+use crate::graphics::raster::{CpuRasterizer, RasterInput, Rasterizer, SceneBackend};
+use crate::graphics::scene::{Scene, SceneInput};
+use crate::graphics::screen::{Fade, ScreenMode, darken};
+use crate::graphics::sprites::{self, Sprites};
+use crate::graphics::text::{CONSOLE, FONT_PAGE, SCREENS, SPRITE_PAGE, TextScreen};
 pub use crate::settings::Settings;
 use crate::sound::Sound;
 use crate::speed::Meter;
-use crate::sprites::{self, Sprites};
 use crate::storage::Storage;
-use crate::syntax::is_ident_char;
-use crate::system::System;
-use crate::text::{CONSOLE, FONT_PAGE, SCREENS, SPRITE_PAGE, TextScreen};
+use crate::storage::confirm::{Ask, Confirm, unsaved_lines};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Command {
@@ -866,7 +866,7 @@ pub struct Runtime {
     other_names: Option<(NamesKey, Rc<Vec<complete::Item>>)>,
     /// The changes PRGINS, LOAD and the rest made to slots' lines since
     /// the machine last took them, in order.
-    pub(crate) slot_edits: Vec<(usize, crate::prg::SlotEdit)>,
+    pub(crate) slot_edits: Vec<(usize, crate::commands::prg::SlotEdit)>,
     /// The slot whose program is running; `None` in DIRECT mode.
     pub(crate) running_slot: Option<usize>,
     /// How the last program stopped, kept up to date by the machine.
@@ -875,13 +875,13 @@ pub struct Runtime {
     /// itself, then each DEF call and GOSUB it was in.
     pub(crate) backtrace: Vec<(usize, u32)>,
     /// The slot and line that PRGEDIT chose, for PRGGET$ and the rest.
-    pub(crate) prg_edit: Option<crate::prg::PrgEdit>,
+    pub(crate) prg_edit: Option<crate::commands::prg::PrgEdit>,
     /// A slot's source split into lines for the PRG commands.
-    pub(crate) prg_lines: crate::prg::LinesCache,
+    pub(crate) prg_lines: crate::commands::prg::LinesCache,
     /// The slot the editor shows, or last showed.
     pub(crate) edit_slot: usize,
     /// DIRECT mode lines typed, newest first, for ENVINPUT$.
-    pub(crate) history: crate::env::History,
+    pub(crate) history: crate::commands::env::History,
     /// Which interpreter this is, as ENVTYPE gives it: 0 for the main
     /// one, 1 for the sub interpreter that runs SUBRUN's program.
     pub(crate) env_type: i32,
@@ -924,13 +924,13 @@ pub struct Runtime {
     /// needed.
     overlay: Option<Framebuffer>,
     /// What CLIPBOARD reads and writes.
-    pub clipboard: Box<dyn crate::env::Clipboard>,
+    pub clipboard: Box<dyn crate::commands::env::Clipboard>,
     /// The DIALOG the program waits on, and the frontend's answer.
-    pub(crate) dialog: Option<crate::dialog::Waiting>,
-    pub(crate) dialog_answer: Option<crate::dialog::DialogAnswer>,
+    pub(crate) dialog: Option<crate::commands::dialog::Waiting>,
+    pub(crate) dialog_answer: Option<crate::commands::dialog::DialogAnswer>,
     /// The answer that closed the last DIALOG, for the DIALOG of the other
     /// interpreter.
-    pub(crate) dialog_closed: Option<crate::dialog::DialogAnswer>,
+    pub(crate) dialog_closed: Option<crate::commands::dialog::DialogAnswer>,
     /// The other interpreter's DIALOG is open: what the controllers type
     /// goes to it.
     pub(crate) dialog_beside: bool,
@@ -939,7 +939,7 @@ pub struct Runtime {
     /// The rest of an INSPECT, to show after a key is pressed.
     pub(crate) inspect_left: Option<sb_core::inspect::Lines>,
     /// The project metadata that METAEDIT edits.
-    pub(crate) meta: crate::env::Meta,
+    pub(crate) meta: crate::commands::env::Meta,
     pub settings: Settings,
     /// The console's time the program has used, when a console's speed is
     /// chosen.
@@ -971,7 +971,7 @@ pub struct Runtime {
     data_def: Option<u32>,
     pub layers: [Layer; LAYERS],
     /// LFILTER of each layer.
-    pub filters: [crate::filter::Filter; LAYERS],
+    pub filters: [crate::graphics::filter::Filter; LAYERS],
     /// BACKCOLOR: what shows behind every layer.
     pub back_color: u32,
     pub(crate) fade: Fade,
@@ -994,7 +994,7 @@ pub struct Runtime {
     /// and argument hints.
     pub library: Rc<Library>,
     /// SmileBASIC 4's help, for HELPGET and HELPINFO.
-    pub help: Option<Rc<crate::help::Help>>,
+    pub help: Option<Rc<crate::editor::help::Help>>,
     /// The frame when the cursor of the last typed line started blinking.
     line_blink_from: u32,
     /// Lines overwrite instead of insert, after Insert on an earlier line.
@@ -1538,7 +1538,7 @@ impl Runtime {
             revision: 0,
             on_backend: false,
             overlay: None,
-            clipboard: Box::new(crate::env::MemoryClipboard::default()),
+            clipboard: Box::new(crate::commands::env::MemoryClipboard::default()),
             meta: Default::default(),
             dialog: None,
             dialog_beside: false,
@@ -1793,7 +1793,7 @@ impl Runtime {
     fn with_font_page(mut self) -> Runtime {
         let page = self.font_page();
         if !page.is_blank() {
-            self.grp.set_page(crate::text::FONT_PAGE, page);
+            self.grp.set_page(crate::graphics::text::FONT_PAGE, page);
         }
         self
     }
@@ -2688,7 +2688,7 @@ impl Runtime {
             // The settings that SPSET gives new sprites.
             Sppage | Splayer if args.len() == 1 => Sight::Unseen,
             Spchr | Spcolor | Sphide | Sphome | Splayer | Spofs | Sppage | Sprot | Spscale
-            | Spshow => match args.first().map(crate::sp::sprite_id) {
+            | Spshow => match args.first().map(crate::commands::sp::sprite_id) {
                 Some(Ok(i)) => Sight::Sprite(i),
                 _ => Sight::Seen,
             },
@@ -3140,13 +3140,13 @@ impl Host for Runtime {
         // The name is checked before the slot.
         let file = file.map(String::from_utf16_lossy);
         if let Some(file) = &file {
-            crate::files::check_exec_name(file)?;
+            crate::commands::files::check_exec_name(file)?;
         }
         let slot = slot_arg(Some(&Value::Int(slot)))?;
         if let Some(file) = &file {
             // A program or subprogram may not EXEC a file named with a
             // project, not even its own.
-            if crate::files::names_project(file) {
+            if crate::commands::files::names_project(file) {
                 return Err(ErrorKind::CantAccessOtherProject.into());
             }
             // A file that cannot be loaded is Load failed, after the
@@ -3166,7 +3166,8 @@ impl Host for Runtime {
                 meter.charge_read(file, self.slots[slot].len() as u64, true);
             }
         }
-        self.slot_edits.push((slot, crate::prg::SlotEdit::Compiled));
+        self.slot_edits
+            .push((slot, crate::commands::prg::SlotEdit::Compiled));
         if let Some(meter) = &mut self.meter {
             meter.charge_compile(&self.slots[slot]);
         }

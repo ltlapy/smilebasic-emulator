@@ -2,10 +2,12 @@
 //! expanded info area.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::confirm::project_label;
-use sb_runtime::env::{DESCRIPTION_CHARS, ICON_SIZE, Meta, SB4_META, TITLE_CHARS, meta_files};
+use sb_runtime::commands::env::{
+    DESCRIPTION_CHARS, ICON_SIZE, Meta, SB4_META, TITLE_CHARS, meta_files,
+};
 use sb_runtime::font::Font;
 use sb_runtime::storage::Storage;
+use sb_runtime::storage::confirm::project_label;
 use sdl3::keyboard::Keycode;
 
 use super::{Button, DESCRIPTION_ROWS, LABEL_WIDTH, Listed, Mode, Outcome, ProjectManager};

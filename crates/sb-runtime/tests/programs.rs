@@ -177,7 +177,7 @@ fn surroundings_of_the_main_interpreter() {
 }
 
 /// Starts a program and runs frames until it waits on a dialog.
-fn until_dialog(m: &mut Machine, program: &str) -> sb_runtime::dialog::ProgramDialog {
+fn until_dialog(m: &mut Machine, program: &str) -> sb_runtime::commands::dialog::ProgramDialog {
     m.set_slot(0, program.to_string());
     m.type_text("run");
     m.rt.key_press(keys::ENTER);
@@ -199,7 +199,7 @@ fn settle(m: &mut Machine) {
 
 #[test]
 fn dialogs_wait_for_an_answer() {
-    use sb_runtime::dialog::{DialogAnswer, DialogKind};
+    use sb_runtime::commands::dialog::{DialogAnswer, DialogKind};
     let mut m = machine();
     let d = until_dialog(&mut m, "DIALOG \"Hello\"+CHR$(10)+\"there\",1:?RESULT()");
     assert_eq!(d.caption, "DIALOG");
@@ -220,7 +220,7 @@ fn dialogs_wait_for_an_answer() {
 
     // A chooses when released, and only after being pressed with the dialog
     // open (checked on hardware).
-    let a = 1 << sb_runtime::input::A;
+    let a = 1 << sb_runtime::commands::input::A;
     m.rt.input.live.pads[0].buttons = a;
     until_dialog(&mut m, "DIALOG \"Hold\",0:?\"CLOSED\"");
     m.frame();
@@ -297,7 +297,7 @@ fn trot_keeps_single_precision() {
 /// Enter's press with KEYBOARD to start typing a phrase.
 #[test]
 fn the_key_that_closes_a_dialog_is_not_pressed_after_it() {
-    use sb_runtime::dialog::DialogAnswer;
+    use sb_runtime::commands::dialog::DialogAnswer;
     let mut m = machine();
     let program = "DIALOG \"X\"\n\
         FOR I=0 TO 3:IF KEYBOARD(40,2) THEN ?\"PRESSED\"\n\
@@ -435,7 +435,7 @@ fn exec_runs_other_slots() {
 
 #[test]
 fn exec_loads_files() {
-    use sb_runtime::confirm::FileConfirm;
+    use sb_runtime::storage::confirm::FileConfirm;
     use sb_runtime::storage::{FileKind, Storage};
     let dir = std::env::temp_dir().join(format!("sb-exec-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);

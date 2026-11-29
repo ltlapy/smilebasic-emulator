@@ -2,11 +2,11 @@
 //! what it does. Those toggled often stay in the menus as well.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::confirm::FileConfirm;
-use sb_runtime::extra_glyphs::{BundledSet, FontSource};
 use sb_runtime::font::Font;
+use sb_runtime::font::extra_glyphs::{BundledSet, FontSource};
 use sb_runtime::settings::{Language, Renderer, Settings, TOOLS, UiFont};
 use sb_runtime::speed::Speed;
+use sb_runtime::storage::confirm::FileConfirm;
 use sdl3::keyboard::Keycode;
 
 use crate::ui::{

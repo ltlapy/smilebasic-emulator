@@ -8,15 +8,15 @@
 //!   `SYMBOL_PALETTE` in `src/font.rs`).
 //! - `$OUT_DIR/extra_dot16.bin`, `extra_misaki8.bin`, `extra_fusion8.bin`
 //!   and `extra_sc16.bin`, the editor's extra glyphs (see
-//!   `src/extra_glyphs.rs`), from `fonts/izumi`, `fonts/unifont`,
+//!   `src/font/extra_glyphs.rs`), from `fonts/izumi`, `fonts/unifont`,
 //!   `fonts/misaki`, `fonts/fusionpixel` and `fonts/notosanssc`, and
 //!   `extra_half16.bin`, Unifont JP's half-width forms in the left half of
-//!   16x16 cells (see `src/half_width.rs`): tables compressed with
+//!   16x16 cells (see `src/font/half_width.rs`): tables compressed with
 //!   deflate, laid out as `extra_glyphs::Table` reads them. The 16-pixel
-//!   dot glyphs are made bold here (see `src/dot_bold.rs` and
+//!   dot glyphs are made bold here (see `src/font/dot_bold.rs` and
 //!   `BOLD_EDGE`).
 //! - `$OUT_DIR/dot_font.bin`, `fonts/neodgm/SBEmulatorDot.ttf` compressed
-//!   with deflate (see `src/half_width.rs`).
+//!   with deflate (see `src/font/half_width.rs`).
 //! - `SB_VERSION`, the package version followed by the commit the build
 //!   comes from (see `commit_id`), for `sb_runtime::VERSION`.
 
@@ -25,11 +25,11 @@ use std::path::Path;
 
 // The runtime uses parts of it the build does not.
 #[allow(dead_code)]
-#[path = "src/cell_glyph.rs"]
+#[path = "src/font/cell_glyph.rs"]
 mod cell_glyph;
 // The edge choices BOLD_EDGE does not pick.
 #[allow(dead_code)]
-#[path = "src/dot_bold.rs"]
+#[path = "src/font/dot_bold.rs"]
 mod dot_bold;
 
 const BDF: &str = "fonts/galmuri/GalmuriMono7.bdf";
@@ -51,7 +51,7 @@ const SYMBOL_CHARS: &str = ".#kgb";
 /// Cell row of the baseline's lowest pixel row (y = 0); y = -1 is row 7.
 const BASELINE_ROW: i32 = 6;
 /// The first column in a cell of a half-width glyph, one with an advance
-/// of 4 pixels or less (see `GALMURI_HALF_LEFT` in `src/half_width.rs`).
+/// of 4 pixels or less (see `GALMURI_HALF_LEFT` in `src/font/half_width.rs`).
 const HALF_LEFT: i32 = 2;
 
 type Cell = [u8; 8];
@@ -218,8 +218,8 @@ fn main() {
     println!("cargo::rerun-if-changed={NOTO_SC}");
     println!("cargo::rerun-if-changed={MPLUS}");
     println!("cargo::rerun-if-changed={DOT}");
-    println!("cargo::rerun-if-changed=src/cell_glyph.rs");
-    println!("cargo::rerun-if-changed=src/dot_bold.rs");
+    println!("cargo::rerun-if-changed=src/font/cell_glyph.rs");
+    println!("cargo::rerun-if-changed=src/font/dot_bold.rs");
     let read = |path| std::fs::read_to_string(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let out_dir = std::env::var("OUT_DIR").unwrap();
 
