@@ -20,6 +20,16 @@ pub const IN_BROWSER: bool = cfg!(target_os = "emscripten");
 #[cfg_attr(not(target_os = "emscripten"), allow(dead_code))]
 pub const BUNDLED_SOUND_FONT: &str = "/tmp/GeneralUser-GS.sf2";
 
+/// The folder to read the resources from when the page put the resources
+/// of a link ahead of the user's own (`web/page.js`): it holds each of the
+/// link's files, and each of the user's that the link has none of.
+pub fn resources() -> Option<PathBuf> {
+    match IN_BROWSER {
+        true => std::env::var_os("SB_WEB_RESOURCES").map(PathBuf::from),
+        false => None,
+    }
+}
+
 /// What the browser's page lets the user choose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Pick {

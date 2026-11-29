@@ -189,6 +189,9 @@ fn data_dir() -> Result<PathBuf, AnyError> {
 }
 
 fn resource_dir() -> Result<PathBuf, AnyError> {
+    if let Some(dir) = web::resources() {
+        return Ok(dir);
+    }
     Ok(data_dir()?.join(resources::RESOURCE_DIR))
 }
 

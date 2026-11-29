@@ -226,11 +226,15 @@ const sbFiles = (() => {
   }
 
   const RESOURCES = DATA + '/resources';
+  // Resources that a link named, kept apart from the user's own: neither a
+  // backup nor Import ever sees them.
+  const LINKED = DATA + '/linked-resources';
+  // Where the emulator reads its resources when the link's come first:
+  // links to the files of both folders, in memory only.
+  const MERGED = '/sb-resources';
 
-  // Whether the data folder holds any resource: imported from SmileBASIC 4,
-  // loaded from a backup, or taken from a link before.
-  function hasResources(FS) {
-    return FS.analyzePath(RESOURCES).exists && collect(FS, RESOURCES, '', []).length > 0;
+  function hasFiles(FS, path) {
+    return FS.analyzePath(path).exists && collect(FS, path, '', []).length > 0;
   }
 
   function empty(FS, path) {
@@ -246,11 +250,11 @@ const sbFiles = (() => {
     }
   }
 
-  // Puts the resources of a .zip in place of the data folder's, and stores
-  // them: the files of its `resources` folder, or, in a .zip without one,
-  // all of its files. Nothing else in the data folder is touched. Returns
-  // how many files were written.
-  async function replaceResources(module, buffer, limit) {
+  // Keeps the resources of a .zip as the link's, in place of those of a
+  // link before: the files of its `resources` folder, or, in a .zip
+  // without one, all of its files. The user's own resources are never
+  // written. Returns how many files were kept.
+  async function keepLinked(module, buffer, limit) {
     const { FS } = module;
     const named = [];
     for (const { name, data } of await unzip(buffer, limit)) {
@@ -262,13 +266,30 @@ const sbFiles = (() => {
     const inFolder = named.filter(file => file.parts[0] === 'resources' && file.parts.length > 1);
     const files = inFolder.length ? inFolder.map(file => ({ ...file, parts: file.parts.slice(1) })) : named;
     if (files.length === 0) throw new Error('The .zip file has no resources.');
-    if (FS.analyzePath(RESOURCES).exists) empty(FS, RESOURCES);
+    if (FS.analyzePath(LINKED).exists) empty(FS, LINKED);
     for (const { parts, data } of files) {
-      FS.mkdirTree([RESOURCES, ...parts.slice(0, -1)].join('/'));
-      FS.writeFile([RESOURCES, ...parts].join('/'), data);
+      FS.mkdirTree([LINKED, ...parts.slice(0, -1)].join('/'));
+      FS.writeFile([LINKED, ...parts].join('/'), data);
     }
     await store(FS);
     return files.length;
+  }
+
+  // Makes the folder the emulator reads when the link's resources come
+  // first, and returns its path: each of the link's files, and each of the
+  // user's own that the link has none of.
+  function mergeLinked(FS) {
+    FS.mkdirTree(MERGED);
+    const taken = new Set();
+    for (const folder of [LINKED, RESOURCES]) {
+      if (!FS.analyzePath(folder).exists) continue;
+      for (const name of FS.readdir(folder)) {
+        if (name === '.' || name === '..' || taken.has(name)) continue;
+        taken.add(name);
+        FS.symlink(folder + '/' + name, MERGED + '/' + name);
+      }
+    }
+    return MERGED;
   }
 
   function download(blob, name) {
@@ -321,7 +342,7 @@ const sbFiles = (() => {
   }
 
   return {
-    mount, panel, backup, restore, hasResources, replaceResources,
-    zip, unzip, collect, download, plainParts, safeParts, DATA,
+    mount, panel, backup, restore, hasFiles, keepLinked, mergeLinked,
+    zip, unzip, collect, download, plainParts, safeParts, DATA, RESOURCES, LINKED,
   };
 })();

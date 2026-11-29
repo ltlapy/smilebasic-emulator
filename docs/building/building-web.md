@@ -102,20 +102,25 @@ imported in the browser that opens the link ([importing.md](../using/importing.m
 ## Resources from a link
 
 Add `resources=` and the address of a `.zip` to the page's address, and a browser that
-holds no resources yet fetches them before the emulator starts, and keeps them. The `.zip`
-holds a `resources` folder, as a backup from the Files button does, or the resource files
-alone. Only the resources are taken from it. It may unpack to 256 MiB, and the site that
-holds it has to allow other pages to fetch its files, as for a project.
+holds no resources of its own fetches them before the emulator starts. The `.zip` holds a
+`resources` folder, as a backup from the Files button does, or the resource files alone.
+It may unpack to 256 MiB, and the site that holds it has to allow other pages to fetch its
+files, as for a project.
 
-A browser that already holds resources keeps them and fetches nothing. To take the
-link's instead:
+The link's resources are kept apart from your own and never replace them: Import and a
+backup neither see nor change them. The browser keeps those of the last link, so that it
+fetches them once.
 
-- The Files panel shows **Use the link's resources** while the address names some.
-- `replace-resources` in the address asks the user once for each address whether to
-  replace theirs.
+A browser that holds resources of its own uses those and fetches nothing. To put the
+link's first:
 
-Either way the link's resources replace all of the browser's. Both parameters go with
-`project=`, as in `?resources=res.zip&project=game.zip`.
+- The Files panel shows **Use the link's resources ahead of mine** while the address
+  names some. The choice is remembered.
+- `resources-first` in the address does the same for that address.
+
+Each file then comes from the link where the link has it, and from your own otherwise: a
+link with only the instruments leaves your font and sprites in use. Both parameters go
+with `project=`, as in `?resources=res.zip&project=game.zip`.
 
 ## Files
 

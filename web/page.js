@@ -55,38 +55,35 @@ const cover = document.getElementById('cover');
 let resourcesNote = '';
 // A .zip of resources may unpack to this much.
 const RESOURCES_LIMIT = 256 << 20;
-// Set by the Files panel's button for the next start only.
-const REPLACE_ONCE = 'sb-replace-resources';
-// The address whose resources were last put in place: `?replace-resources`
-// replaces once for each address, not at every visit.
+// The Files panel's choice to use the link's resources ahead of the
+// user's own, kept for later visits.
+const LINK_FIRST = 'sb-link-resources-first';
+// The address that the kept link's resources came from.
 const RESOURCES_FROM = 'sb-resources-from';
 
-// Takes the resources of the .zip at `address` (`?resources=`) where this
-// browser has none. Where it has some, they stay, unless the Files panel's
-// button asked for the link's, or the address has `replace-resources` and
-// the user agrees.
+// The resources of the .zip at `address` (`?resources=`) are kept apart
+// from the user's own and never replace them. A browser with resources of
+// its own uses those, unless the Files panel's choice or `resources-first`
+// in the address puts the link's first; then each file comes from the link
+// where it has one, and from the user's own otherwise.
 async function linkedResources(module, address) {
-  const keep = (key, value) => { try { localStorage.setItem(key, value); } catch { /* private browsing */ } };
-  const mine = sbFiles.hasResources(module.FS);
-  const asked = sessionStorage.getItem(REPLACE_ONCE) === '1';
-  sessionStorage.removeItem(REPLACE_ONCE);
-  if (mine && !asked) {
-    const wanted = query.has('replace-resources') && localStorage.getItem(RESOURCES_FROM) !== address;
-    const agreed = wanted && confirm(
-      'This link asks to replace the resources kept in this browser (fonts, sprites, sounds) with its own.\n\nReplace them?');
-    // Asked once for each address.
-    if (wanted && !agreed) keep(RESOURCES_FROM, address);
-    if (!agreed) {
-      resourcesNote = 'This link names resources. The ones already in this browser are used.';
-      return;
-    }
+  const { FS, ENV } = module;
+  const mine = sbFiles.hasFiles(FS, sbFiles.RESOURCES);
+  const first = query.has('resources-first') || localStorage.getItem(LINK_FIRST) === '1';
+  if (mine && !first) {
+    resourcesNote = 'This link names resources. Your own are used.';
+    return;
   }
-  document.getElementById('cover-text').textContent = 'Fetching the resources...';
-  const response = await fetch(new URL(address, location.href));
-  if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
-  const count = await sbFiles.replaceResources(module, await response.arrayBuffer(), RESOURCES_LIMIT);
-  keep(RESOURCES_FROM, address);
-  resourcesNote = `The resources are the link's (${count} files).`;
+  if (localStorage.getItem(RESOURCES_FROM) !== address || !sbFiles.hasFiles(FS, sbFiles.LINKED)) {
+    document.getElementById('cover-text').textContent = 'Fetching the resources...';
+    const response = await fetch(new URL(address, location.href));
+    if (!response.ok) throw new Error(response.status + ' ' + response.statusText);
+    await sbFiles.keepLinked(module, await response.arrayBuffer(), RESOURCES_LIMIT);
+    try { localStorage.setItem(RESOURCES_FROM, address); } catch { /* private browsing */ }
+  }
+  // Read by crates/sb-sdl/src/web.rs.
+  ENV.SB_WEB_RESOURCES = sbFiles.mergeLinked(FS);
+  resourcesNote = mine ? "The link's resources are used ahead of your own." : "The link's resources are used.";
 }
 
 // Fetches the project that the address names, behind the cover. The
@@ -394,12 +391,16 @@ function wireBar() {
   }).observe(panel, { attributes: true, attributeFilter: ['class'] });
   sbFiles.panel(Module, document.getElementById('files-toggle'), document.getElementById('files-panel'));
   if (query.get('resources')) {
+    const first = document.getElementById('files-link-first');
     document.getElementById('files-link').hidden = false;
+    first.checked = query.has('resources-first') || localStorage.getItem(LINK_FIRST) === '1';
+    first.disabled = query.has('resources-first');
     document.getElementById('files-toggle').addEventListener('click', () => {
       document.getElementById('files-link-text').textContent = resourcesNote;
     });
-    document.getElementById('files-link-replace').onclick = () => {
-      sessionStorage.setItem(REPLACE_ONCE, '1');
+    // The emulator reads its resources as it starts.
+    first.onchange = () => {
+      try { localStorage.setItem(LINK_FIRST, first.checked ? '1' : '0'); } catch { /* private browsing */ }
       location.reload();
     };
   }
