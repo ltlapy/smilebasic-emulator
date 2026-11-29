@@ -6,8 +6,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use crate::commands::env::{self, Meta, SB4_META};
 use crate::graphics::image;
+use crate::storage::meta::{Meta, SB4_META, is_meta_file, meta_files, project_meta};
 use crate::storage::sbfile::{self, Data, DataValues, Date, Kind, ProjectMeta, usage};
 use crate::storage::{self, FileKind, Storage};
 
@@ -194,7 +194,7 @@ pub fn export_project(storage: &Storage, project: &str, dest: &Path) -> Result<S
     {
         let Some(kind) = kind_of(&name) else {
             // The metadata's files go into META below.
-            if !env::is_meta_file(&name) {
+            if !is_meta_file(&name) {
                 summary.skipped.push((name, "not a file type".to_string()));
             }
             continue;
@@ -210,7 +210,7 @@ pub fn export_project(storage: &Storage, project: &str, dest: &Path) -> Result<S
         }
     }
     let read = |name: &str| storage.read_file_in(project, name).ok();
-    let meta = env::project_meta(project, read);
+    let meta = project_meta(project, read);
     write(&target.join(SB4_META), &export_meta(&meta, Date::now()))?;
     Ok(summary)
 }
@@ -249,7 +249,7 @@ pub fn import_project(storage: &Storage, source: &Path, project: &str) -> Result
                 description: meta.description,
                 icon: meta.icon.into_iter().map(|p| p as i32).collect(),
             };
-            for (file, bytes) in env::meta_files(&meta)? {
+            for (file, bytes) in meta_files(&meta)? {
                 write(&dir.join(file), &bytes)?;
             }
             continue;

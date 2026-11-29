@@ -111,7 +111,7 @@ impl Folder {
         let entries = folder_entries(&dir)?;
         let name = dir.file_name().and_then(|n| n.to_str()).unwrap_or("");
         let sb4 = entries.iter().any(|entry| {
-            entry.eq_ignore_ascii_case(crate::commands::env::SB4_META)
+            entry.eq_ignore_ascii_case(crate::storage::meta::SB4_META)
                 || matches!(sb4_name(entry), Some((FileKind::Txt, name))
                     if name.starts_with('@') || starts_as(&dir.join(entry), FileKind::Txt))
         });
@@ -135,7 +135,7 @@ impl Folder {
     /// The type and name that the file `entry` maps to, if any, with the
     /// form of its name.
     fn reading(&self, entry: &str) -> Option<(FileKind, String, Form)> {
-        if crate::commands::env::is_meta_file(&entry.to_ascii_uppercase()) {
+        if crate::storage::meta::is_meta_file(&entry.to_ascii_uppercase()) {
             return None;
         }
         if let Some((kind, name)) = sb4_name(entry)

@@ -179,7 +179,7 @@ beside `graphics/` lists its files.
 | `graphics/` | The GRP pages (`graphics.rs` itself), the text screens, sprites and their animations and collisions, the scene, composition and the filters, and the CPU rasterizer (`raster.rs`, `raster/`) |
 | `font/` | The system font (`font.rs` itself), the bundled glyphs for the editor and the emulator's windows, and the glyphs put on the font page |
 | `editor/` | The editor (`editor.rs` itself), completion, argument hints, the in-game help, the colors, and the line typed in DIRECT mode |
-| `storage/` | Files and projects (`storage.rs` itself), SmileBASIC 4's file container, moving projects to and from SmileBASIC 4, the imported resources, and the questions before file operations |
+| `storage/` | Files and projects (`storage.rs` itself), SmileBASIC 4's file container, a project's metadata (`meta.rs`), moving projects to and from SmileBASIC 4, the imported resources, and the questions before file operations |
 | `sound/` | BGM, BEEP, PCM streams, TALK, the synthesizers and the effector (`sound.rs` mixes them) |
 
 - A command is a `Command` and a name in `COMMANDS`

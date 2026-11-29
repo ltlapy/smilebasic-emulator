@@ -16,6 +16,7 @@
 
 pub mod confirm;
 mod folder;
+pub mod meta;
 pub mod resources;
 pub mod sbfile;
 pub mod transfer;

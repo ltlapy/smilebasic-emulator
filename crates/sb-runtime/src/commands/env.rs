@@ -16,27 +16,16 @@ use sb_core::value::{Array, ArrayData, Value, new_str};
 use crate::args::{checking, no_form, opt_int};
 use crate::commands::files::str_arg;
 use crate::commands::input::in_range;
-use crate::graphics::image::{self, Image};
 use crate::runtime::{Request, Runtime, command::Command};
 use crate::storage;
-use crate::storage::confirm::{Ask, FileAction, project_label};
-use crate::storage::sbfile;
+use crate::storage::confirm::{Ask, FileAction};
+use crate::storage::meta::{
+    DESCRIPTION_CHARS, ICON_SIZE, META_ICON, META_TEXT, Meta, SB4_META, TITLE_CHARS, meta_files,
+    project_meta,
+};
 
 /// The number of DIRECT mode lines that ENVINPUT$ can read back.
 pub const HISTORY: usize = 32;
-/// The icon's side in pixels.
-pub const ICON_SIZE: usize = 40;
-pub const TITLE_CHARS: usize = 24;
-pub const DESCRIPTION_CHARS: usize = 240;
-/// The metadata files in the project folder: the title on the first line
-/// and the description after it, and the icon as a PNG. Their names start
-/// with `@`, so they never clash with SmileBASIC's typed files.
-const META_TEXT: &str = "@META.TXT";
-const META_ICON: &str = "@ICON.PNG";
-/// SmileBASIC 4's own metadata file. It is read when the emulator's own
-/// files are missing, and METASAVE removes it.
-pub const SB4_META: &str = "META";
-
 /// A store for the text that CLIPBOARD sets and gets. In the frontend it
 /// is the computer's clipboard.
 pub trait Clipboard {
@@ -58,32 +47,6 @@ impl Clipboard for MemoryClipboard {
 
     fn set_text(&mut self, text: &str) {
         self.0 = text.to_string();
-    }
-}
-
-/// The project's title, description and 40x40 icon, as METAEDIT edits
-/// them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Meta {
-    /// The project they belong to.
-    pub project: String,
-    /// The current project when they were loaded. METALOAD may load the
-    /// metadata of another project. Switching projects drops that metadata.
-    pub home: String,
-    pub title: Vec<u16>,
-    pub description: Vec<u16>,
-    pub icon: Vec<i32>,
-}
-
-impl Default for Meta {
-    fn default() -> Self {
-        Meta {
-            project: String::new(),
-            home: String::new(),
-            title: Vec::new(),
-            description: Vec::new(),
-            icon: vec![0; ICON_SIZE * ICON_SIZE],
-        }
     }
 }
 
@@ -421,61 +384,6 @@ pub(crate) fn envsave_kind(kind: &Value) -> Result<i32> {
         0 => Err(Error::with_detail(ErrorKind::IllegalFunctionCall, "program slot").of_arg(0)),
         n => Err(Error::with_detail(ErrorKind::OutOfRange, format!("kind {n}")).of_arg(0)),
     }
-}
-
-/// A project's metadata from its files, which `read` returns by name: the
-/// emulator's own files, or else SmileBASIC 4's META file, or else empty
-/// metadata titled with the project's name (checked on hardware: the
-/// title of the workspace is "[WORKSPACE]").
-pub fn project_meta(project: &str, read: impl Fn(&str) -> Option<Vec<u8>>) -> Meta {
-    let mut meta = Meta {
-        project: project.to_string(),
-        home: project.to_string(),
-        title: project_label(project).encode_utf16().collect(),
-        ..Meta::default()
-    };
-    let sb4 = read(SB4_META)
-        .and_then(|bytes| sbfile::parse(&bytes).ok())
-        .and_then(|file| sbfile::parse_meta(&file.body).ok());
-    if let Some(sb4) = sb4 {
-        meta.title = sb4.title;
-        meta.description = sb4.description;
-        meta.icon = sb4.icon.into_iter().map(|p| p as i32).collect();
-    }
-    if let Some(bytes) = read(META_TEXT) {
-        let text = String::from_utf8_lossy(&bytes);
-        let (title, description) = text.split_once('\n').unwrap_or((&text, ""));
-        meta.title = title.encode_utf16().take(TITLE_CHARS).collect();
-        meta.description = description.encode_utf16().take(DESCRIPTION_CHARS).collect();
-    }
-    if let Some(bytes) = read(META_ICON)
-        && let Ok(icon) = image::decode(&bytes)
-        && icon.pixels.len() == ICON_SIZE * ICON_SIZE
-    {
-        meta.icon = icon.pixels.into_iter().map(|p| p as i32).collect();
-    }
-    meta
-}
-
-/// Whether `name` is one of the files that hold a project's metadata.
-pub fn is_meta_file(name: &str) -> bool {
-    matches!(name, META_TEXT | META_ICON | SB4_META)
-}
-
-/// The emulator's files for `meta`, by name.
-pub fn meta_files(meta: &Meta) -> std::result::Result<[(&'static str, Vec<u8>); 2], String> {
-    let mut text = String::from_utf16_lossy(&meta.title);
-    text.push('\n');
-    text.push_str(&String::from_utf16_lossy(&meta.description));
-    let icon = Image {
-        width: ICON_SIZE,
-        height: ICON_SIZE,
-        pixels: meta.icon.iter().map(|&p| p as u32).collect(),
-    };
-    Ok([
-        (META_TEXT, text.into_bytes()),
-        (META_ICON, image::encode_png(&icon)?),
-    ])
 }
 
 /// A title or description, cut to `max` characters. A longer one is not

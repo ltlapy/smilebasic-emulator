@@ -1,9 +1,9 @@
 //! The Simple UI's list of the projects, and of the programs of one, to run.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::commands::env::ICON_SIZE;
 use sb_runtime::font::Font;
 use sb_runtime::storage::confirm::project_label;
+use sb_runtime::storage::meta::ICON_SIZE;
 use sb_runtime::storage::{FileKind, Storage};
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;

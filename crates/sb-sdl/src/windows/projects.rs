@@ -21,7 +21,7 @@ mod slot;
 #[cfg(test)]
 mod tests;
 
-use sb_runtime::commands::env::project_meta;
+use sb_runtime::storage::meta::project_meta;
 use sb_runtime::storage::{FileKind, Storage, check_project_name};
 use sdl3::keyboard::Keycode;
 use std::path::PathBuf;

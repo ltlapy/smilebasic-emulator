@@ -432,7 +432,7 @@ pub struct Runtime {
     /// The rest of an INSPECT, to show after a key is pressed.
     pub(crate) inspect_left: Option<sb_core::inspect::Lines>,
     /// The project metadata that METAEDIT edits.
-    pub(crate) meta: crate::commands::env::Meta,
+    pub(crate) meta: crate::storage::meta::Meta,
     pub settings: Settings,
     /// The console's time the program has used, when a console's speed is
     /// chosen.

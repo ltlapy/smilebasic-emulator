@@ -3,10 +3,10 @@ use super::*;
 use crate::ui::{BACKGROUND, text_width};
 use crate::windows::project_ui::BIG_ICON;
 use sb_runtime::Framebuffer;
-use sb_runtime::commands::env::{ICON_SIZE, Meta, TITLE_CHARS};
 use sb_runtime::font::Font;
 use sb_runtime::graphics::image;
 use sb_runtime::runtime::SLOTS;
+use sb_runtime::storage::meta::{ICON_SIZE, Meta, TITLE_CHARS};
 use sdl3::gamepad::Button as Pad;
 use std::path::PathBuf;
 
@@ -394,12 +394,12 @@ fn rows_show_titles_and_icons() {
     s.create_project("PLAIN").unwrap();
     let mut icon = vec![0; ICON_SIZE * ICON_SIZE];
     icon[0] = 0xFF12_3456_u32 as i32;
-    let meta = sb_runtime::commands::env::Meta {
+    let meta = sb_runtime::storage::meta::Meta {
         title: "Space game".encode_utf16().collect(),
         icon,
         ..Default::default()
     };
-    for (name, bytes) in sb_runtime::commands::env::meta_files(&meta).unwrap() {
+    for (name, bytes) in sb_runtime::storage::meta::meta_files(&meta).unwrap() {
         s.write_file_in("GAME", name, &bytes).unwrap();
     }
     let m = ProjectManager::new(&s, (1280, 720));
@@ -432,11 +432,11 @@ fn the_info_area_shows_the_icon_at_twice_its_size() {
     // One pixel at (1, 0), so that its square starts at (2, 0).
     let mut icon = vec![0; ICON_SIZE * ICON_SIZE];
     icon[1] = 0xFF12_3456_u32 as i32;
-    let meta = sb_runtime::commands::env::Meta {
+    let meta = sb_runtime::storage::meta::Meta {
         icon,
         ..Default::default()
     };
-    for (name, bytes) in sb_runtime::commands::env::meta_files(&meta).unwrap() {
+    for (name, bytes) in sb_runtime::storage::meta::meta_files(&meta).unwrap() {
         s.write_file_in("GAME", name, &bytes).unwrap();
     }
     let mut m = ProjectManager::new(&s, (1280, 720));

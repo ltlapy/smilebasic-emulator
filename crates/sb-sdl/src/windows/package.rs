@@ -17,10 +17,10 @@ use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use sb_runtime::Framebuffer;
-use sb_runtime::commands::env::{ICON_SIZE, project_meta};
 use sb_runtime::font::Font;
 use sb_runtime::machine::{Machine, SetAside};
 use sb_runtime::storage::confirm::unsaved_lines;
+use sb_runtime::storage::meta::{ICON_SIZE, project_meta};
 use sb_runtime::storage::transfer;
 use sb_runtime::storage::{FileKind, MAX_NAME, Storage, check_project_name};
 use sdl3::gamepad::Button as Pad;

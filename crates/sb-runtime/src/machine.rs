@@ -338,7 +338,7 @@ pub struct SetAside {
     slots: Vec<String>,
     names: Vec<String>,
     modified: Vec<bool>,
-    meta: crate::commands::env::Meta,
+    meta: crate::storage::meta::Meta,
     breakpoints: Vec<BTreeMap<u32, Option<Rc<Watch>>>>,
     file_breakpoints: HashMap<String, BTreeMap<u32, Option<Rc<Watch>>>>,
 }
@@ -1031,7 +1031,7 @@ impl Machine {
     /// dropped, because it holds a copy of the storage.
     pub fn isolate(&mut self, storage: Storage) -> SetAside {
         self.leave_programs();
-        let meta = crate::commands::env::project_meta(storage.project(), |_| None);
+        let meta = crate::storage::meta::project_meta(storage.project(), |_| None);
         SetAside {
             storage: std::mem::replace(&mut self.rt.storage, storage),
             slots: self.rt.slots.clone(),

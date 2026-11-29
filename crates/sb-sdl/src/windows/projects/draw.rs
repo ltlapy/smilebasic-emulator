@@ -2,9 +2,9 @@
 //! status line and a dragged file.
 
 use sb_runtime::Framebuffer;
-use sb_runtime::commands::env::ICON_SIZE;
 use sb_runtime::font::Font;
 use sb_runtime::storage::confirm::project_label;
+use sb_runtime::storage::meta::ICON_SIZE;
 
 use super::{
     BIG_ICON_GAP, Button, CURRENT_BAR, CURRENT_TINT, DATE_TO_MINUTE, DIM_BORDER, DIM_TEXT, ERROR,
