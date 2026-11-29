@@ -12,8 +12,8 @@ use std::time::{Duration, Instant};
 
 use sb_runtime::machine::Machine;
 
-use crate::FrameGuard;
 use crate::audio::Sink;
+use crate::frontend::frames::FrameGuard;
 use crate::frontend::pacing::Clock;
 use crate::ui::toast::Toasts;
 

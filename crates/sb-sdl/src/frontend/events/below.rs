@@ -27,8 +27,9 @@ use crate::render::renderer::EditorWindow;
 use crate::ui::menu::{Action, Click, MenuBar};
 use crate::ui::popup::{self, Popup};
 use crate::{
-    Side, SidePanel, desktop_key, frontend::screens::Screens, function_key, line_command,
-    menu_context, next_editor_size, paste, side_outcome, slot_key, special_key,
+    Side, SidePanel, frontend::clipboard::paste, frontend::screens::Screens,
+    input::keys::desktop_key, input::keys::function_key, input::keys::line_command,
+    input::keys::slot_key, input::keys::special_key, menu_context, next_editor_size, side_outcome,
 };
 
 /// Where an event is, for [`below_screens`], as the loop worked it out.

@@ -25,11 +25,13 @@ use editor::debugger::{Debugger, debug_view};
 use editor::help::HelpViewer;
 use editor::index::IndexPanel;
 use editor::{debug_panel, editor_layout, index};
+use frontend::clipboard::SystemClipboard;
 use frontend::events::Taken;
+use frontend::frames::{FrameGuard, apply_frame_setting, fits_frame, frame_time, run_frames};
 use frontend::home::Home;
 use frontend::placement::{Mapping, display_rect, from_corner, screen_place, windows_rect};
 use frontend::screens::{Group, Kind, Screens};
-use frontend::window::Which;
+use frontend::window::{Which, keep_main_shape, keep_window_state, window_place};
 use frontend::{draw, events, pacing, placement, standby, window};
 use input::controls::Controls;
 use input::inputs::Inputs;
@@ -46,8 +48,6 @@ use sb_runtime::editor::Place;
 use sb_runtime::font::Font;
 use sb_runtime::help::{Help, Lookup};
 use sb_runtime::machine::Machine;
-use sb_runtime::palette::Palette;
-use sb_runtime::runtime::keys;
 use sb_runtime::screen::{Filter, ScreenMode};
 use sb_runtime::settings::Settings;
 use sb_runtime::sound::bank::Bank;
@@ -55,25 +55,24 @@ use sb_runtime::sound::synth::Instruments;
 use sb_runtime::sprites::Sprites;
 use sb_runtime::storage::Storage;
 use sb_runtime::{Framebuffer, Runtime, resources, sbfile};
-use sdl3::clipboard::ClipboardUtil;
 use sdl3::event::Event;
 use sdl3::event::WindowEvent;
 use sdl3::gamepad::Button;
-use sdl3::keyboard::{Keycode, Mod};
+use sdl3::keyboard::Keycode;
 use sdl3::messagebox::{MessageBoxFlag, show_simple_message_box};
 use sdl3::mouse::MouseButton;
 use sdl3::pixels::Color;
 use sdl3::render::FRect;
 use sdl3::sys::events::{SDL_EVENT_RENDER_DEVICE_LOST, SDL_EVENT_RENDER_DEVICE_RESET};
-use sdl3::video::{FullscreenType, Window, WindowPos};
+use sdl3::video::{FullscreenType, Window};
 use ui::dialog::Dialog;
 use ui::keyhint::KeyHint;
 use ui::menu::{Context, MenuBar};
 use ui::toast::Toasts;
 use ui::{corner, slow_hint};
 use web::Pick;
-use windows::colors::ColorWindow;
-use windows::file_dialogs::{FilePicker, SaveDialog};
+use windows::colors::{ColorWindow, load_colors, save_colors};
+use windows::file_dialogs::FileDialog;
 use windows::package::Package;
 use windows::program_dialog::ProgramView;
 use windows::projects::{Memory, Transfer};
@@ -150,51 +149,6 @@ fn parse_args(args: &[String]) -> Option<(Option<&str>, bool)> {
         }
     }
     Some((program, simple_ui))
-}
-
-/// Frames stop after this many panics in a row. The machine cannot be
-/// fixed, but the window can still save the editor text.
-const MAX_PANICS_IN_A_ROW: u32 = 3;
-
-/// The guard that keeps a panic in a program's frame from losing unsaved
-/// work. A failed allocation aborts and cannot be caught. A panic outside
-/// the frame, for example while drawing, cannot be caught either.
-#[derive(Debug, Default)]
-struct FrameGuard {
-    panics_in_a_row: u32,
-    stopped: bool,
-}
-
-impl FrameGuard {
-    /// Runs a frame. Costs nothing but a test and a store until a panic.
-    #[inline]
-    fn run(
-        &mut self,
-        machine: &mut Machine,
-        toasts: &mut Toasts,
-        frame: impl FnOnce(&mut Machine),
-    ) {
-        if self.stopped {
-            return;
-        }
-        match catch_unwind(AssertUnwindSafe(|| frame(machine))) {
-            Ok(()) => self.panics_in_a_row = 0,
-            Err(panic) => self.panicked(machine, toasts, &*panic),
-        }
-    }
-
-    #[cold]
-    fn panicked(&mut self, machine: &mut Machine, toasts: &mut Toasts, panic: &(dyn Any + Send)) {
-        let why = panic_text(panic);
-        self.panics_in_a_row += 1;
-        let recovered = catch_unwind(AssertUnwindSafe(|| machine.recover_from_panic(&why)));
-        self.stopped = recovered.is_err() || self.panics_in_a_row >= MAX_PANICS_IN_A_ROW;
-        toasts.push(if self.stopped {
-            "The emulator failed and has stopped: save your programs and restart it.".to_string()
-        } else {
-            format!("The emulator failed and stopped the program: {why}")
-        });
-    }
 }
 
 /// Returns the version that Help > About and the Simple UI's pause menu
@@ -2203,34 +2157,6 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
     Ok(())
 }
 
-/// Records in `settings` the state of the windows at quitting, for the
-/// next start. `editor` is the editor window if it is shown.
-fn keep_window_state(
-    settings: &mut Settings,
-    main_window: &Window,
-    editor: Option<&EditorWindow>,
-    simple_ui: bool,
-) {
-    // The editor window, if shown when quitting, opens at the same place
-    // next time.
-    let keep = settings.editor_window_keep_place;
-    if let Some(gfx) = editor.filter(|_| keep) {
-        let place = window_place(gfx.canvas.borrow().window());
-        settings.editor_window_place = Some(place);
-    }
-    // The desktop starts fullscreen next time if it is fullscreen now, no
-    // matter what made it so. The window starts at its current size, unless
-    // it is fullscreen or maximized, which keep the size it had before.
-    if !simple_ui {
-        let fullscreen = main_window.fullscreen_state() != FullscreenType::Off;
-        settings.fullscreen = fullscreen;
-        if !fullscreen && !main_window.is_maximized() {
-            let (w, h) = main_window.size();
-            settings.window_size = Some([w, h]);
-        }
-    }
-}
-
 /// Returns which of the emulator's screens takes the input, so that a
 /// change can be detected: the pause menu, a dialog, the manager in one of
 /// its modes, the game list in one of its modes, or none.
@@ -2244,37 +2170,10 @@ fn input_screen(pause: bool, dialog: bool, manager: Option<usize>, list: Option<
     }
 }
 
-/// The keys of the desktop windows and tools, which the Simple UI ignores:
-/// the function keys, except F5 without Ctrl, Shift or Alt (the + button).
-fn desktop_key(key: Keycode, keymod: Mod) -> bool {
-    let held = Mod::LCTRLMOD | Mod::RCTRLMOD | Mod::LSHIFTMOD | Mod::RSHIFTMOD;
-    match key {
-        Keycode::F5 => keymod.intersects(held | Mod::LALTMOD | Mod::RALTMOD),
-        Keycode::F1
-        | Keycode::F2
-        | Keycode::F3
-        | Keycode::F4
-        | Keycode::F6
-        | Keycode::F7
-        | Keycode::F8
-        | Keycode::F9
-        | Keycode::F10
-        | Keycode::F11
-        | Keycode::F12 => true,
-        _ => false,
-    }
-}
-
 fn save_settings(path: &Path, settings: &Settings) {
     if let Err(e) = std::fs::write(path, settings.to_text()) {
         eprintln!("could not save settings to {}: {e}", path.display());
     }
-}
-
-/// Returns a window's position and size, in the form the settings keep.
-fn window_place(window: &Window) -> [i32; 4] {
-    let ((x, y), (w, h)) = (window.position(), window.size());
-    [x, y, w as i32, h as i32]
 }
 
 /// Plays with SmileBASIC 4's instruments when they are imported and
@@ -2301,65 +2200,6 @@ fn use_instruments(machine: &mut Machine, bank: Option<&Arc<Bank>>, toasts: &mut
         .rt
         .sound
         .set_instruments(font.map(Instruments::Font));
-}
-
-/// The computer's clipboard, for CLIPBOARD. SDL's clipboard belongs to the
-/// main thread, so on the standby thread CLIPBOARD reads the text last read
-/// or set, and a text set there waits for [`Clipboard::settle`].
-///
-/// [`Clipboard::settle`]: sb_runtime::env::Clipboard::settle
-struct SystemClipboard {
-    sdl: ClipboardUtil,
-    main: std::thread::ThreadId,
-    last: String,
-    unsent: bool,
-}
-
-impl SystemClipboard {
-    fn new(sdl: ClipboardUtil) -> SystemClipboard {
-        SystemClipboard {
-            sdl,
-            main: std::thread::current().id(),
-            last: String::new(),
-            unsent: false,
-        }
-    }
-
-    fn on_main(&self) -> bool {
-        std::thread::current().id() == self.main
-    }
-}
-
-impl sb_runtime::env::Clipboard for SystemClipboard {
-    // An empty or unreadable clipboard reads as an empty string.
-    fn text(&mut self) -> String {
-        if self.on_main() {
-            self.settle();
-            self.last = self.sdl.clipboard_text().unwrap_or_default();
-        }
-        self.last.clone()
-    }
-
-    fn set_text(&mut self, text: &str) {
-        self.last = text.to_string();
-        self.unsent = true;
-        self.settle();
-    }
-
-    fn settle(&mut self) {
-        if self.unsent && self.on_main() {
-            self.unsent = false;
-            let _ = self.sdl.set_clipboard_text(&self.last);
-        }
-    }
-}
-
-/// Pastes the clipboard's text into the editor, or types it.
-fn paste(machine: &mut Machine, clipboard: &ClipboardUtil, toasts: &mut Toasts) {
-    match clipboard.clipboard_text() {
-        Ok(text) => machine.paste(&text),
-        Err(e) => toasts.push(format!("Could not paste: {e}")),
-    }
 }
 
 /// Opens the folder that holds the projects in the system's file manager.
@@ -2395,13 +2235,6 @@ fn file_url(path: &Path) -> String {
         }
     }
     url
-}
-
-/// The window of Ctrl+S or Ctrl+L, or the one the settings open to pick a
-/// tool.
-enum FileDialog {
-    Save(SaveDialog),
-    Load(FilePicker),
 }
 
 /// Makes `view` show the program's current DIALOG from the machine, on a
@@ -2649,93 +2482,6 @@ fn menu_context(
     }
 }
 
-/// Sets the main window to `halves` halves of the profile's `display` in
-/// pixels, the same as View > Window size does: it leaves fullscreen first,
-/// and moves the window back onto the display if the larger window would go
-/// past its edge. The menu bar goes over the screen, so the screen gets the
-/// whole multiple.
-fn set_window_scale(main: &mut Window, settings: &mut Settings, display: (u32, u32), halves: u32) {
-    if main.fullscreen_state() != FullscreenType::Off {
-        let _ = main.set_fullscreen(false);
-        settings.fullscreen = false;
-    }
-    if main.is_maximized() {
-        main.restore();
-    }
-    let (w, h) = window::coordinates(window::scaled(display, halves), main.pixel_density());
-    let _ = main.set_size(w, h);
-    let (x, y) = main.position();
-    let room = main.get_display().and_then(|d| d.get_usable_bounds());
-    if let Ok(room) = room
-        && (x + w as i32 > room.x() + room.width() as i32
-            || y + h as i32 > room.y() + room.height() as i32)
-    {
-        main.set_position(WindowPos::Centered, WindowPos::Centered);
-    }
-}
-
-/// Whether the main window's shape is left unchanged: fullscreen or
-/// maximized, where the system or the display decides its size.
-fn shape_free(main: &Window) -> bool {
-    main.fullscreen_state() != FullscreenType::Off || main.is_maximized()
-}
-
-/// The space the main window has on its display, in window coordinates:
-/// the usable area minus the window's borders, where the system reports
-/// them.
-fn main_room(main: &Window) -> Option<(u32, u32)> {
-    let usable = main
-        .get_display()
-        .and_then(|d| d.get_usable_bounds())
-        .ok()?;
-    let (top, left, bottom, right) = main.border_size().unwrap_or_default();
-    let less = |v: u32, a: u16, b: u16| v.saturating_sub(u32::from(a) + u32::from(b));
-    Some((
-        less(usable.width(), left, right),
-        less(usable.height(), top, bottom),
-    ))
-}
-
-/// Keeps the main window at the shape of `display`, 16:9, while `on`:
-/// asks the system for that shape, and where the system ignores it, sets
-/// the nearest size of that shape once a resize has settled (see
-/// [`window::KeepShape`]). `asked` is whether the shape is asked for now.
-///
-/// A fullscreen or maximized window is left unchanged, and so is the shape
-/// it asks for: SDL sets the window's size again when the requested shape
-/// changes, which would take it out of fullscreen on some systems.
-fn keep_main_shape(
-    main: &mut Window,
-    keep: &mut window::KeepShape,
-    asked: &mut bool,
-    on: bool,
-    display: (u32, u32),
-) {
-    let free = shape_free(main);
-    if !free && *asked != on {
-        *asked = on;
-        let ratio = match on {
-            true => display.0 as f32 / display.1.max(1) as f32,
-            false => 0.0,
-        };
-        // SAFETY: the window is alive; SDL takes 0 to clear the ratio.
-        unsafe { sdl3::sys::video::SDL_SetWindowAspectRatio(main.raw(), ratio, ratio) };
-    }
-    let room = main_room(main);
-    if let Some((w, h)) = keep.tick(Instant::now(), main.size(), !on || free, display, room) {
-        let _ = main.set_size(w, h);
-    }
-}
-
-/// Turns fullscreen on or off for the main window, for View > Fullscreen
-/// and Ctrl+Shift+F11, and keeps the choice. This is desktop fullscreen:
-/// the display mode is unchanged.
-fn toggle_fullscreen(main: &mut Window, settings: &mut Settings) {
-    let on = main.fullscreen_state() == FullscreenType::Off;
-    let _ = main.set_fullscreen(on);
-    settings.fullscreen = on;
-}
-
 /// Hides the menu bar when a program starts, however it was started, so
 /// that a bar left shown by F8 does not start the program paused. F8
 /// while the program runs still pauses it.
@@ -2744,140 +2490,6 @@ fn close_bar_on_start(menu: &mut MenuBar, was_running: &mut bool, running: bool)
         menu.shown = false;
     }
     *was_running = running;
-}
-
-/// The program frames an iteration of the loop ran: see [`run_frames`].
-struct Frames {
-    /// When the frames began, and how long they took.
-    began: Instant,
-    took: Duration,
-    /// Program frames that started: how far `MAINCNT` went.
-    started: u32,
-    /// Calls of `Machine::frame` that started no frame, because the
-    /// iteration of the program's main loop under way kept its frame.
-    kept: u32,
-}
-
-impl Frames {
-    /// Returns the iteration in the form that the notice for a program
-    /// slower than real time takes; `watched` is whether the program is not
-    /// paused and the window is shown.
-    fn iteration(&self, machine: &Machine, watched: bool) -> slow_hint::Iteration {
-        let settings = &machine.rt.settings;
-        let counts = watched
-            && machine.keep_frames
-            && settings.slow_hint
-            && settings.speed == sb_runtime::speed::Speed::Unlimited
-            && machine.program_dialog().is_none()
-            && !machine.is_editing()
-            && !machine.sub_running();
-        slow_hint::Iteration {
-            started: self.started,
-            kept: self.kept,
-            counts,
-            ..Default::default()
-        }
-    }
-}
-
-/// Runs the program frames of one iteration of the window's loop and plays
-/// their sound: one frame unless `paused`, and more if the loop is behind.
-///
-/// When the loop is behind by a frame or more, for example when drawing
-/// takes too long or the compositor held back a present before vsync was
-/// dropped, the program and its sound catch up. Only the last of these
-/// frames is drawn, so that the game and its music keep time. Those frames
-/// run code briefly, so that catching up does not fall further behind.
-///
-/// A program at its VSYNC runs a whole iteration of its main loop if two
-/// such iterations and a drawing fit in two frames, so that it keeps time.
-/// Otherwise it stays at its VSYNC: part of such an iteration would only
-/// make the next drawn frame show a half-made scene. That iteration gets
-/// the time a frame gives, or one that fits in a frame would be cut short
-/// here.
-///
-/// A program whose main-loop iterations fit a frame instead catches up one
-/// iteration of the window's loop at a time, which skips drawings for it.
-fn run_frames(
-    machine: &mut Machine,
-    guard: &mut FrameGuard,
-    toasts: &mut Toasts,
-    pacer: &mut pacing::Pacer,
-    audio: &Audio,
-    bench: &mut bench::Bench,
-    paused: bool,
-) -> Frames {
-    let began = Instant::now();
-    let (count_before, mut calls) = (machine.rt.main_count(), 0u32);
-    if !paused {
-        machine.time_limit = Some(frame_time(machine, pacer));
-        guard.run(machine, toasts, Machine::frame);
-        calls += 1;
-        bench.ran_frame();
-    }
-    audio.play(&machine.take_samples());
-    let mut skipped = 0;
-    while !paused
-        && let Some(more) = pacer.catch_up(Instant::now(), skipped, || pacing::Behind {
-            fits: fits_frame(machine, pacer.draw_cost()),
-            at_sync: machine.at_sync(),
-            loop_time: machine.loop_time(),
-        })
-    {
-        machine.time_limit = Some(more.time);
-        machine.hold_at_sync = more.hold;
-        guard.run(machine, toasts, Machine::frame);
-        calls += 1;
-        machine.hold_at_sync = false;
-        bench.ran_frame();
-        audio.play(&machine.take_samples());
-        // A frame run to catch up goes undrawn too.
-        pacer.caught_up();
-        skipped += 1;
-    }
-    let took = began.elapsed();
-    // A call that continued a kept frame started no frame.
-    let started = (machine.rt.main_count())
-        .wrapping_sub(count_before)
-        .min(calls);
-    Frames {
-        began,
-        took,
-        started,
-        kept: calls - started,
-    }
-}
-
-/// Whether the program waits at its VSYNC and can run an iteration of its
-/// main loop in every frame if drawings that cost `draw` are skipped, as
-/// many as may be: that many iterations of its main loop as long as its
-/// last one, plus one drawing, take no longer than their frames. The time
-/// of the last iteration of its main loop alone does not decide it: one
-/// that was cut and continued after a wait reads longer than the time a
-/// frame gives, even though it fits in one piece. Only at unlimited speed,
-/// where a frame has a time limit, and only for the main program.
-fn fits_frame(machine: &Machine, draw: Duration) -> bool {
-    let loop_time = machine.loop_time();
-    let frames = pacing::MOST_UNDRAWN + 1;
-    machine.is_running()
-        && machine.at_sync()
-        && !loop_time.is_zero()
-        && frames * loop_time + draw <= frames * FRAME
-        && machine.rt.settings.speed == sb_runtime::speed::Speed::Unlimited
-        && !machine.sub_running()
-        && !machine.is_editing()
-}
-
-/// The time a frame gives a program that does not wait for the next one;
-/// see [`pacing::Pacer::frame_time`].
-fn frame_time(machine: &Machine, pacer: &pacing::Pacer) -> Duration {
-    pacer.frame_time(fits_frame(machine, pacer.draw_cost()))
-}
-
-/// Gives the machine the setting for a program too slow for the computer:
-/// it keeps its frames, and slows down, unless frames are to be skipped.
-fn apply_frame_setting(machine: &mut Machine) {
-    machine.keep_frames = !machine.rt.settings.skip_frames;
 }
 
 /// The bar's right side: the project, the slot being edited (with `*`
@@ -2900,35 +2512,6 @@ fn status_line(machine: &Machine, paused: bool) -> String {
         (true, false) => format!("{project} - Running"),
         _ => format!("{project} - {place}"),
     }
-}
-
-/// Opens the window of Ctrl+S to save the edited slot, or of Ctrl+L to
-/// load into it. In a `#` project, which takes no files, Ctrl+S says so
-/// instead and asks for no name, the same as SmileBASIC 4's editor does.
-fn open_file_dialog(
-    machine: &Machine,
-    save: bool,
-    size: (u32, u32),
-) -> Result<FileDialog, Box<Dialog>> {
-    let slot = machine.edited_slot();
-    let storage = &machine.rt.storage;
-    if save && machine.rt.current_project_read_only() {
-        let lines = vec![
-            "Failed to save the file.".to_string(),
-            String::new(),
-            format!("  Project:  {}", storage.project()),
-            String::new(),
-            "Files in system (#) projects are read-only.".to_string(),
-            "File > Settings > Files can allow writing to them.".to_string(),
-        ];
-        return Err(Box::new(Dialog::notice("Save file", lines, size)));
-    }
-    Ok(if save {
-        let name = &machine.rt.slot_names[slot];
-        FileDialog::Save(SaveDialog::new(size, slot, name, storage.project()))
-    } else {
-        FileDialog::Load(FilePicker::new(size, slot, storage))
-    })
 }
 
 /// F1: the help for the command at the editor's cursor, or at the cursor
@@ -2964,42 +2547,6 @@ fn open_help(
     Some(Side::Help(HelpViewer::new(size, &topic, &pages, scale)))
 }
 
-/// Ctrl+C and Ctrl+X in the editor.
-fn copy_selection(
-    machine: &mut Machine,
-    clipboard: &ClipboardUtil,
-    toasts: &mut Toasts,
-    cut: bool,
-) {
-    let editor = machine.edit();
-    let text = if cut { editor.cut() } else { editor.copy() };
-    if let Some(Err(e)) = text.map(|t| clipboard.set_clipboard_text(&t)) {
-        toasts.push(format!("Could not copy: {e}"));
-    }
-}
-
-/// Saves the edited slot (Ctrl+S) and reports the result.
-fn save_edited(machine: &mut Machine, name: &str, toasts: &mut Toasts) {
-    let slot = machine.edited_slot();
-    match machine.save_edited(name) {
-        Ok(()) if machine.is_editing() => {}
-        Ok(()) => toasts.push(format!("Saved PRG{slot} as {name}")),
-        Err(e) => toasts.push(format!("Could not save {name}: {e}")),
-    }
-}
-
-/// Loads a file into the edited slot (Ctrl+L) and reports the result.
-fn load_edited(machine: &mut Machine, name: &str, toasts: &mut Toasts) {
-    let slot = machine.edited_slot();
-    match machine.load_edited(name) {
-        Ok(()) => {
-            let name = &machine.rt.slot_names[slot];
-            toasts.push(format!("Loaded {name} into PRG{slot}"))
-        }
-        Err(e) => toasts.push(format!("Could not load {name}: {e}")),
-    }
-}
-
 /// Makes the editor's characters one size smaller, going back to the
 /// largest after the smallest, for F2 and Ctrl+B. In the window that `room`
 /// gives, as [`editor_layout::next_size`] takes it, sizes that look the
@@ -3008,94 +2555,6 @@ fn next_editor_size(machine: &mut Machine, (width, display_h): (u32, f32)) {
     let settings = &mut machine.rt.settings;
     let (font, size) = (settings.editor_font, settings.editor_size);
     settings.editor_size = editor_layout::next_size(width, display_h, font, size);
-}
-
-/// Reads editor colors from a file; returns what to tell the user.
-fn load_colors(palette: &mut Palette, path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    match std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())
-        .and_then(|text| Palette::from_text(&text))
-    {
-        Ok(read) => {
-            *palette = read;
-            format!("Loaded editor colors from {name}")
-        }
-        Err(e) => format!("Could not load {name}: {e}"),
-    }
-}
-
-/// Writes the editor colors to a file; returns what to tell the user.
-fn save_colors(palette: &Palette, path: &Path) -> String {
-    let name = path.file_name().unwrap_or_default().to_string_lossy();
-    match std::fs::write(path, palette.to_text()) {
-        Ok(()) => format!("Saved editor colors to {name}"),
-        Err(e) => format!("Could not save {name}: {e}"),
-    }
-}
-
-/// The slot that Ctrl and a digit key opens in the editor: Ctrl+1 for PRG0
-/// up to Ctrl+6 for PRG5.
-fn slot_key(key: Keycode) -> Option<usize> {
-    [
-        Keycode::_1,
-        Keycode::_2,
-        Keycode::_3,
-        Keycode::_4,
-        Keycode::_5,
-        Keycode::_6,
-    ]
-    .iter()
-    .position(|&k| k == key)
-}
-
-/// The line editing command of a key with Shift or Ctrl, for the line
-/// typed in DIRECT mode or for INPUT.
-fn line_command(key: Keycode, shift: bool, ctrl: bool) -> Option<u16> {
-    use sb_runtime::line::commands::*;
-    Some(match (key, shift, ctrl) {
-        (Keycode::Left, true, false) => SELECT_LEFT,
-        (Keycode::Right, true, false) => SELECT_RIGHT,
-        (Keycode::Home, true, false) => SELECT_HOME,
-        (Keycode::End, true, false) => SELECT_END,
-        (Keycode::A, _, true) => SELECT_ALL,
-        (Keycode::Backspace, _, true) => DELETE_LINE,
-        (Keycode::Delete, _, true) => DELETE_TO_END,
-        _ => return None,
-    })
-}
-
-/// The number of F1 to F5, for Ctrl+F1 to F5.
-fn function_key(key: Keycode) -> Option<usize> {
-    Some(match key {
-        Keycode::F1 => 1,
-        Keycode::F2 => 2,
-        Keycode::F3 => 3,
-        Keycode::F4 => 4,
-        Keycode::F5 => 5,
-        _ => return None,
-    })
-}
-
-/// The INKEY$ code of a key that does not type text.
-fn special_key(key: Keycode) -> Option<u16> {
-    Some(match key {
-        Keycode::Escape => keys::ESCAPE,
-        Keycode::Tab => keys::TAB,
-        Keycode::Backspace => keys::BACKSPACE,
-        Keycode::Return | Keycode::KpEnter => keys::ENTER,
-        Keycode::Insert => keys::INSERT,
-        Keycode::Delete => keys::DELETE,
-        Keycode::Home => keys::HOME,
-        Keycode::End => keys::END,
-        Keycode::PageUp => keys::PAGE_UP,
-        Keycode::PageDown => keys::PAGE_DOWN,
-        Keycode::Right => keys::RIGHT,
-        Keycode::Left => keys::LEFT,
-        Keycode::Up => keys::UP,
-        Keycode::Down => keys::DOWN,
-        _ => return None,
-    })
 }
 
 fn as_bytes(pixels: &[u32]) -> &[u8] {
@@ -3120,25 +2579,6 @@ mod tests {
     }
 
     #[test]
-    fn simple_ui_leaves_the_desktops_keys_alone() {
-        assert!(!desktop_key(Keycode::F5, Mod::NOMOD), "the + button");
-        assert!(desktop_key(Keycode::F5, Mod::LSHIFTMOD));
-        assert!(desktop_key(Keycode::F5, Mod::RCTRLMOD));
-        for key in [
-            Keycode::F1,
-            Keycode::F4,
-            Keycode::F8,
-            Keycode::F9,
-            Keycode::F12,
-        ] {
-            assert!(desktop_key(key, Mod::NOMOD), "{key:?}");
-        }
-        for key in [Keycode::Escape, Keycode::Pause, Keycode::Return, Keycode::A] {
-            assert!(!desktop_key(key, Mod::NOMOD), "{key:?}");
-        }
-    }
-
-    #[test]
     fn the_pause_menu_takes_the_input_before_any_other_screen() {
         assert_eq!(input_screen(false, false, None, None), 0);
         assert_eq!(input_screen(false, true, None, Some(0)), 1);
@@ -3150,69 +2590,7 @@ mod tests {
     }
 
     use super::*;
-
-    fn console_rows(m: &Machine) -> Vec<String> {
-        let console = &m.rt.text[sb_runtime::text::CONSOLE];
-        let (w, h) = console.size();
-        (0..h)
-            .map(|y| {
-                let codes: Vec<u16> = (0..w)
-                    .map(|x| console.cell(x, y).code)
-                    .take_while(|&c| c != 0)
-                    .collect();
-                String::from_utf16_lossy(&codes)
-            })
-            .collect()
-    }
-
-    fn running_machine() -> Machine {
-        let rt = Runtime::for_tests(Font::blank());
-        let mut m = Machine::new(rt);
-        m.boot();
-        m.set_slot(0, "WHILE 1:VSYNC:WEND\n".to_string());
-        m.run_slot(0);
-        m.frame();
-        assert!(m.is_running());
-        m
-    }
-
-    /// A program too slow for the computer slows down unless the setting
-    /// says to skip frames.
-    #[test]
-    fn frames_are_kept_unless_skipped() {
-        let mut m = running_machine();
-        assert!(!m.keep_frames, "the machine's own default");
-        apply_frame_setting(&mut m);
-        assert!(m.keep_frames);
-        m.rt.settings.skip_frames = true;
-        apply_frame_setting(&mut m);
-        assert!(!m.keep_frames);
-    }
-
-    /// Ctrl+S in a `#` project says that it takes no files and asks for no
-    /// name. Ctrl+L there, and Ctrl+S with the setting on, open as usual.
-    #[test]
-    fn ctrl_s_in_a_system_project_is_refused() {
-        let dir = std::env::temp_dir().join(format!("sb-main-system-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let mut rt = Runtime::for_tests(Font::blank());
-        rt.storage = Storage::new(dir.clone());
-        rt.storage.create_project("#SYS").unwrap();
-        rt.storage.set_project("#SYS").unwrap();
-        let mut m = Machine::new(rt);
-        let size = (1280, 720);
-        assert!(open_file_dialog(&m, true, size).is_err());
-        assert!(matches!(
-            open_file_dialog(&m, false, size),
-            Ok(FileDialog::Load(_))
-        ));
-        m.rt.settings.write_system_projects = true;
-        assert!(matches!(
-            open_file_dialog(&m, true, size),
-            Ok(FileDialog::Save(_))
-        ));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
+    use crate::frontend::frames::tests::running_machine;
 
     #[test]
     fn a_program_never_starts_paused() {
@@ -3235,55 +2613,6 @@ mod tests {
         m.frame();
         close_bar_on_start(&mut menu, &mut was_running, m.is_running());
         assert!(!menu.shown);
-    }
-
-    #[test]
-    fn a_panicking_frame_stops_the_program_and_keeps_its_text() {
-        let mut m = running_machine();
-        let (mut guard, mut toasts) = (FrameGuard::default(), Toasts::default());
-        guard.run(&mut m, &mut toasts, |_| panic!("a bug in frame {}", 12));
-        assert!(!m.is_running());
-        assert!(!guard.stopped);
-        assert!(toasts.visible());
-        let console = console_rows(&m);
-        assert!(
-            console
-                .iter()
-                .any(|r| r.starts_with("Internal Error (a bug in frame 12)")),
-            "{console:?}"
-        );
-        assert_eq!(m.rt.slots[0], "WHILE 1:VSYNC:WEND\n");
-        // The machine keeps working, and a frame without a panic clears the
-        // count.
-        guard.run(&mut m, &mut toasts, Machine::frame);
-        assert_eq!(guard.panics_in_a_row, 0);
-        m.run_slot(0);
-        guard.run(&mut m, &mut toasts, Machine::frame);
-        assert!(m.is_running());
-    }
-
-    #[test]
-    fn frames_stop_when_panics_keep_coming() {
-        let mut m = running_machine();
-        let (mut guard, mut toasts) = (FrameGuard::default(), Toasts::default());
-        for _ in 0..MAX_PANICS_IN_A_ROW {
-            assert!(!guard.stopped);
-            guard.run(&mut m, &mut toasts, |_| panic!("again"));
-        }
-        assert!(guard.stopped);
-        let mut ran = false;
-        guard.run(&mut m, &mut toasts, |_| ran = true);
-        assert!(!ran);
-    }
-
-    #[test]
-    fn no_profile_turns_panics_into_aborts() {
-        let manifest = include_str!("../../../Cargo.toml");
-        assert!(
-            !manifest.contains("panic ="),
-            "catch_unwind needs unwinding"
-        );
-        assert!(!manifest.contains("panic="), "catch_unwind needs unwinding");
     }
 
     #[test]

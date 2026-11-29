@@ -15,9 +15,11 @@ use crate::windows::projects::ProjectManager;
 use crate::windows::settings_window::SettingsWindow;
 use crate::windows::shortcuts::ShortcutsWindow;
 use crate::{
-    Asking, SidePanel, about_lines, copy_selection, frontend::screens::Screens, main_room,
-    open_file_dialog, open_folder, open_index, paste, set_window_scale, shape_free,
-    toggle_fullscreen,
+    Asking, SidePanel, about_lines, frontend::clipboard::copy_selection,
+    frontend::clipboard::paste, frontend::screens::Screens, frontend::window::main_room,
+    frontend::window::set_window_scale, frontend::window::shape_free,
+    frontend::window::toggle_fullscreen, open_folder, open_index,
+    windows::file_dialogs::open_file_dialog,
 };
 
 /// The clipboard, the help and the renderer name, for the actions that

@@ -6,10 +6,13 @@
 use sb_runtime::Framebuffer;
 use sb_runtime::confirm::project_label;
 use sb_runtime::font::Font;
+use sb_runtime::machine::Machine;
 use sb_runtime::storage::{FileKind, Storage};
 use sdl3::keyboard::Keycode;
 use std::time::SystemTime;
 
+use crate::ui::dialog::Dialog;
+use crate::ui::toast::Toasts;
 use crate::ui::{
     BORDER, CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, draw_text, fill, outline, text_width,
     window,
@@ -590,9 +593,68 @@ impl FilePicker {
     }
 }
 
+/// The window of Ctrl+S or Ctrl+L, or the one the settings open to pick a
+/// tool.
+pub enum FileDialog {
+    Save(SaveDialog),
+    Load(FilePicker),
+}
+
+/// Opens the window of Ctrl+S to save the edited slot, or of Ctrl+L to
+/// load into it. In a `#` project, which takes no files, Ctrl+S says so
+/// instead and asks for no name, the same as SmileBASIC 4's editor does.
+pub fn open_file_dialog(
+    machine: &Machine,
+    save: bool,
+    size: (u32, u32),
+) -> Result<FileDialog, Box<Dialog>> {
+    let slot = machine.edited_slot();
+    let storage = &machine.rt.storage;
+    if save && machine.rt.current_project_read_only() {
+        let lines = vec![
+            "Failed to save the file.".to_string(),
+            String::new(),
+            format!("  Project:  {}", storage.project()),
+            String::new(),
+            "Files in system (#) projects are read-only.".to_string(),
+            "File > Settings > Files can allow writing to them.".to_string(),
+        ];
+        return Err(Box::new(Dialog::notice("Save file", lines, size)));
+    }
+    Ok(if save {
+        let name = &machine.rt.slot_names[slot];
+        FileDialog::Save(SaveDialog::new(size, slot, name, storage.project()))
+    } else {
+        FileDialog::Load(FilePicker::new(size, slot, storage))
+    })
+}
+
+/// Saves the edited slot (Ctrl+S) and reports the result.
+pub fn save_edited(machine: &mut Machine, name: &str, toasts: &mut Toasts) {
+    let slot = machine.edited_slot();
+    match machine.save_edited(name) {
+        Ok(()) if machine.is_editing() => {}
+        Ok(()) => toasts.push(format!("Saved PRG{slot} as {name}")),
+        Err(e) => toasts.push(format!("Could not save {name}: {e}")),
+    }
+}
+
+/// Loads a file into the edited slot (Ctrl+L) and reports the result.
+pub fn load_edited(machine: &mut Machine, name: &str, toasts: &mut Toasts) {
+    let slot = machine.edited_slot();
+    match machine.load_edited(name) {
+        Ok(()) => {
+            let name = &machine.rt.slot_names[slot];
+            toasts.push(format!("Loaded {name} into PRG{slot}"))
+        }
+        Err(e) => toasts.push(format!("Could not load {name}: {e}")),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sb_runtime::Runtime;
 
     #[test]
     fn save_types_a_name() {
@@ -766,6 +828,31 @@ mod tests {
         assert_eq!(p.entries.len(), 4);
         p.key(Keycode::Backspace, &storage);
         assert_eq!(p.project, None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Ctrl+S in a `#` project says that it takes no files and asks for no
+    /// name. Ctrl+L there, and Ctrl+S with the setting on, open as usual.
+    #[test]
+    fn ctrl_s_in_a_system_project_is_refused() {
+        let dir = std::env::temp_dir().join(format!("sb-main-system-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut rt = Runtime::for_tests(Font::blank());
+        rt.storage = Storage::new(dir.clone());
+        rt.storage.create_project("#SYS").unwrap();
+        rt.storage.set_project("#SYS").unwrap();
+        let mut m = Machine::new(rt);
+        let size = (1280, 720);
+        assert!(open_file_dialog(&m, true, size).is_err());
+        assert!(matches!(
+            open_file_dialog(&m, false, size),
+            Ok(FileDialog::Load(_))
+        ));
+        m.rt.settings.write_system_projects = true;
+        assert!(matches!(
+            open_file_dialog(&m, true, size),
+            Ok(FileDialog::Save(_))
+        ));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

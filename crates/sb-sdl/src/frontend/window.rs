@@ -4,8 +4,12 @@
 //! shape the main window is kept at. [`crate::frontend::placement`] decides
 //! where things go inside a window.
 
+use sb_runtime::settings::Settings;
 use sdl3::event::Event;
+use sdl3::video::{FullscreenType, Window, WindowPos};
 use std::time::{Duration, Instant};
+
+use crate::render::renderer::EditorWindow;
 
 /// View > Window size: the label of each item, and the multiple of the
 /// profile's display (1280x720 for SmileBASIC 4) that it sets the main
@@ -238,6 +242,132 @@ impl KeepShape {
         self.asked = snap_to_shape(size, display, room);
         self.asked
     }
+}
+
+/// Records in `settings` the state of the windows at quitting, for the
+/// next start. `editor` is the editor window if it is shown.
+pub fn keep_window_state(
+    settings: &mut Settings,
+    main_window: &Window,
+    editor: Option<&EditorWindow>,
+    simple_ui: bool,
+) {
+    // The editor window, if shown when quitting, opens at the same place
+    // next time.
+    let keep = settings.editor_window_keep_place;
+    if let Some(gfx) = editor.filter(|_| keep) {
+        let place = window_place(gfx.canvas.borrow().window());
+        settings.editor_window_place = Some(place);
+    }
+    // The desktop starts fullscreen next time if it is fullscreen now, no
+    // matter what made it so. The window starts at its current size, unless
+    // it is fullscreen or maximized, which keep the size it had before.
+    if !simple_ui {
+        let fullscreen = main_window.fullscreen_state() != FullscreenType::Off;
+        settings.fullscreen = fullscreen;
+        if !fullscreen && !main_window.is_maximized() {
+            let (w, h) = main_window.size();
+            settings.window_size = Some([w, h]);
+        }
+    }
+}
+
+/// Returns a window's position and size, in the form the settings keep.
+pub fn window_place(window: &Window) -> [i32; 4] {
+    let ((x, y), (w, h)) = (window.position(), window.size());
+    [x, y, w as i32, h as i32]
+}
+
+/// Sets the main window to `halves` halves of the profile's `display` in
+/// pixels, the same as View > Window size does: it leaves fullscreen first,
+/// and moves the window back onto the display if the larger window would go
+/// past its edge. The menu bar goes over the screen, so the screen gets the
+/// whole multiple.
+pub fn set_window_scale(
+    main: &mut Window,
+    settings: &mut Settings,
+    display: (u32, u32),
+    halves: u32,
+) {
+    if main.fullscreen_state() != FullscreenType::Off {
+        let _ = main.set_fullscreen(false);
+        settings.fullscreen = false;
+    }
+    if main.is_maximized() {
+        main.restore();
+    }
+    let (w, h) = coordinates(scaled(display, halves), main.pixel_density());
+    let _ = main.set_size(w, h);
+    let (x, y) = main.position();
+    let room = main.get_display().and_then(|d| d.get_usable_bounds());
+    if let Ok(room) = room
+        && (x + w as i32 > room.x() + room.width() as i32
+            || y + h as i32 > room.y() + room.height() as i32)
+    {
+        main.set_position(WindowPos::Centered, WindowPos::Centered);
+    }
+}
+
+/// Whether the main window's shape is left unchanged: fullscreen or
+/// maximized, where the system or the display decides its size.
+pub fn shape_free(main: &Window) -> bool {
+    main.fullscreen_state() != FullscreenType::Off || main.is_maximized()
+}
+
+/// The space the main window has on its display, in window coordinates:
+/// the usable area minus the window's borders, where the system reports
+/// them.
+pub fn main_room(main: &Window) -> Option<(u32, u32)> {
+    let usable = main
+        .get_display()
+        .and_then(|d| d.get_usable_bounds())
+        .ok()?;
+    let (top, left, bottom, right) = main.border_size().unwrap_or_default();
+    let less = |v: u32, a: u16, b: u16| v.saturating_sub(u32::from(a) + u32::from(b));
+    Some((
+        less(usable.width(), left, right),
+        less(usable.height(), top, bottom),
+    ))
+}
+
+/// Keeps the main window at the shape of `display`, 16:9, while `on`:
+/// asks the system for that shape, and where the system ignores it, sets
+/// the nearest size of that shape once a resize has settled (see
+/// [`KeepShape`]). `asked` is whether the shape is asked for now.
+///
+/// A fullscreen or maximized window is left unchanged, and so is the shape
+/// it asks for: SDL sets the window's size again when the requested shape
+/// changes, which would take it out of fullscreen on some systems.
+pub fn keep_main_shape(
+    main: &mut Window,
+    keep: &mut KeepShape,
+    asked: &mut bool,
+    on: bool,
+    display: (u32, u32),
+) {
+    let free = shape_free(main);
+    if !free && *asked != on {
+        *asked = on;
+        let ratio = match on {
+            true => display.0 as f32 / display.1.max(1) as f32,
+            false => 0.0,
+        };
+        // SAFETY: the window is alive; SDL takes 0 to clear the ratio.
+        unsafe { sdl3::sys::video::SDL_SetWindowAspectRatio(main.raw(), ratio, ratio) };
+    }
+    let room = main_room(main);
+    if let Some((w, h)) = keep.tick(Instant::now(), main.size(), !on || free, display, room) {
+        let _ = main.set_size(w, h);
+    }
+}
+
+/// Turns fullscreen on or off for the main window, for View > Fullscreen
+/// and Ctrl+Shift+F11, and keeps the choice. This is desktop fullscreen:
+/// the display mode is unchanged.
+pub fn toggle_fullscreen(main: &mut Window, settings: &mut Settings) {
+    let on = main.fullscreen_state() == FullscreenType::Off;
+    let _ = main.set_fullscreen(on);
+    settings.fullscreen = on;
 }
 
 #[cfg(test)]

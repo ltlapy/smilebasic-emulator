@@ -7,6 +7,7 @@ use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
 use sb_runtime::palette::{PRESETS, Palette, Part, format_color, parse_color};
 use sdl3::keyboard::Keycode;
+use std::path::Path;
 
 use crate::ui::{
     BORDER, CHAR, HIGHLIGHT, LINE, PAD, Rect, TEXT, button, draw_text, fill, outline, text_width,
@@ -265,6 +266,30 @@ impl ColorWindow {
                 true,
             );
         }
+    }
+}
+
+/// Reads editor colors from a file; returns what to tell the user.
+pub fn load_colors(palette: &mut Palette, path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match std::fs::read_to_string(path)
+        .map_err(|e| e.to_string())
+        .and_then(|text| Palette::from_text(&text))
+    {
+        Ok(read) => {
+            *palette = read;
+            format!("Loaded editor colors from {name}")
+        }
+        Err(e) => format!("Could not load {name}: {e}"),
+    }
+}
+
+/// Writes the editor colors to a file; returns what to tell the user.
+pub fn save_colors(palette: &Palette, path: &Path) -> String {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    match std::fs::write(path, palette.to_text()) {
+        Ok(()) => format!("Saved editor colors to {name}"),
+        Err(e) => format!("Could not save {name}: {e}"),
     }
 }
 

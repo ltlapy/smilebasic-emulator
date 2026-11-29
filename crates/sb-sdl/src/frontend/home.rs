@@ -11,7 +11,7 @@ use sdl3::keyboard::{Keycode, Mod};
 
 use crate::frontend::events;
 use crate::frontend::screens::Screens;
-use crate::function_key;
+use crate::input::keys::function_key;
 use crate::ui::toast::Toasts;
 use crate::windows::projects::{Memory, ProjectManager};
 use crate::windows::simple_ui::{self, GameList};

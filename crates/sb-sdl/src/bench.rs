@@ -120,7 +120,7 @@ use sdl3::video::Window;
 use crate::frontend::standby::Kept;
 use crate::input::inputs::Inputs;
 use crate::render::renderer::{EditorWindow, push_render_event};
-use crate::{frontend::window, input::controls, render::gpu, set_window_scale};
+use crate::{frontend::window, frontend::window::set_window_scale, input::controls, render::gpu};
 
 /// Bytes given to textures since the iteration began.
 static UPLOADED: AtomicU64 = AtomicU64::new(0);

@@ -3,5 +3,6 @@
 
 pub mod controls;
 pub mod inputs;
+pub mod keys;
 pub mod pad_repeat;
 pub mod stick_mouse;

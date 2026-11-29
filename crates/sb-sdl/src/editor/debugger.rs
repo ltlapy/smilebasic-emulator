@@ -13,7 +13,7 @@ use crate::ui::dialog::Dialog;
 use crate::ui::menu::Action;
 use crate::ui::popup::Popup;
 use crate::ui::toast::Toasts;
-use crate::{Asking, copy_selection, paste};
+use crate::{Asking, frontend::clipboard::copy_selection, frontend::clipboard::paste};
 
 /// The debugger's part of the window.
 #[derive(Default)]

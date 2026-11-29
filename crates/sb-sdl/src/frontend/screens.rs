@@ -10,7 +10,7 @@ use crate::windows::projects::ProjectManager;
 use crate::windows::settings_window::SettingsWindow;
 use crate::windows::shortcuts::ShortcutsWindow;
 use crate::windows::simple_ui::{GameList, PauseMenu, Welcome};
-use crate::{Asking, FileDialog};
+use crate::{Asking, windows::file_dialogs::FileDialog};
 
 /// Each of the emulator's own screens, declared in the order in which the
 /// open ones get an event: the first open one takes it, and nothing below

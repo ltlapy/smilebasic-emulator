@@ -35,9 +35,10 @@ use crate::windows::program_dialog::{KeyResult, ProgramView};
 use crate::windows::projects::{Memory, Outcome, Transfer};
 use crate::windows::simple_ui::{self, GameList, MenuSettings, PauseMenu, Welcome, Welcomed};
 use crate::{
-    Asking, FileDialog, Side, SidePanel, choose_extra_font, choose_sound_font, editor::help,
-    editor::index, frontend::screens::Screens, load_edited, save_edited, side_outcome,
-    toggle_fullscreen, use_instruments, windows::colors, windows::file_dialogs,
+    Asking, Side, SidePanel, choose_extra_font, choose_sound_font, editor::help, editor::index,
+    frontend::screens::Screens, frontend::window::toggle_fullscreen, side_outcome, use_instruments,
+    windows::colors, windows::file_dialogs, windows::file_dialogs::FileDialog,
+    windows::file_dialogs::load_edited, windows::file_dialogs::save_edited,
     windows::settings_window, windows::shortcuts,
 };
 
