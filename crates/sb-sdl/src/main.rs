@@ -506,13 +506,6 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         builder.fullscreen();
     }
     let window = builder.build()?;
-    if cfg!(target_os = "emscripten") {
-        // In a browser the window is the page: it fills it and follows the
-        // browser window's size, where a canvas of a fixed size would be
-        // cut off or leave the page to scroll.
-        // SAFETY: the window was just built and is alive.
-        unsafe { sdl3::sys::video::SDL_SetWindowFillDocument(window.raw(), true) };
-    }
 
     video.text_input().start(&window);
     let clipboard = video.clipboard();
@@ -2100,11 +2093,15 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         if !simple_ui {
             let main = canvas.window_mut();
             let on = machine.rt.settings.keep_16_9;
+            // A page's style sheet sizes the canvas. A size asked for
+            // there changes the canvas's pixels and not its place, which
+            // stretches the picture.
+            let page_sized = cfg!(target_os = "emscripten");
             keep_main_shape(
                 main,
                 &mut keep_shape,
                 &mut shape_asked,
-                on && !kms,
+                on && !kms && !page_sized,
                 profile_display,
             );
         }
