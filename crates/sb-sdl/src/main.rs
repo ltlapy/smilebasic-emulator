@@ -523,7 +523,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                     || menu.is_open()
                     || machine.editor_has_keys() && machine.program_dialog().is_none(),
                 program_dialog: machine.program_dialog().is_some(),
-                cursor: machine.rt.mouse_cursor(),
+                cursor: machine.rt.mouse_cursor() || machine.rt.settings.always_show_mouse_cursor,
                 editor_window: machine.is_detached() && machine.is_editing() && editor_focused,
             }
             .role()
@@ -1420,14 +1420,13 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         }
         // A pointer the program moved with MOUSE stays there until the real
         // pointer moves, and the real pointer moves there too, unless
-        // Settings keep the computer's pointer where it is. Then the
-        // program sees the move only until the next frame, which reads the
-        // real pointer.
+        // Settings ignore the moves. Then the program sees the move only
+        // until the next frame, which reads the real pointer.
         let (sent, now) = (&mut inputs.controls.mouse, machine.rt.input.live.mouse);
         let fed = !modal
             && !paused
             && !machine.editor_has_keys()
-            && !machine.rt.settings.keep_mouse_cursor;
+            && !machine.rt.settings.ignore_mouse_moves;
         if fed && (sent.x, sent.y, sent.display) != (now.x, now.y, now.display) {
             let (x, y) = if (sent.x, sent.y) != (now.x, now.y) {
                 main_map.screen_to_window(now.x, now.y)
@@ -1738,7 +1737,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 || menu.visible()
                 || stick == stick_mouse::StickRole::Screens
                 || apart && pointer_in_editor
-                || machine.rt.settings.keep_mouse_cursor
+                || machine.rt.settings.always_show_mouse_cursor
                 || machine.rt.mouse_cursor()
                 || inputs.controls.stick_mouse.select_points());
         let system_cursor = show_cursor && !overlays.cursor.on();
@@ -2158,6 +2157,10 @@ enum Asking {
     Condition(usize, u32),
     /// The game list's Run with unsaved slots: the project and the file.
     Run(String, String),
+    /// File > New: which slot's program to erase, or all of them.
+    New,
+    /// File > New over unsaved changes: the slot, or all of them.
+    Erase(Option<usize>),
 }
 
 /// A kind of file to ask for: its name and patterns in the system's file

@@ -42,7 +42,7 @@ use crate::settings::Settings;
 use crate::sound::Sound;
 use crate::speed::Meter;
 use crate::storage::Storage;
-use crate::storage::confirm::{Ask, Confirm, unsaved_lines};
+use crate::storage::confirm::{Ask, Confirm, erase_confirm};
 use command::no_form_error;
 use command::{COMMANDS, Command};
 
@@ -1636,32 +1636,13 @@ impl Runtime {
                 // Without unsaved edits, NEW clears immediately (checked on
                 // hardware).
                 if !unsaved.is_empty() {
-                    let summary = match args.first() {
-                        None => "Erase the programs in all slots.".to_string(),
-                        Some(_) => format!("Erase the program in slot {}.", slots.start),
-                    };
-                    let ask = self.ask(|_| {
-                        let mut lines = vec![summary, String::new()];
-                        lines.extend(unsaved_lines(&unsaved));
-                        Confirm {
-                            title: "Erase programs".to_string(),
-                            lines,
-                            accept: "Erase",
-                            accept_first: false,
-                        }
-                    });
+                    let slot = args.first().map(|_| slots.start);
+                    let ask = self.ask(|_| erase_confirm(slot, &unsaved));
                     if !matches!(ask, Ask::Go) {
                         return Ok(());
                     }
                 }
-                for slot in slots {
-                    self.drop_prg_edit(slot);
-                    self.slots[slot].clear();
-                    self.slot_changes[slot] += 1;
-                    self.replaced_lines(slot, None);
-                    self.slot_names[slot].clear();
-                    self.slot_modified[slot] = false;
-                }
+                self.new_slots(slots);
                 Ok(())
             }
             // CONT: DIRECT mode only, with the same Syntax error as CLEAR in a

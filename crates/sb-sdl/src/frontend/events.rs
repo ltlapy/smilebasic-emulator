@@ -48,6 +48,7 @@ use crate::{
     windows::file_dialogs::load_edited, windows::file_dialogs::save_edited,
     windows::settings_window, windows::shortcuts,
 };
+use sb_runtime::storage::confirm::erase_confirm;
 
 /// The loop's next step once a screen has taken an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -95,7 +96,7 @@ pub fn dialog(
         machine,
         toasts,
         quit,
-        ..
+        size,
     } = cx;
     let Some((open, asking)) = &mut screens.dialog else {
         return Taken::Next;
@@ -152,7 +153,28 @@ pub fn dialog(
                 Err(e) => toasts.push(format!("Condition: {e}")),
             }
         }
+        // The first choice is All, then the slots. Unsaved changes ask
+        // first, with NEW's own question.
+        (Some(Answer::Choice(i)), Asking::New) => {
+            let slot = i.checked_sub(1);
+            let unsaved = machine.unsaved_slots();
+            let unsaved: Vec<usize> = (unsaved.into_iter())
+                .filter(|&s| slot.is_none_or(|slot| slot == s))
+                .collect();
+            screens.dialog = None;
+            if unsaved.is_empty() {
+                machine.new_slots(slot);
+            } else {
+                let open = Dialog::ask(&erase_confirm(slot, &unsaved), size);
+                screens.dialog = Some((open, Asking::Erase(slot)));
+            }
+        }
+        (Some(Answer::Accept), Asking::Erase(slot)) => {
+            machine.new_slots(slot);
+            screens.dialog = None;
+        }
         (Some(_), Asking::Notice) | (Some(Answer::Cancel), _) => screens.dialog = None,
+        (Some(Answer::Accept), Asking::New) | (Some(Answer::Choice(_)), _) => {}
         (None, _) => {}
     }
     Taken::Next

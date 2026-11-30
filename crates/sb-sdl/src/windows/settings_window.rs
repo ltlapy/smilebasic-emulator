@@ -233,12 +233,19 @@ const PAGES: &[Page] = &[
                 |s| s.swap_ab_xy ^= true,
             ),
             check(
-                "Ignore mouse cursor commands",
+                "Always show the mouse cursor",
                 "The cursor stays visible even while a program hides it with SYSPARAM \
-                 \"MOUSECURSOR\",0, and stays where it is when a program moves it \
-                 with MOUSE X,Y. Off by default.",
-                |s| s.keep_mouse_cursor,
-                |s| s.keep_mouse_cursor ^= true,
+                 \"MOUSECURSOR\",0. The right stick then moves it in any program. \
+                 Also in the Run menu. Off by default.",
+                |s| s.always_show_mouse_cursor,
+                |s| s.always_show_mouse_cursor ^= true,
+            ),
+            check(
+                "Ignore mouse moves by programs",
+                "The cursor stays where it is when a program moves it with MOUSE X,Y. \
+                 The program sees the move until the next frame. Off by default.",
+                |s| s.ignore_mouse_moves,
+                |s| s.ignore_mouse_moves ^= true,
             ),
             check(
                 "Right stick moves the mouse",

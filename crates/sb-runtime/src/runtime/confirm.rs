@@ -37,6 +37,19 @@ impl Runtime {
         std::mem::take(&mut self.notices)
     }
 
+    /// Empties the programs in `slots` and forgets their file names, the
+    /// same as NEW does once nothing is left to ask.
+    pub fn new_slots(&mut self, slots: std::ops::Range<usize>) {
+        for slot in slots {
+            self.drop_prg_edit(slot);
+            self.slots[slot].clear();
+            self.slot_changes[slot] += 1;
+            self.replaced_lines(slot, None);
+            self.slot_names[slot].clear();
+            self.slot_modified[slot] = false;
+        }
+    }
+
     /// Those of `slots` that have unsaved edits.
     pub(crate) fn unsaved_among(&self, slots: impl IntoIterator<Item = usize>) -> Vec<usize> {
         slots

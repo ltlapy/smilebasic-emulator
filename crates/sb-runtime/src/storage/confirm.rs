@@ -69,6 +69,23 @@ pub fn unsaved_lines(slots: &[usize]) -> Vec<String> {
     vec![first, "which will be lost.".to_string()]
 }
 
+/// NEW's question before it erases `slot`, or every slot, where `unsaved`
+/// of them have unsaved changes.
+pub fn erase_confirm(slot: Option<usize>, unsaved: &[usize]) -> Confirm {
+    let summary = match slot {
+        None => "Erase the programs in all slots.".to_string(),
+        Some(slot) => format!("Erase the program in slot {slot}."),
+    };
+    let mut lines = vec![summary, String::new()];
+    lines.extend(unsaved_lines(unsaved));
+    Confirm {
+        title: "Erase programs".to_string(),
+        lines,
+        accept: "Erase",
+        accept_first: false,
+    }
+}
+
 /// Says that `files`, which existed before the emulator started, will change.
 pub fn original_lines(files: &[String]) -> Vec<String> {
     let first = match files {

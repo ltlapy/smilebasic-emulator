@@ -7,9 +7,9 @@ use std::process::{Command, Output};
 
 /// Puts the pointer over File > Quit, with the mouse cursor hidden, and
 /// waits. The 400x240 pixels of the screen cover 1200x720 pixels of the
-/// display from x = 40, and the row of Quit on the display goes from 162
-/// to 186.
-const PROGRAM: &str = "MOUSE 7,58\nWHILE 1:VSYNC:WEND\n";
+/// display from x = 40, and the row of Quit on the display goes from 186
+/// to 210.
+const PROGRAM: &str = "MOUSE 7,66\nWHILE 1:VSYNC:WEND\n";
 
 /// Leaves the pointer in the middle of the screen and ends.
 const MIDDLE: &str = "MOUSE 200,120\nEND\n";

@@ -66,6 +66,13 @@ pub fn menu_action(
                 Err(refused) => screens.dialog = Some((*refused, Asking::Notice)),
             }
         }
+        Action::New => {
+            let lines = vec!["Erase the program in a slot, or in all of them.".to_string()];
+            let choices = ["All", "0", "1", "2", "3", "4", "5"];
+            let open = Dialog::choose("New", lines, &choices, size);
+            screens.dialog = Some((open, Asking::New));
+        }
+        Action::Tidy => machine.tidy(),
         Action::Undo => machine.edit().undo(),
         Action::Redo => machine.edit().redo(),
         action @ (Action::Cut | Action::Copy) => {

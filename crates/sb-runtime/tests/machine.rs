@@ -162,6 +162,24 @@ fn slots_run_and_new() {
 }
 
 #[test]
+fn the_menus_new_erases_a_slot_or_all_with_the_editor_open() {
+    let mut m = machine();
+    for slot in 0..3 {
+        m.set_slot(slot, format!("?{slot}"));
+    }
+    m.new_slots(Some(1));
+    assert_eq!([m.slot(0), m.slot(1), m.slot(2)], ["?0", "", "?2"]);
+    // The editor shows the emptied slot, and its unsaved text is dropped.
+    m.toggle_editor();
+    m.paste("?9\n");
+    assert_eq!(m.unsaved_slots(), [0]);
+    m.new_slots(None);
+    assert!(m.is_editing() && m.unsaved_slots().is_empty());
+    assert_eq!(m.editor().text(), "");
+    assert_eq!([m.slot(0), m.slot(2)], ["", ""]);
+}
+
+#[test]
 fn perfend_times_add_up_until_run() {
     let mut m = machine();
     m.set_slot(

@@ -58,6 +58,11 @@ pub enum Action {
     /// Show the editor in a separate window.
     ToggleEditorWindow,
     ToggleTidyOnEnd,
+    /// Leave the screens as after ACLS and stop the sound, now.
+    Tidy,
+    /// Ask which slot's program to erase, the same as NEW does.
+    New,
+    ToggleShowCursor,
     EditSlot(usize),
     GoToLine,
     Find,
@@ -153,6 +158,7 @@ impl Action {
             Action::ToggleNumberTiles => check(settings.editor_number_tiles),
             Action::ToggleMap => check(settings.editor_map),
             Action::ToggleKeyboardButtons => check(settings.keyboard_buttons),
+            Action::ToggleShowCursor => check(settings.always_show_mouse_cursor),
             Action::ToggleDebugOpenEditor => check(settings.debug_open_editor),
             Action::DebugTextSize(n) if settings.debug_text_size == n => "(*)",
             Action::DebugTextSize(_) => "( )",
@@ -177,6 +183,7 @@ impl Action {
             Action::ToggleNumberTiles => &mut settings.editor_number_tiles,
             Action::ToggleMap => &mut settings.editor_map,
             Action::ToggleKeyboardButtons => &mut settings.keyboard_buttons,
+            Action::ToggleShowCursor => &mut settings.always_show_mouse_cursor,
             Action::ToggleDebugOpenEditor => &mut settings.debug_open_editor,
             Action::ScreenFilter(f) => {
                 settings.screen_filter = f;
@@ -233,9 +240,14 @@ impl Action {
             | Action::Find
             | Action::Replace
             | Action::Index => !context.running || context.detached,
-            Action::Projects | Action::SaveSlot | Action::LoadSlot | Action::Run => {
-                !context.running
-            }
+            // Clearing the screens of a running program, or its slots,
+            // would leave it out of step with what it drew and runs.
+            Action::Projects
+            | Action::SaveSlot
+            | Action::LoadSlot
+            | Action::Run
+            | Action::New
+            | Action::Tidy => !context.running,
             Action::WindowSize(i) => context.window_fits >> i & 1 != 0,
             Action::EditorSize(size) => {
                 let i = SIZES.iter().position(|&s| s == size).unwrap_or(0);
@@ -322,6 +334,7 @@ const MENUS: &[Menu] = &[
     Menu {
         title: "File",
         items: &[
+            item("New...", Action::New),
             keyed("Projects...", "F12", Action::Projects),
             keyed("Save slot...", "Ctrl+S", Action::SaveSlot),
             keyed("Load into slot...", "Ctrl+L", Action::LoadSlot),
@@ -428,6 +441,7 @@ const MENUS: &[Menu] = &[
             keyed("Run PRG0", "F5", Action::Run),
             keyed("Stop", "Pause", Action::Stop),
             keyed("Pause/Resume", "F8", Action::Pause),
+            item("Clear screen and stop sound", Action::Tidy),
             item(
                 "Clear screen and sound when a program ends",
                 Action::ToggleTidyOnEnd,
@@ -440,6 +454,7 @@ const MENUS: &[Menu] = &[
                 "Use the keyboard as a controller",
                 Action::ToggleKeyboardButtons,
             ),
+            item("Always show the mouse cursor", Action::ToggleShowCursor),
         ],
     },
     Menu {
@@ -1123,6 +1138,17 @@ mod tests {
         assert!(Action::ToggleEditor.enabled(apart));
         assert!(Action::EditSlot(1).enabled(apart));
         assert!(!Action::Projects.enabled(apart));
+    }
+
+    #[test]
+    fn a_running_program_keeps_its_slots_and_screens() {
+        for action in [Action::New, Action::Tidy] {
+            assert!(action.enabled(IDLE) && !action.enabled(RUNNING));
+        }
+        let mut settings = Settings::default();
+        Action::ToggleShowCursor.toggle(&mut settings);
+        assert!(settings.always_show_mouse_cursor && !settings.ignore_mouse_moves);
+        assert_eq!(Action::ToggleShowCursor.mark(&settings, IDLE), "[x]");
     }
 
     #[test]

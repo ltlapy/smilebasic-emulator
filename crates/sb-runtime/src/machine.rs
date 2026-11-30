@@ -887,6 +887,20 @@ impl Machine {
         outcome
     }
 
+    /// Empties the program in `slot`, or in every slot, dropping the
+    /// editor's changes to it: NEW for the menu bar, which asks first.
+    pub fn new_slots(&mut self, slot: Option<usize>) {
+        let (edited, editing) = (self.rt.edit_slot, self.editing);
+        if editing {
+            self.close_editor();
+        }
+        self.rt
+            .new_slots(slot.map_or(0..SLOTS, |slot| slot..slot + 1));
+        if editing {
+            self.open_editor(edited, None);
+        }
+    }
+
     /// Slots with edits that were not saved, including the ones open in
     /// the editor.
     pub fn unsaved_slots(&self) -> Vec<usize> {

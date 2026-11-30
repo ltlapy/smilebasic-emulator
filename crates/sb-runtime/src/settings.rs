@@ -222,9 +222,12 @@ pub struct Settings {
     /// The font of the emulator's menus and windows.
     pub ui_font: UiFont,
     /// The mouse cursor stays shown when a program hides it with
-    /// SYSPARAM "MOUSECURSOR", and stays where it is when a program moves
-    /// it with MOUSE X,Y. (The key keeps its old name.)
-    pub keep_mouse_cursor: bool,
+    /// SYSPARAM "MOUSECURSOR",0. The right stick then moves the pointer in
+    /// any program, as it does in one that shows the cursor.
+    pub always_show_mouse_cursor: bool,
+    /// The computer's pointer stays where it is when a program moves it
+    /// with MOUSE X,Y.
+    pub ignore_mouse_moves: bool,
     /// The right stick moves the mouse pointer and R3 is its left button,
     /// like SmileBASIC 4's option for the R Stick, while no program runs
     /// or the program shows the cursor; and with Select held regardless of
@@ -332,7 +335,8 @@ impl Default for Settings {
             language: Language::English,
             localized_errors: false,
             ui_font: UiFont::Large,
-            keep_mouse_cursor: false,
+            always_show_mouse_cursor: false,
+            ignore_mouse_moves: false,
             right_stick_mouse: true,
             helpinfo_cursor: false,
             help_text_size: 2,
@@ -401,7 +405,8 @@ impl Settings {
             language: Language::English,
             localized_errors: false,
             ui_font: UiFont::Large,
-            keep_mouse_cursor: false,
+            always_show_mouse_cursor: false,
+            ignore_mouse_moves: false,
             right_stick_mouse: true,
             helpinfo_cursor: false,
             help_text_size: 2,
@@ -585,7 +590,8 @@ impl Settings {
                 "keyboard_buttons" => &mut s.keyboard_buttons,
                 "swap_ab_xy" => &mut s.swap_ab_xy,
                 "smilebasic_instruments" => &mut s.smilebasic_instruments,
-                "keep_mouse_cursor" => &mut s.keep_mouse_cursor,
+                "always_show_mouse_cursor" => &mut s.always_show_mouse_cursor,
+                "ignore_mouse_moves" => &mut s.ignore_mouse_moves,
                 "right_stick_mouse" => &mut s.right_stick_mouse,
                 "skip_frames" => &mut s.skip_frames,
                 "slow_hint" => &mut s.slow_hint,
@@ -604,6 +610,14 @@ impl Settings {
                 "fullscreen" => &mut s.fullscreen,
                 "keep_16_9" => &mut s.keep_16_9,
                 "vsync" => &mut s.vsync,
+                // One setting until 0.1.1, which kept the cursor both shown
+                // and in place.
+                "keep_mouse_cursor" => {
+                    if let Some(on) = parse_bool(value) {
+                        (s.always_show_mouse_cursor, s.ignore_mouse_moves) = (on, on);
+                    }
+                    continue;
+                }
                 "complete_after" => {
                     if let Some(n) = value.parse().ok().filter(|n| COMPLETE_AFTER.contains(n)) {
                         s.complete_after = n;
@@ -777,7 +791,8 @@ impl Settings {
              language={}\n\
              localized_errors={}\n\
              ui_font={}\n\
-             keep_mouse_cursor={}\n\
+             always_show_mouse_cursor={}\n\
+             ignore_mouse_moves={}\n\
              right_stick_mouse={}\n\
              helpinfo_cursor={}\n\
              help_text_size={}\n\
@@ -833,7 +848,8 @@ impl Settings {
             choice_name(&LANGUAGE, &self.language),
             self.localized_errors,
             choice_name(&UI_FONT, &self.ui_font),
-            self.keep_mouse_cursor,
+            self.always_show_mouse_cursor,
+            self.ignore_mouse_moves,
             self.right_stick_mouse,
             self.helpinfo_cursor,
             self.help_text_size,
@@ -906,7 +922,8 @@ mod tests {
             language: Language::Japanese,
             localized_errors: true,
             ui_font: UiFont::Smooth,
-            keep_mouse_cursor: true,
+            always_show_mouse_cursor: true,
+            ignore_mouse_moves: true,
             right_stick_mouse: false,
             helpinfo_cursor: true,
             write_system_projects: true,
@@ -928,6 +945,17 @@ mod tests {
             Settings::from_text(&Settings::default().to_text()),
             Settings::default()
         );
+    }
+
+    #[test]
+    fn the_old_mouse_setting_reads_as_both_new_ones() {
+        let old = Settings::from_text("keep_mouse_cursor=true\n");
+        assert!(old.always_show_mouse_cursor && old.ignore_mouse_moves);
+        let text = old.to_text();
+        assert!(!text.contains("keep_mouse_cursor"));
+        assert!(text.contains("always_show_mouse_cursor=true\nignore_mouse_moves=true\n"));
+        let one = Settings::from_text("always_show_mouse_cursor=true\n");
+        assert!(one.always_show_mouse_cursor && !one.ignore_mouse_moves);
     }
 
     #[test]

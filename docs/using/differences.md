@@ -224,9 +224,10 @@ known, except for the macro hang below.
 - Mouse cursor: a program that hides the mouse cursor
   (`SYSPARAM "MOUSECURSOR",0`, the state programs start in) hides the
   computer's cursor over the window, until the menu bar shows. `MOUSE X,Y`
-  moves the computer's pointer too. File > Settings > Input > "Ignore mouse
-  cursor commands" keeps the cursor shown and in place; the program then sees
-  the move until the next frame. The Simple UI follows the same rules while a
+  moves the computer's pointer too. File > Settings > Input has a setting for
+  each: "Always show the mouse cursor", also in the Run menu, keeps the cursor
+  shown, and "Ignore mouse moves by programs" keeps it in place; the program
+  then sees the move until the next frame. The Simple UI follows the same rules while a
   program runs, but shows no cursor on its own screens, such as the game list
   and the pause menu, or while a program's `DIALOG` is open.
 - Drawn cursor: where the system shows no cursor, that is under KMSDRM, for

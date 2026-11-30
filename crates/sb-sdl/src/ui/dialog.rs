@@ -18,6 +18,8 @@ use crate::ui::{
 pub enum Answer {
     Accept,
     Cancel,
+    /// One of the choices of [`Dialog::choose`], by its index.
+    Choice(usize),
 }
 
 const ANSWERS: [Answer; 2] = [Answer::Accept, Answer::Cancel];
@@ -219,14 +221,6 @@ fn row(labels: &[String]) -> Buttons<'_, String> {
     }
 }
 
-/// The answer of a dialog to a press of its buttons.
-fn answer(press: Option<Press>) -> Option<Answer> {
-    press.map(|press| match press {
-        Press::Chose(i) => ANSWERS[i],
-        Press::Cancel => Answer::Cancel,
-    })
-}
-
 pub struct Dialog {
     title: String,
     given_lines: Vec<String>,
@@ -243,6 +237,8 @@ pub struct Dialog {
     field: Option<String>,
     /// The button under the mouse, which a click chooses.
     hover: Option<usize>,
+    /// The buttons are choices and then Cancel ([`Dialog::choose`]).
+    choices: bool,
 }
 
 const FIELD_WIDTH_CHARS: usize = 40;
@@ -271,6 +267,7 @@ impl Dialog {
             focus: 1,
             field: None,
             hover: None,
+            choices: false,
         }
     }
 
@@ -313,7 +310,37 @@ impl Dialog {
             focus: 0,
             field: None,
             hover: None,
+            choices: false,
         }
+    }
+
+    /// Asks to choose one of `choices`, each a button, with Cancel after
+    /// them, which has the focus at first.
+    pub fn choose(title: &str, lines: Vec<String>, choices: &[&str], size: (u32, u32)) -> Dialog {
+        let labels = choices.iter().chain(&["Cancel"]).map(|l| l.to_string());
+        Dialog {
+            labels: labels.collect(),
+            focus: choices.len(),
+            choices: true,
+            ..Dialog::notice(title, lines, size)
+        }
+    }
+
+    /// The answer that button `i` gives.
+    fn answer_of(&self, i: usize) -> Answer {
+        match self.choices {
+            true if i + 1 < self.labels.len() => Answer::Choice(i),
+            true => Answer::Cancel,
+            false => ANSWERS[i],
+        }
+    }
+
+    /// The answer of a press of the buttons.
+    fn answer(&self, press: Option<Press>) -> Option<Answer> {
+        press.map(|press| match press {
+            Press::Chose(i) => self.answer_of(i),
+            Press::Cancel => Answer::Cancel,
+        })
     }
 
     /// Asks a command's question, starting on the button the command picks.
@@ -354,7 +381,9 @@ impl Dialog {
             .max()
             .unwrap_or(0);
         // No wider than the display: a long title is cut, and so is a field.
-        let w = (text.max(2 * row(&self.labels).widest() + PAD) + 4 * PAD).min(self.size.0);
+        let n = self.labels.len().max(2) as u32;
+        let buttons = n * row(&self.labels).widest() + (n - 1) * PAD;
+        let w = (text.max(buttons) + 4 * PAD).min(self.size.0);
         let h = self.body_lines() * LINE + CHROME_HEIGHT;
         centered(self.size, w, h)
     }
@@ -371,7 +400,8 @@ impl Dialog {
     }
 
     pub fn click(&mut self, at: (i32, i32)) -> Option<Answer> {
-        row(&self.labels).at(self.frame(), at).map(|i| ANSWERS[i])
+        let at = row(&self.labels).at(self.frame(), at);
+        at.map(|i| self.answer_of(i))
     }
 
     /// Left and Right move between the buttons and stop at the ends, Tab
@@ -390,7 +420,8 @@ impl Dialog {
                 _ => {}
             }
         }
-        answer(row(&self.labels).key(&mut self.focus, key))
+        let press = row(&self.labels).key(&mut self.focus, key);
+        self.answer(press)
     }
 
     /// A controller: left and right on the pad, or the left stick, which
@@ -402,7 +433,8 @@ impl Dialog {
         if button == Button::East && self.field.is_some() {
             return Some(Answer::Accept);
         }
-        answer(row(&self.labels).pad(&mut self.focus, button))
+        let press = row(&self.labels).pad(&mut self.focus, button);
+        self.answer(press)
     }
 
     pub fn draw(&self, fb: &mut Framebuffer, font: &Font) {
@@ -506,6 +538,22 @@ mod tests {
         assert_eq!(d.key(Keycode::Left), None);
         assert_eq!(d.key(Keycode::Return), Some(Answer::Accept));
         assert_eq!(d.key(Keycode::Escape), Some(Answer::Cancel));
+    }
+
+    #[test]
+    fn a_choice_answers_with_its_index_and_cancel_is_last() {
+        let choices = ["All", "0", "1"];
+        let mut d = Dialog::choose("New", vec!["Which?".to_string()], &choices, (1280, 720));
+        assert_eq!(d.key(Keycode::Return), Some(Answer::Cancel), "Cancel first");
+        assert_eq!(d.key(Keycode::Left), None);
+        assert_eq!(d.key(Keycode::Return), Some(Answer::Choice(2)));
+        assert_eq!(d.pad(Button::South), Some(Answer::Cancel));
+        let all = d.button(0).center();
+        assert_eq!(d.click(all), Some(Answer::Choice(0)));
+        assert_eq!(d.click(d.button(3).center()), Some(Answer::Cancel));
+        // Every button is inside the window.
+        let f = d.frame();
+        assert!(d.button(0).x >= f.x + 2 * PAD && d.button(3).x + d.button(3).w <= f.x + f.w);
     }
 
     #[test]
