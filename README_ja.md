@@ -38,6 +38,10 @@ smilebasic-import <本体の ROMFS フォルダー> <本体の EXEFS フォル�
 
 ## 実行方法
 
+Windows、macOS、Linux 用のビルドは[リリースページ](https://github.com/ltlapy/smilebasic-emulator/releases)にあります。
+インストールせずにブラウザでも実行できます: <https://ltlapy.github.io/smilebasic-emulator/>
+([詳細](docs/building/building-web.md))
+
 ```sh
 # DIRECT モードで起動
 smilebasic

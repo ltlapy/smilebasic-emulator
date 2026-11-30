@@ -26,6 +26,8 @@ BUILT = ("smilebasic.js", "smilebasic.wasm")
 # The browser build leaves the SoundFont out of the program; the page fetches it.
 SOUNDS = REPO / "crates" / "sb-sdl" / "sounds"
 SOUND_FILES = ("GeneralUser-GS.sf2", "GeneralUser-GS-LICENSE.txt")
+# The licenses of what the build links go with every copy that is given out.
+NOTICES = "THIRD-PARTY-NOTICES.txt"
 
 LINK_ARGS = (
     # What the emulator holds once DIRECT mode shows (92 MiB), so that it starts without
@@ -94,6 +96,7 @@ def build(env: dict[str, str]) -> None:
         shutil.copy2(built / name, OUT / name)
     for name in SOUND_FILES:
         shutil.copy2(SOUNDS / name, OUT / name)
+    shutil.copy2(REPO / NOTICES, OUT / NOTICES)
     print(f"build_web: wrote {OUT.relative_to(REPO)}", flush=True)
 
 

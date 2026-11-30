@@ -1,7 +1,9 @@
 # Building for browsers
 
-This builds `smilebasic` as WebAssembly with Emscripten. The result is a folder of five
-files that any web server can serve, and that runs in a desktop or phone browser.
+This builds `smilebasic` as WebAssembly with Emscripten. The result is a folder of files
+that any web server can serve, and that runs in a desktop or phone browser.
+
+The build of the latest release is at <https://ltlapy.github.io/smilebasic-emulator/>.
 
 The build is new. Drawing, the keyboard, DIRECT mode, the files and the touch controller
 below are checked in Chromium on a PC; sound, gamepads and phones themselves are not yet.
@@ -34,9 +36,16 @@ the tool prints the address to open. Anyone on that network can open it meanwhil
 | `index.html`, `page.js`, `files.js`, `pad.js` | The page, from `web/` |
 | `smilebasic.js`, `smilebasic.wasm` | The emulator, about 10 MB |
 | `GeneralUser-GS.sf2`, `GeneralUser-GS-LICENSE.txt` | The bundled SoundFont, 32 MB, and its license. The page fetches it as a file of its own, so that it is not in memory twice. Without it the emulator starts and plays no music |
+| `THIRD-PARTY-NOTICES.txt` | The licenses of the crates, SDL, fonts and SoundFont in the build |
 
 To publish it, copy the folder to a web server. It needs no special headers: the build
 uses no threads.
+
+## The published page
+
+`.github/workflows/pages.yml` runs this build on GitHub Actions and publishes the folder
+to GitHub Pages. It runs when a release tag (`v*`) is pushed, and by hand from the Actions
+tab. The `github-pages` environment of the repository has to allow `v*` tags to deploy.
 
 ## How it differs from the desktop build
 

@@ -39,6 +39,11 @@ They go to `resources` in the data directory. See
 
 ## Running
 
+Release builds for Windows, macOS and Linux are on the
+[releases page](https://github.com/ltlapy/smilebasic-emulator/releases). The emulator also
+runs in a browser, with no install: <https://ltlapy.github.io/smilebasic-emulator/>
+([details](docs/building/building-web.md)).
+
 ```sh
 smilebasic              # start in DIRECT mode
 smilebasic PROGRAM      # load PROGRAM into PRG0 and run it

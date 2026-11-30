@@ -38,6 +38,10 @@ smilebasic-import <본편 ROMFS 폴더> <본편 EXEFS 폴더> <업데이트 ROMF
 
 ## 실행 방법
 
+Windows, macOS, Linux용 빌드는 [릴리즈 페이지](https://github.com/ltlapy/smilebasic-emulator/releases)에서 받을 수 있습니다.
+설치 없이 브라우저에서도 실행할 수 있습니다: <https://ltlapy.github.io/smilebasic-emulator/>
+([자세한 내용](docs/building/building-web.md))
+
 ```sh
 # DIRECT 모드로 시작
 smilebasic
