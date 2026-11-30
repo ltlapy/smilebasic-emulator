@@ -122,4 +122,6 @@ GeneralUser GS in `crates/sb-sdl/sounds` is under its own license, in
 
 [THIRD-PARTY-NOTICES.txt](THIRD-PARTY-NOTICES.txt) holds the license texts of these, and of the Rust
 crates and SDL that the binaries link. It goes with every binary that is
-given out; `tools/third_party_notices.py` writes it.
+given out; `tools/third_party_notices.py` writes it. The emulator shows it and
+its own licenses in Help > Licenses, and in the menu of the Simple UI's game
+list.

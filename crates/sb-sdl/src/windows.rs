@@ -5,6 +5,7 @@
 pub mod colors;
 pub mod file_dialogs;
 pub mod file_view;
+pub mod licenses;
 pub mod package;
 pub mod preview;
 pub mod program_dialog;

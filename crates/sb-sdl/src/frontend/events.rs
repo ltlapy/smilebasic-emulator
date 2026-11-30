@@ -32,6 +32,7 @@ use crate::ui::menu::MenuBar;
 use crate::ui::toast::Toasts;
 use crate::web::{self, Pick};
 use crate::windows::file_dialogs::FilePicker;
+use crate::windows::licenses::LicensesWindow;
 use crate::windows::package::{self, Input};
 use crate::windows::program_dialog::{KeyResult, ProgramView};
 use crate::windows::projects::{Memory, Outcome, Transfer};
@@ -645,6 +646,42 @@ pub fn shortcuts_window(
     }
 }
 
+/// The licenses window: it takes the event.
+pub fn licenses_window(
+    event: Event,
+    screens: &mut Screens,
+    cx: Ctx,
+    to_display: impl Fn(f32, f32) -> (i32, i32),
+) {
+    let Some(open) = &mut screens.licenses else {
+        return;
+    };
+    let outcome = match event {
+        Event::Quit { .. } => {
+            *cx.quit = true;
+            shortcuts::Outcome::Stay
+        }
+        Event::KeyDown {
+            keycode: Some(key), ..
+        } => open.key(key),
+        Event::GamepadButtonDown { button, .. } => open.pad(button),
+        Event::MouseWheel { y, .. } => {
+            open.wheel(-y.round() as i32);
+            shortcuts::Outcome::Stay
+        }
+        Event::MouseButtonDown {
+            mouse_btn: MouseButton::Left,
+            x,
+            y,
+            ..
+        } => open.click(to_display(x, y)),
+        _ => shortcuts::Outcome::Stay,
+    };
+    if outcome == shortcuts::Outcome::Close {
+        screens.licenses = None;
+    }
+}
+
 /// The settings window: it takes the event. `bank` is SmileBASIC 4's
 /// instruments, if they are imported.
 pub fn settings_window(
@@ -1027,6 +1064,9 @@ pub fn pause_menu(
             if home::lead(screens, true) == Lead::GameList {
                 screens.game_list = Some(GameList::new(&machine.rt.storage, size, memory));
             }
+        }
+        Some(simple_ui::pause_menu::Choice::Licenses) => {
+            screens.licenses = Some(LicensesWindow::new(size));
         }
         Some(simple_ui::pause_menu::Choice::Quit) => {
             screens.pause_menu = None;

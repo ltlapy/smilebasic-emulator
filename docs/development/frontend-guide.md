@@ -18,7 +18,7 @@ device and the SoundFont), `console.rs` (the console of a Windows build),
 | `input/` | What programs read of controllers, keys and the mouse (`controls.rs`, `controls/typing.rs`), what the frontend keeps of them (`inputs.rs`), what keys stand for (`keys.rs`), the pad's repeat, the Simple UI's hotkeys (`hotkeys.rs`) and the right-stick mouse |
 | `render/` | Renderers and their recovery, the frame textures, the GPU path (`gpu.rs`, `gpu/`), the layers drawn over the screens and the drawn cursor |
 | `ui/` | Drawing at display resolution (`ui.rs` itself) and what the windows share: dialogs and buttons, the menu bar, the right-click menu, the text field, the notices |
-| `windows/` | The emulator's own windows: Projects (`projects.rs`, `projects/`) and its viewers, the package window, the Simple UI (`simple_ui.rs`, `simple_ui/`), the file dialogs, settings, shortcuts, colors, and a program's DIALOG |
+| `windows/` | The emulator's own windows: Projects (`projects.rs`, `projects/`) and its viewers, the package window, the Simple UI (`simple_ui.rs`, `simple_ui/`), the file dialogs, settings, shortcuts, licenses, colors, and a program's DIALOG |
 | `editor/` | The editor's layout, the help and the index beside it (`side_panel.rs`), the debugger and its panel (`debug_panel.rs`, `debug_panel/`) |
 
 A folder is a module: `frontend.rs` beside `frontend/` lists its files.
@@ -52,7 +52,7 @@ struct fits.
 
 | Struct | Module | Holds |
 |---|---|---|
-| `Screens` | `frontend/screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
+| `Screens` | `frontend/screens.rs` | The emulator's own windows and dialogs: the dialog, Projects, the file dialogs, settings, shortcuts, licenses, colors, the Simple UI's list, pause menu and welcome screen, a project package from the browser's page |
 | `Home` | `frontend/home.rs` | Where Projects and the game list were left, and the program to restart, for the return to them when a program ends |
 | `Inputs` | `input/inputs.rs` | Controllers, typing, the pad's repeat, the drag, the + button's hold |
 | `Debugger` | `editor/debugger.rs` | The debugger's panel, its menu, the stop it last showed |

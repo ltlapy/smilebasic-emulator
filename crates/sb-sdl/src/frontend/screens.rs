@@ -5,6 +5,7 @@ use sb_runtime::machine::Machine;
 
 use crate::ui::dialog::Dialog;
 use crate::windows::colors::ColorWindow;
+use crate::windows::licenses::LicensesWindow;
 use crate::windows::package::Package;
 use crate::windows::projects::ProjectManager;
 use crate::windows::settings_window::SettingsWindow;
@@ -22,6 +23,7 @@ use crate::{Asking, windows::file_dialogs::FileDialog};
 /// after all of them. The drawing has its own order, in `draw::Ui::draw`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
+    Licenses,
     PauseMenu,
     Dialog,
     Welcome,
@@ -60,7 +62,8 @@ pub enum Belongs {
 
 impl Kind {
     /// Every kind, in the order the open ones get an event.
-    pub const ORDER: [Kind; 10] = [
+    pub const ORDER: [Kind; 11] = [
+        Kind::Licenses,
         Kind::PauseMenu,
         Kind::Dialog,
         Kind::Welcome,
@@ -75,7 +78,7 @@ impl Kind {
 
     pub fn group(self) -> Group {
         match self {
-            Kind::PauseMenu => Group::First,
+            Kind::Licenses | Kind::PauseMenu => Group::First,
             Kind::Dialog | Kind::Welcome | Kind::Package => Group::OverProgram,
             Kind::GameList
             | Kind::Manager
@@ -92,7 +95,8 @@ impl Kind {
     fn dims(self) -> bool {
         match self {
             Kind::Dialog | Kind::Manager | Kind::PauseMenu | Kind::Package => true,
-            Kind::Welcome
+            Kind::Licenses
+            | Kind::Welcome
             | Kind::GameList
             | Kind::FileDialog
             | Kind::Shortcuts
@@ -105,7 +109,8 @@ impl Kind {
     fn pauses(self) -> bool {
         match self {
             Kind::PauseMenu | Kind::Welcome => true,
-            Kind::Dialog
+            Kind::Licenses
+            | Kind::Dialog
             | Kind::Package
             | Kind::GameList
             | Kind::Manager
@@ -118,7 +123,7 @@ impl Kind {
 
     pub fn belongs(self) -> Belongs {
         match self {
-            Kind::Dialog | Kind::Package => Belongs::Both,
+            Kind::Licenses | Kind::Dialog | Kind::Package => Belongs::Both,
             Kind::Manager | Kind::FileDialog | Kind::Shortcuts | Kind::Settings | Kind::Colors => {
                 Belongs::Desktop
             }
@@ -153,6 +158,9 @@ pub struct Screens {
     /// or while it runs isolated. Its window takes all input except what
     /// goes to a dialog or the welcome screen.
     pub package: Option<Package>,
+    /// The licenses, over every other screen. It takes all input while it
+    /// is open.
+    pub licenses: Option<LicensesWindow>,
 }
 
 impl Screens {
@@ -171,8 +179,10 @@ impl Screens {
             pause_menu,
             welcome,
             package,
+            licenses,
         } = self;
         match kind {
+            Kind::Licenses => licenses.is_some(),
             Kind::PauseMenu => pause_menu.is_some(),
             Kind::Dialog => dialog.is_some(),
             Kind::Welcome => welcome.is_some(),
@@ -190,6 +200,7 @@ impl Screens {
     /// Closes the screen of `kind`.
     fn close(&mut self, kind: Kind) {
         match kind {
+            Kind::Licenses => self.licenses = None,
             Kind::PauseMenu => self.pause_menu = None,
             Kind::Dialog => self.dialog = None,
             Kind::Welcome => self.welcome = None,
@@ -231,6 +242,11 @@ impl Screens {
     pub fn set_size(&mut self, size: (u32, u32)) {
         for kind in Kind::ORDER {
             match kind {
+                Kind::Licenses => {
+                    if let Some(open) = &mut self.licenses {
+                        open.set_size(size);
+                    }
+                }
                 Kind::PauseMenu => {
                     if let Some(open) = &mut self.pause_menu {
                         open.set_size(size);
@@ -268,6 +284,7 @@ impl Screens {
     /// [`crate::input_screen`]).
     pub fn input_screen(&self) -> usize {
         crate::input_screen(
+            self.licenses.is_some(),
             self.pause_menu.is_some(),
             self.dialog.is_some(),
             self.manager.as_ref().map(ProjectManager::mode_id),
@@ -312,6 +329,7 @@ impl Screens {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::windows::simple_ui::pause_menu::MenuSettings;
 
     const SIZE: (u32, u32) = (1280, 720);
 
@@ -344,5 +362,23 @@ mod tests {
         assert!(screens.color_window.is_none() && screens.welcome.is_some());
         screens.close_all(Belongs::SimpleUi);
         assert!(screens.welcome.is_none() && screens.dialog.is_some());
+    }
+
+    #[test]
+    fn the_licenses_take_the_event_over_the_pause_menu() {
+        let mut screens = Screens::default();
+        let settings = MenuSettings::of(&sb_runtime::settings::Settings::default());
+        screens.pause_menu = Some(PauseMenu::new(true, true, true, settings, SIZE));
+        assert_eq!(screens.taking(Group::First), Some(Kind::PauseMenu));
+        screens.licenses = Some(LicensesWindow::new(SIZE));
+        assert_eq!(screens.taking(Group::First), Some(Kind::Licenses));
+        assert_eq!(
+            screens.input_screen(),
+            crate::input::inputs::LICENSES_SCREEN
+        );
+        // Neither UI's switch closes them: both UIs open them.
+        screens.close_all(Belongs::Desktop);
+        screens.close_all(Belongs::SimpleUi);
+        assert!(screens.licenses.is_some() && screens.pause_menu.is_none());
     }
 }

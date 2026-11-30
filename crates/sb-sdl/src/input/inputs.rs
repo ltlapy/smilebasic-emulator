@@ -19,14 +19,16 @@ pub const DIALOG_SCREEN: usize = 1;
 /// The `input_screen` number of the project manager in mode 0. Each mode
 /// adds its `mode_id`.
 pub const MANAGER_SCREEN: usize = 2;
+/// The `input_screen` number of the licenses window.
+pub const LICENSES_SCREEN: usize = 19;
 /// The `input_screen` number of the Simple UI's pause menu.
 pub const PAUSE_SCREEN: usize = 20;
 /// The `input_screen` number of the game list in mode 0. Each mode adds
 /// its `mode_id`.
 pub const GAME_LIST_SCREEN: usize = 21;
 /// The lowest `input_screen` number whose screen repeats the pad. The
-/// project manager in any mode, the pause menu and the game list repeat,
-/// but a dialog does not.
+/// project manager in any mode, the licenses, the pause menu and the game
+/// list repeat, but a dialog does not.
 pub const FIRST_REPEATING_SCREEN: usize = MANAGER_SCREEN;
 
 /// The state of the keys, the mouse and the controllers that frontend()

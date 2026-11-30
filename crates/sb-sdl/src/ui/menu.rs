@@ -106,6 +106,7 @@ pub enum Action {
     Help,
     /// The window listing the keys.
     Shortcuts,
+    Licenses,
     About,
 }
 
@@ -478,6 +479,7 @@ const MENUS: &[Menu] = &[
             keyed("Help for the command", "F1", Action::Help),
             item("Keyboard shortcuts", Action::Shortcuts),
             LINE,
+            item("Licenses", Action::Licenses),
             item("About", Action::About),
         ],
     },

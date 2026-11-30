@@ -46,12 +46,12 @@
 //!   0 if it skipped the drawing; then the samples of sound waiting in the
 //!   device's buffer as the iteration began, and the number of times they
 //!   have run out so far;
-//! - `menu`, `file-menu`, `view-menu`, `size-menu`, `help`, `about`, `colors`,
-//!   `settings`, `toast`: shows the menu bar (the same as F8 does), the bar
-//!   with its File menu open or its View menu at Window size or at Size,
-//!   the help beside the editor, the About dialog, the editor colors window,
-//!   the settings window at its Editor page, or a notice, once the rest is
-//!   set up;
+//! - `menu`, `file-menu`, `view-menu`, `size-menu`, `help`, `about`,
+//!   `licenses`, `colors`, `settings`, `toast`: shows the menu bar (the same
+//!   as F8 does), the bar with its File menu open or its View menu at Window
+//!   size or at Size, the help beside the editor, the About dialog, the
+//!   licenses window, the editor colors window, the settings window at its
+//!   Editor page, or a notice, once the rest is set up;
 //! - `cpu-smart`: scales XSCREEN's mode 1 on the CPU, the fallback for a
 //!   renderer that cannot make the texture the GPU route needs;
 //! - `scale=N`: lays out the editor's own window at the UI scale N instead
@@ -127,6 +127,7 @@ use crate::ui::dialog::Dialog;
 use crate::ui::menu::MenuBar;
 use crate::ui::toast::Toasts;
 use crate::windows::colors::ColorWindow;
+use crate::windows::licenses::LicensesWindow;
 use crate::windows::settings_window::SettingsWindow;
 use crate::{Asking, about_lines};
 use crate::{frontend::window, frontend::window::set_window_scale, input::controls, render::gpu};
@@ -280,6 +281,9 @@ pub fn open(bench: &Bench, parts: Opened) {
     if bench.opens("about") {
         let lines = about_lines(renderer_text);
         screens.dialog = Some((Dialog::notice("About", lines, size), Asking::Notice));
+    }
+    if bench.opens("licenses") {
+        screens.licenses = Some(LicensesWindow::new(size));
     }
     if bench.opens("colors") {
         screens.color_window = Some(ColorWindow::new(size));
@@ -677,7 +681,9 @@ impl Bench {
                     "occluded" => bench.occluded = true,
                     "cpu-smart" => bench.cpu_smart = true,
                     "menu" | "file-menu" | "view-menu" | "size-menu" | "help" | "about"
-                    | "colors" | "settings" | "toast" => bench.extras.push(part.to_string()),
+                    | "licenses" | "colors" | "settings" | "toast" => {
+                        bench.extras.push(part.to_string())
+                    }
                     "" => {}
                     _ => eprintln!("SB_UI_BENCH: unknown part {part:?}"),
                 },

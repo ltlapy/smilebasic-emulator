@@ -69,6 +69,20 @@ pub fn wrap(text: &str, width: u32) -> Vec<String> {
     lines
 }
 
+/// The lines that `key` scrolls a list by, where a page is `page` lines:
+/// negative is up, and Home and End go past either end.
+pub fn scroll_step(key: Keycode, page: i32) -> Option<i32> {
+    match key {
+        Keycode::Up => Some(-1),
+        Keycode::Down => Some(1),
+        Keycode::PageUp => Some(-page),
+        Keycode::PageDown => Some(page),
+        Keycode::Home => Some(i32::MIN),
+        Keycode::End => Some(i32::MAX),
+        _ => None,
+    }
+}
+
 /// One screen line.
 enum Line {
     Blank,
@@ -151,13 +165,11 @@ impl ShortcutsWindow {
         let page = self.rows().saturating_sub(1) as i32;
         match key {
             Keycode::Escape | Keycode::Return | Keycode::KpEnter => return Outcome::Close,
-            Keycode::Up => self.scroll_by(-1),
-            Keycode::Down => self.scroll_by(1),
-            Keycode::PageUp => self.scroll_by(-page),
-            Keycode::PageDown => self.scroll_by(page),
-            Keycode::Home => self.scroll = 0,
-            Keycode::End => self.scroll_by(i32::MAX),
-            _ => {}
+            key => {
+                if let Some(step) = scroll_step(key, page) {
+                    self.scroll_by(step);
+                }
+            }
         }
         Outcome::Stay
     }

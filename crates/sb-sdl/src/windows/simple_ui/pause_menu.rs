@@ -25,6 +25,9 @@ pub enum Choice {
     Restart,
     /// Stop the program and show the game list.
     List,
+    /// Show the licenses over the menu, which stays open. Only the menu
+    /// over the game list offers it.
+    Licenses,
     Quit,
     // A setting changed, as `PauseMenu::settings` has it now; the menu
     // stays open.
@@ -115,6 +118,11 @@ impl PauseMenu {
         }
         if program {
             rows.push(Some(Choice::List));
+        }
+        // Over a program the menu is full: every row shows down to the
+        // Medium size. The menu over the game list has the room.
+        if !program {
+            rows.push(Some(Choice::Licenses));
         }
         // A browser's page has nothing to quit to.
         if !web::IN_BROWSER {
@@ -318,6 +326,7 @@ impl PauseMenu {
             Choice::Resume => "Close",
             Choice::Restart => "Restart",
             Choice::List => "Return to Game list",
+            Choice::Licenses => "Licenses",
             Choice::Quit => "Quit Emulator",
             Choice::Filter => "Screen filter:",
             Choice::UiSize => "UI size:",

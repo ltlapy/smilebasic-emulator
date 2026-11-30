@@ -170,6 +170,9 @@ impl Ui<'_> {
         if let (true, Some(open)) = (i == ui && over, &self.screens.pause_menu) {
             open.draw(fb, font);
         }
+        if let (true, Some(open)) = (i == ui && over, &self.screens.licenses) {
+            open.draw(fb, font);
+        }
         // The bar covers what is under it.
         if self.dim && under && self.bar_shown {
             ui::fill(fb, self.bar, 0);

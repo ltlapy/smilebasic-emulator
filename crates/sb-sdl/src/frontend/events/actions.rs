@@ -11,6 +11,7 @@ use crate::frontend::window::{self, KeepShape};
 use crate::ui::dialog::Dialog;
 use crate::ui::menu::{Action, MenuBar};
 use crate::windows::colors::ColorWindow;
+use crate::windows::licenses::LicensesWindow;
 use crate::windows::projects::ProjectManager;
 use crate::windows::settings_window::SettingsWindow;
 use crate::windows::shortcuts::ShortcutsWindow;
@@ -100,6 +101,7 @@ pub fn menu_action(
         Action::Shortcuts => {
             screens.shortcuts_window = Some(ShortcutsWindow::new(size));
         }
+        Action::Licenses => screens.licenses = Some(LicensesWindow::new(size)),
         Action::About => {
             let lines = about_lines(tools.renderer_text);
             let about = Dialog::notice("About", lines, size);

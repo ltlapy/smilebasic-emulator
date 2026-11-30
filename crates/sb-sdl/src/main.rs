@@ -966,6 +966,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             // The emulator's screens take the event in the order of
             // `screens::Kind`, offered in three groups.
             match screens.taking(Group::First) {
+                Some(Kind::Licenses) => {
+                    events::licenses_window(event, &mut screens, cx!(), to_display);
+                    continue;
+                }
                 Some(Kind::PauseMenu) => {
                     let (memory, ran) = (&home.list, &home.ran);
                     events::pause_menu(event, &mut screens, memory, ran, cx!());
@@ -1056,7 +1060,8 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                     continue;
                 }
                 Some(
-                    Kind::PauseMenu
+                    Kind::Licenses
+                    | Kind::PauseMenu
                     | Kind::GameList
                     | Kind::Manager
                     | Kind::FileDialog
@@ -1135,7 +1140,10 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                     events::color_window(event, &mut screens, choosers!(), cx!(), to_display);
                     continue;
                 }
-                Some(Kind::PauseMenu | Kind::Dialog | Kind::Welcome | Kind::Package) | None => {}
+                Some(
+                    Kind::Licenses | Kind::PauseMenu | Kind::Dialog | Kind::Welcome | Kind::Package,
+                )
+                | None => {}
             }
             let below = events::below::Below {
                 screens: &mut screens,
@@ -2033,9 +2041,18 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
 }
 
 /// Returns which of the emulator's screens takes the input, so that a
-/// change can be detected: the pause menu, a dialog, the manager in one of
-/// its modes, the game list in one of its modes, or none.
-fn input_screen(pause: bool, dialog: bool, manager: Option<usize>, list: Option<usize>) -> usize {
+/// change can be detected: the licenses, the pause menu, a dialog, the
+/// manager in one of its modes, the game list in one of its modes, or none.
+fn input_screen(
+    licenses: bool,
+    pause: bool,
+    dialog: bool,
+    manager: Option<usize>,
+    list: Option<usize>,
+) -> usize {
+    if licenses {
+        return inputs::LICENSES_SCREEN;
+    }
     match (pause, dialog, manager, list) {
         (true, ..) => inputs::PAUSE_SCREEN,
         (false, true, ..) => inputs::DIALOG_SCREEN,
@@ -2317,13 +2334,14 @@ mod tests {
 
     #[test]
     fn the_pause_menu_takes_the_input_before_any_other_screen() {
-        assert_eq!(input_screen(false, false, None, None), 0);
-        assert_eq!(input_screen(false, true, None, Some(0)), 1);
-        assert_eq!(input_screen(true, true, None, Some(0)), 20);
-        assert_eq!(input_screen(false, false, None, Some(1)), 22);
-        assert_eq!(input_screen(false, false, Some(3), None), 5);
+        assert_eq!(input_screen(false, false, false, None, None), 0);
+        assert_eq!(input_screen(false, false, true, None, Some(0)), 1);
+        assert_eq!(input_screen(false, true, true, None, Some(0)), 20);
+        assert_eq!(input_screen(false, false, false, None, Some(1)), 22);
+        assert_eq!(input_screen(false, false, false, Some(3), None), 5);
+        assert_eq!(input_screen(true, true, true, None, Some(0)), 19);
         // Each value tells the pad's repeat that a new screen started.
-        assert_ne!(input_screen(false, false, None, Some(0)), 2);
+        assert_ne!(input_screen(false, false, false, None, Some(0)), 2);
     }
 
     use super::*;

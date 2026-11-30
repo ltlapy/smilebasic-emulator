@@ -35,6 +35,7 @@ program: usb key|run=PERF/TRUN,at=100:usb:4|
 program: plus held stops|run=PERF/TRUN,at=80:pad:start,at=170:padup:start|
 simple ui: select+a|at=80:pad:back,at=90:pad:a,at=95:padup:a,at=100:padup:back|--simple-ui
 dialog: window closed under a notice|about,at=100:key:Escape,at=120:key:Return|
+licenses: keys, pad and wheel|licenses,at=90:key:PageDown,at=100:pad:dpdown,at=105:padup:dpdown,at=110:wheel:400:300:-2|
 simple ui: welcome, then A|at=80:pad:a,at=85:padup:a,at=120:key:Down|--simple-ui
 projects: double click, right click|at=80:key:F12,at=100:dclick:300:200,at=130:rclick:320:240,at=150:wheel:400:300:-2|
 projects: text and pad|at=80:key:F12,at=100:key:Tab,at=110:pad:dpdown,at=115:padup:dpdown,at=120:pad:a,at=125:padup:a|

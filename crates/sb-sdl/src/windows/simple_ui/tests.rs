@@ -264,7 +264,8 @@ fn the_pause_menu_offers_what_applies() {
     let actions = [Choice::Resume, Choice::List, Choice::Quit];
     assert_eq!(unknown.rows, rows_of(&actions));
     let list = menu(false, false, true, (640, 480));
-    assert_eq!(list.rows, rows_of(&[Choice::Resume, Choice::Quit]));
+    let closed = [Choice::Resume, Choice::Licenses, Choice::Quit];
+    assert_eq!(list.rows, rows_of(&closed));
     assert_eq!(list.label(Choice::Resume), "Close");
     for choice in SETTINGS {
         assert!(choice.is_setting());
