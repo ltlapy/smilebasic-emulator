@@ -7,17 +7,19 @@
 //! itself) goes back to, and its entries with native forms must reach back
 //! to that head. `attach` does not work out the native forms. It only asks
 //! of the kind of each entry and of its chain steps whether it has one. It
-//! puts [`FastOp::Native`] at each head and keeps the entry it replaced.
-//! `run_fused` asks for native code there. A head counts its runs. At the
-//! [`HOT_AFTER`]th, the entries of the loop get their native forms and are
-//! compiled with `sb_jit` into one function, which the head runs from then
-//! on. The function runs entries until it reaches an entry it does not
+//! copies the program's entries for `run_fused` to run
+//! ([`Native::entries`]) and puts [`FastOp::Native`] at each head in the
+//! copy. `run_fused` stops there, and the VM asks for native code
+//! ([`Native::enter`]). A head counts its runs
+//! ([`Native::set_aside`]). When there are enough, the entries of the loop
+//! get their native forms and are compiled with `sb_jit` into one
+//! function, which the head runs from then on. The function runs entries until it reaches an entry it does not
 //! have, a step that cannot do its work, or the end of the budget. It
 //! leaves `pc` and the budget as the fused entries would have left them. A
 //! step that cannot do its work ends `run_fused` the same as a step of a
-//! chain does, and `step` continues from the start of the statement. A head
-//! that is not hot yet, or whose loop did not compile, runs the entry it
-//! replaced in `run_fused`.
+//! chain does, and `step` continues from the start of the statement. Where
+//! a loop did not compile or was given up, the entry the head replaced
+//! stands in the copy again.
 //!
 //! This file derives the native form of each entry from the same entries
 //! and chain steps that the interpreter runs. The rules of the operators
@@ -287,9 +289,10 @@ struct Head {
     /// native forms alone. Such a loop resumes after calls only; another
     /// also at statements behind entries the interpreter keeps.
     natively: bool,
-    /// Whether [`Native::enter`] may do anything here but hand back
-    /// `original`: a head until its loop fails to compile or is given up,
-    /// a resume point while its loop has code that is not given up.
+    /// Whether [`FastOp::Native`] stands at `pc` in [`Native::entries`],
+    /// in place of `original`: a head until its loop fails to compile or
+    /// is given up, a resume point while its loop has code that is not
+    /// given up.
     live: Cell<bool>,
     /// A live resume point's entry point in its loop's code, and the depth
     /// of the stack there ([`j::Code::point`]).
@@ -300,8 +303,53 @@ struct Head {
     /// Runs left before the loop is compiled; 0 once it has been, or has
     /// failed to.
     countdown: Cell<u32>,
+    /// The times native code was not entered here for what the stack or
+    /// the tables held ([`MOST_DECLINES`]).
+    declines: Cell<u8>,
+    /// What [`Native::set_aside`] has measured of the loop while it is not
+    /// compiled.
+    pace: Cell<Pace>,
     code: OnceCell<Region>,
 }
+
+impl Head {
+    /// Sets whether the record, of number `number`, is live: whether
+    /// [`FastOp::Native`] stands in `entries` for the entry it replaced.
+    fn stand(&self, entries: &RefCell<Vec<Fast>>, number: u32, live: bool) {
+        self.live.set(live);
+        // A VM running the entries (of a program that shares this one's
+        // native code, in a call from native code: there is none today)
+        // keeps them as they are. A head left standing while not live
+        // declines; one left out is not entered.
+        let Ok(mut entries) = entries.try_borrow_mut() else {
+            return;
+        };
+        if let Some(entry) = entries.get_mut(self.pc) {
+            *entry = match live {
+                true => Fast {
+                    op: FastOp::Native(number),
+                    ..self.original
+                },
+                false => self.original,
+            };
+        }
+    }
+}
+
+/// How often a loop that is not compiled yet reaches its head.
+#[derive(Clone, Copy, Default)]
+struct Pace {
+    /// The fewest instructions the VM ran from one run of the head to the
+    /// next, of `samples` measured; 0 before the first.
+    period: u32,
+    samples: u8,
+    /// The VM's count of instructions at the run of the head from which
+    /// the next is being measured.
+    since: Option<u64>,
+}
+
+/// The times the instructions between two runs of a head are measured.
+const PACE_SAMPLES: u8 = 4;
 
 struct Table {
     heads: Box<[Head]>,
@@ -311,6 +359,9 @@ struct Table {
     /// Regions compiled and their bytes of code.
     regions: Cell<u32>,
     bytes: Cell<usize>,
+    /// The head set aside ([`Native::set_aside`]), with the VM's count of
+    /// instructions when it was, and whether for one entry only.
+    aside: Cell<Option<(u32, u64, bool)>>,
 }
 
 /// A program's native code, kept with it in [`Compiled::native`]. Cloning
@@ -319,6 +370,14 @@ struct Table {
 #[derive(Clone, Default)]
 pub struct Native {
     table: Option<Rc<Table>>,
+    /// The program's [`Compiled::fast`] as `run_fused` runs it, with
+    /// [`FastOp::Native`] in place of the entry at each live record.
+    /// The VM borrows them while it runs them; a record changes them
+    /// where it enters native code, with no run going on. [`attach`]
+    /// copies them from the entries [`crate::fuse::check`] bounded, and
+    /// [`Head::stand`] changes the kind of an entry only, so each names
+    /// the places `check` allowed (which `unchecked-vars` relies on).
+    entries: Rc<RefCell<Vec<Fast>>>,
 }
 
 impl std::fmt::Debug for Native {
@@ -338,12 +397,9 @@ impl PartialEq for Native {
     }
 }
 
-/// What a head that cannot find its table runs: nothing, for `step`.
-const SLOW: Fast = Fast {
-    op: FastOp::Slow,
-    len: 1,
-    need: 0,
-};
+/// The times a record may decline before it stands down
+/// ([`Native::decline`]).
+const MOST_DECLINES: u8 = 16;
 
 /// The VM's stack, for [`Native::enter`]: its values, and how many of them
 /// are those of the running DEF or program, above where its call or the
@@ -355,13 +411,17 @@ pub(crate) struct Stack<'a, F: FnOnce(&[Value]) -> usize> {
 }
 
 /// The result of entering native code.
-pub(crate) enum Entered<'a> {
+pub(crate) enum Entered {
     /// It ran up to `pc`, where the interpreter continues.
     Ran { pc: usize, left: u64 },
     /// A step could not do its work: `step` continues from `pc`.
     Failed { pc: usize, left: u64 },
-    /// Not entered: `run_fused` runs this entry, the one the head replaced.
-    Interpret(&'a Fast),
+    /// Not entered, and nothing changed: `step` runs on from the entry the
+    /// head replaced.
+    Declined,
+    /// Not entered: the loop is not compiled yet, and its head counts its
+    /// runs ([`Native::set_aside`]).
+    Counting,
 }
 
 impl Native {
@@ -403,15 +463,101 @@ impl Native {
         self.all_heads().len() - self.heads()
     }
 
-    /// Returns the entry that record `head`, at `pc`, replaced, if native
-    /// code has nothing to do there now: `run_fused` runs it without
-    /// calling [`Native::enter`]. A loop that is not compiled yet, did
-    /// not compile or was given up costs its resume points this test and
-    /// no call.
+    /// The entries `run_fused` runs.
     #[inline(always)]
-    pub(crate) fn asleep(&self, head: u32, pc: usize) -> Option<&Fast> {
-        let h = self.table.as_deref()?.heads.get(head as usize)?;
-        (!h.live.get() && h.pc == pc).then_some(&h.original)
+    pub(crate) fn entries(&self) -> std::cell::Ref<'_, Vec<Fast>> {
+        self.entries.borrow()
+    }
+
+    /// Sets head `head` aside after [`Entered::Counting`], at the VM's
+    /// count of instructions `now`: the entry it replaced stands in the
+    /// entries until [`Native::put_back`], so the loop runs without
+    /// stopping at its head, and its runs are counted by the
+    /// instructions run until then. What one run takes is measured
+    /// first, a few times: the head is set aside for its own entry
+    /// only, and its next run shows how many instructions lie between
+    /// the two. One head is aside at a time: the one before it stands
+    /// again, so a loop in the loop counts its own runs, and stops this
+    /// count when it starts. Returns the count of instructions at which
+    /// the VM puts the head back, `stop` at most: where the loop has run
+    /// often enough to be compiled. `None` if the head could not be set
+    /// aside, and `step` must run its entry.
+    pub(crate) fn set_aside(&self, head: u32, now: u64, stop: u64) -> Option<u64> {
+        let table = self.table.as_deref()?;
+        let h = table.heads.get(head as usize)?;
+        self.put_back(now);
+        let mut pace = h.pace.get();
+        let measured = pace.since.take().map(|since| now.saturating_sub(since));
+        if let Some(ran) = measured {
+            let ran = u32::try_from(ran).unwrap_or(u32::MAX).max(1);
+            pace.period = if pace.samples == 0 {
+                ran
+            } else {
+                pace.period.min(ran)
+            };
+            pace.samples += 1;
+        }
+        // The head's own entry alone, to measure from; or as many runs as
+        // are left to count.
+        let alone = measured.is_none() && pace.samples < PACE_SAMPLES;
+        if alone {
+            pace.since = Some(now);
+        }
+        let runs = if alone {
+            0
+        } else {
+            u64::from(h.countdown.get())
+        };
+        let most = runs.saturating_mul(u64::from(pace.period));
+        *self.entries.try_borrow_mut().ok()?.get_mut(h.pc)? = h.original;
+        h.pace.set(pace);
+        table.aside.set(Some((head, now, alone)));
+        // At least the head's own entry, so that the loop runs on.
+        let most = most.max(u64::from(h.original.len));
+        Some(now.saturating_add(most).min(stop))
+    }
+
+    /// Ends [`Native::set_aside`] at the VM's count of instructions `now`:
+    /// the head set aside has run once, and once more for each time the
+    /// instructions between two of its runs were run since, and stands at
+    /// its place again. An estimate: some of the instructions may have
+    /// run outside the loop, and the runs of a loop differ.
+    #[inline(always)]
+    pub(crate) fn put_back(&self, now: u64) {
+        if let Some(table) = self.table.as_deref()
+            && let Some((head, since, alone)) = table.aside.take()
+        {
+            self.count(table, head, now.saturating_sub(since), alone);
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn count(&self, table: &Table, head: u32, ran: u64, alone: bool) {
+        let Some(h) = table.heads.get(head as usize) else {
+            return;
+        };
+        let period = u64::from(h.pace.get().period);
+        let runs = match alone || period == 0 {
+            true => 1,
+            false => (ran / period).max(1),
+        };
+        let left = u64::from(h.countdown.get()).saturating_sub(runs).max(1);
+        h.countdown.set(left as u32);
+        h.stand(&self.entries, head, h.live.get());
+    }
+
+    /// Counts a time record `head` was not entered for what the stack or
+    /// the tables held. `step` runs the entry it replaced, which costs
+    /// more than the entry did: a record that keeps declining stands down.
+    #[cold]
+    fn decline(&self, h: &Head, head: u32) -> Entered {
+        let declines = h.declines.get().saturating_add(1);
+        h.declines.set(declines);
+        if declines >= MOST_DECLINES {
+            h.stand(&self.entries, head, false);
+        }
+        Entered::Declined
     }
 
     /// Runs the loop of head `head`, at `pc`, with `left` of the budget, on
@@ -420,10 +566,10 @@ impl Native {
     /// entry, if the loop has code, taking the numbers the code expects
     /// off `stack`, of which `above` are those of the running DEF or
     /// program. What native code leaves on the stack is pushed back when
-    /// it returns. Out of line: inlined into `run_fused`, it made the
-    /// interpreter's entries 1 to 2% more instructions with native code
-    /// off, once it called helpers; a call per entry into a region costs
-    /// less.
+    /// it returns. Called between two runs of `run_fused`, never in it:
+    /// the call in an arm of its match cost every other entry up to a
+    /// seventh more instructions (docs/performance/jit-design.md,
+    /// "Entering native code outside the dispatch loop").
     #[inline(never)]
     pub(crate) fn enter<F: FnOnce(&[Value]) -> usize>(
         &self,
@@ -433,21 +579,24 @@ impl Native {
         stack: Stack<F>,
         pc: usize,
         left: u64,
-    ) -> Entered<'_> {
+    ) -> Entered {
         let Stack {
             values: stack,
             above,
         } = stack;
+        // Nothing for a head that cannot find its record: `step` runs on.
+        let slow = Entered::Failed { pc, left };
         let Some(table) = self.table.as_deref() else {
-            return Entered::Interpret(&SLOW);
+            return slow;
         };
         let Some(h) = table.heads.get(head as usize) else {
-            return Entered::Interpret(&SLOW);
+            return slow;
         };
-        // A table that is not this program's (a `Compiled` put together by
-        // hand) must not lend it an entry `fuse::check` did not bound here.
         if h.pc != pc {
-            return Entered::Interpret(&SLOW);
+            return slow;
+        }
+        if !h.live.get() {
+            return Entered::Declined;
         }
         let resumes = h.of != head;
         let region = match (resumes, h.code.get()) {
@@ -455,32 +604,31 @@ impl Native {
             (false, None) => {
                 let runs = h.countdown.get();
                 if runs > 1 {
-                    h.countdown.set(runs - 1);
-                    return Entered::Interpret(&h.original);
+                    return Entered::Counting;
                 }
                 if runs == 0 {
-                    return Entered::Interpret(&h.original);
+                    return Entered::Declined;
                 }
                 h.countdown.set(0);
                 match make(program, table, head, h) {
                     Some(r) => {
-                        wake(table, head, true);
+                        wake(table, &self.entries, head, true);
                         r
                     }
                     None => {
-                        h.live.set(false);
-                        return Entered::Interpret(&h.original);
+                        wake(table, &self.entries, head, false);
+                        return Entered::Declined;
                     }
                 }
             }
             // A resume point waits for its loop's head to compile the loop.
             (true, _) => match table.heads.get(h.of as usize).and_then(|l| l.code.get()) {
                 Some(r) => r,
-                None => return Entered::Interpret(&h.original),
+                None => return Entered::Declined,
             },
         };
         if region.given_up.get() {
-            return Entered::Interpret(&h.original);
+            return Entered::Declined;
         }
         // Where the code starts, and how many stack values it takes there.
         // A resume point's are on the VM's stack: the numbers its loop left
@@ -500,13 +648,13 @@ impl Native {
                     }
                 }
                 if !numbers {
-                    return Entered::Interpret(&h.original);
+                    return self.decline(h, head);
                 }
                 (start, depth)
             }
         };
         let Some(mut scratch) = empty_views(region) else {
-            return Entered::Interpret(&h.original);
+            return self.decline(h, head);
         };
         let Scratch { ctx, views, used } = &mut *scratch;
         // The views that calls from here used before are filled now, as
@@ -531,7 +679,7 @@ impl Native {
         let [(globals, globals_len), (locals, locals_len)] = vars.native_tables();
         let need = region.code.need();
         if globals_len < need[0] || locals_len < need[1] {
-            return Entered::Interpret(&h.original);
+            return self.decline(h, head);
         }
         ctx.tables = [globals.cast(), locals.cast()];
         (ctx.pc, ctx.left) = (pc as u64, left);
@@ -598,14 +746,15 @@ impl Native {
         // The rules that give a region up are looked at when a call fails
         // and every [`EARN_AFTER`] calls, not on each.
         if status != j::EXIT || runs.is_multiple_of(EARN_AFTER) {
-            settle_up(table, h.of, region, status != j::EXIT);
+            settle_up(table, &self.entries, h.of, region, status != j::EXIT);
         }
         match status {
             // Native code that ran nothing would be entered again
-            // immediately, without end: the head's own entry runs instead. `run_fused` has
-            // checked that it fits the budget, so this is a bug in the
-            // code, not something a program can make happen.
-            j::EXIT if (to, rest) == (pc, left) => Entered::Interpret(&h.original),
+            // immediately, without end: `step` runs the head's own entry
+            // instead. `run_fused` has checked that the head fits the
+            // budget, so this is a bug in the code, not something a
+            // program can make happen.
+            j::EXIT if (to, rest) == (pc, left) => self.decline(h, head),
             j::EXIT => Entered::Ran { pc: to, left: rest },
             _ => Entered::Failed { pc: to, left: rest },
         }
@@ -649,7 +798,7 @@ fn empty_views(region: &Region) -> Option<std::cell::RefMut<'_, Scratch>> {
 /// resume points', each with its entry point in the loop's code. Once per
 /// change of a loop's state, over all records.
 #[cold]
-fn wake(table: &Table, number: u32, live: bool) {
+fn wake(table: &Table, entries: &RefCell<Vec<Fast>>, number: u32, live: bool) {
     let code = (table.heads.get(number as usize)).and_then(|h| h.code.get());
     for (i, h) in table.heads.iter().enumerate() {
         if h.of != number {
@@ -662,8 +811,8 @@ fn wake(table: &Table, number: u32, live: bool) {
             (true, false, Some(r)) => u32::try_from(h.pc).ok().and_then(|pc| r.code.point(pc)),
             (true, false, None) => None,
         };
-        h.live.set(point.is_some());
         h.point.set(point.unwrap_or((0, 0)));
+        h.stand(entries, i as u32, point.is_some());
     }
 }
 
@@ -672,7 +821,13 @@ fn wake(table: &Table, number: u32, live: bool) {
 /// little.
 #[cold]
 #[inline(never)]
-fn settle_up(table: &Table, number: u32, region: &Region, failed: bool) {
+fn settle_up(
+    table: &Table,
+    entries: &RefCell<Vec<Fast>>,
+    number: u32,
+    region: &Region,
+    failed: bool,
+) {
     let (runs, gain) = (region.runs.get(), region.gain.get());
     let failures = region.failures.get() + u64::from(failed);
     region.failures.set(failures);
@@ -685,7 +840,7 @@ fn settle_up(table: &Table, number: u32, region: &Region, failed: bool) {
     let idle = table.earn && runs.is_multiple_of(EARN_AFTER) && gain < 0;
     if failing || idle {
         give_up(region);
-        wake(table, number, false);
+        wake(table, entries, number, false);
     }
 }
 
@@ -802,7 +957,10 @@ const SOME_DEPTH: u8 = j::MOST_STACK as u8 / 2;
 /// [`crate::fuse::check`], on a program not yet shared. It allocates for
 /// the loops it finds, not for each entry.
 pub(crate) fn attach(program: &mut Compiled) {
-    program.native = Native::default();
+    program.native = Native {
+        table: None,
+        entries: Rc::new(RefCell::new(program.fast.clone())),
+    };
     if !ENABLED.with(Cell::get) || cfg!(miri) || !j::SUPPORTED || program.fast.is_empty() {
         return;
     }
@@ -848,6 +1006,8 @@ pub(crate) fn attach(program: &mut Compiled) {
             point: Cell::new((0, 0)),
             prefill: Cell::new(0),
             countdown: Cell::new(hot.unwrap_or(HOT_AFTER)),
+            declines: Cell::new(0),
+            pace: Cell::new(Pace::default()),
             code: OnceCell::new(),
         });
     }
@@ -908,27 +1068,28 @@ pub(crate) fn attach(program: &mut Compiled) {
                 point: Cell::new((0, 0)),
                 prefill: Cell::new(0),
                 countdown: Cell::new(0),
+                declines: Cell::new(0),
+                pace: Cell::new(Pace::default()),
                 code: OnceCell::new(),
             });
         }
     }
     for (i, h) in heads.iter().enumerate() {
         // Fewer than `MOST_HEADS`, so the index fits.
-        program.fast[h.pc].op = FastOp::Native(i as u32);
+        h.stand(&program.native.entries, i as u32, h.live.get());
     }
     stats.candidates += loops as u64;
     stats.attach_nanos += started.elapsed().as_nanos() as u64;
     STATS.with(|s| s.set(stats));
     if !heads.is_empty() {
-        program.native = Native {
-            table: Some(Rc::new(Table {
-                heads: heads.into(),
-                limits,
-                earn,
-                regions: Cell::new(0),
-                bytes: Cell::new(0),
-            })),
-        };
+        program.native.table = Some(Rc::new(Table {
+            heads: heads.into(),
+            limits,
+            earn,
+            regions: Cell::new(0),
+            bytes: Cell::new(0),
+            aside: Cell::new(None),
+        }));
     }
 }
 
@@ -1037,7 +1198,7 @@ fn call_after(program: &Compiled, pc: usize, depth: u8) -> Option<(usize, u8)> {
 /// whatever led there: at the start of a statement, and at a jump to one
 /// or to the head (a NEXT's or a WEND's jump back, an ELSE's jump over),
 /// which changes nothing on the stack.
-/// `op` is the entry there, or the one a [`FastOp::Native`] replaced.
+/// `op` is the entry there.
 fn level(program: &Compiled, head: usize, pc: usize, op: Option<FastOp>) -> bool {
     let starts = |pc: usize| program.starts.get(pc) == Some(&true);
     match op {
@@ -1158,7 +1319,7 @@ fn closes(
 /// their native forms.
 fn gather(program: &Compiled, table: &Table, number: u32, h: &Head) -> Option<j::Region> {
     let (head, end) = (h.pc, h.end);
-    let first = lower(program, table, head, 0)?;
+    let first = lower(program, head, 0)?;
     // Entries looked at, with or without a native form.
     let mut tried = vec![(head, 0)];
     let mut queue = VecDeque::from([first]);
@@ -1167,22 +1328,17 @@ fn gather(program: &Compiled, table: &Table, number: u32, h: &Head) -> Option<j:
     let mut closes = false;
     // Whether this loop's code can be entered at `pc`: `attach` put a
     // resume point of the loop there.
-    let resumes_here = |pc: usize| match program.fast.get(pc).map(|f| f.op) {
-        Some(FastOp::Native(k)) => {
-            k != number && table.heads.get(k as usize).is_some_and(|r| r.of == number)
-        }
-        _ => false,
+    let resumes_here = |pc: usize| {
+        let mut records = table.heads.iter().enumerate();
+        records.any(|(k, r)| r.pc == pc && r.of == number && k != number as usize)
     };
     let mut scan = head;
     loop {
         let Some(l) = queue.pop_front() else {
             // As in `closes`: on from the next statement that has a
             // resume point of this loop and has not been reached.
-            let replaced = |pc: usize| match program.fast.get(pc).map(|f| f.op) {
-                Some(FastOp::Native(k)) => table.heads.get(k as usize).map(|r| r.original.op),
-                op => op,
-            };
-            let starts = |pc: &usize| level(program, head, *pc, replaced(*pc));
+            let op = |pc: usize| program.fast.get(pc).map(|f| f.op);
+            let starts = |pc: &usize| level(program, head, *pc, op(*pc));
             let fresh = |pc: &usize| !tried.iter().any(|t| t.0 == *pc) && resumes_here(*pc);
             let room = entries.len() + 1 < MOST_ENTRIES;
             let next = (scan..=end).filter(|_| room).filter(starts).find(fresh);
@@ -1191,7 +1347,7 @@ fn gather(program: &Compiled, table: &Table, number: u32, h: &Head) -> Option<j:
             };
             scan = pc + 1;
             tried.push((pc, 0));
-            if let Some(l) = lower(program, table, pc, 0) {
+            if let Some(l) = lower(program, pc, 0) {
                 queue.push_back(l);
                 resumes.push(u32::try_from(pc).ok()?);
             }
@@ -1205,7 +1361,7 @@ fn gather(program: &Compiled, table: &Table, number: u32, h: &Head) -> Option<j:
                 if !(head..=end).contains(&to) {
                     break;
                 }
-                lowered = lower(program, table, to, depth);
+                lowered = lower(program, to, depth);
                 if lowered.is_some() {
                     break;
                 }
@@ -1725,16 +1881,13 @@ fn stack_form(
 
 /// The native form of the entry at `pc`, with the stack `depth` deep, if
 /// it has one: for a head, of the entry it replaced.
-fn lower(program: &Compiled, table: &Table, pc: usize, depth: u8) -> Option<Lowered> {
+fn lower(program: &Compiled, pc: usize, depth: u8) -> Option<Lowered> {
     let p = Places {
         globals: program.globals.len(),
         constants: &program.constants,
     };
     let fast = program.fast.get(pc)?;
-    let op = match fast.op {
-        FastOp::Native(head) => table.heads.get(head as usize)?.original.op,
-        op => op,
-    };
+    let op = fast.op;
     let at = |pc: usize| u32::try_from(pc).ok();
     let entry = |declines: bool, body: j::Body| {
         Some(j::Entry {
@@ -2857,7 +3010,7 @@ mod tests {
         // and the call's result: two stack values.
         let region = table.heads[0].code.get().expect("the loop's code");
         let depth_at = |pc: usize| region.code.point(pc as u32).map(|p| p.1);
-        let (at, head) = (program.fast.iter().enumerate())
+        let (at, head) = (program.native.entries().iter().enumerate())
             .find_map(|(pc, f)| match f.op {
                 FastOp::Native(k) if depth_at(pc) == Some(2) => Some((pc, k)),
                 _ => None,
@@ -2880,7 +3033,7 @@ mod tests {
                 above: |_: &[Value]| above,
             };
             let got = native.enter(&program, head, &mut vars, on, at, 1000);
-            let entered = !matches!(got, Entered::Interpret(_));
+            let entered = !matches!(got, Entered::Declined);
             assert_eq!(native.runs() - runs, u64::from(entered));
             (entered, stack, globals)
         };
@@ -2922,10 +3075,10 @@ mod tests {
         let vm = crate::vm::Vm::new(program);
         set_hot_after(HOT_AFTER);
         let program = vm.program();
-        let at = (program.fast.iter())
+        let at = (program.native.entries().iter())
             .position(|f| matches!(f.op, FastOp::Native(_)))
             .expect("a head");
-        let FastOp::Native(head) = program.fast[at].op else {
+        let FastOp::Native(head) = program.native.entries()[at].op else {
             unreachable!("found above");
         };
         let len = u64::from(program.fast[at].len);
@@ -2941,11 +3094,8 @@ mod tests {
             };
             (program.native).enter(&program, head, &mut vars, stack, at, len - 1)
         };
-        assert!(matches!(
-            got,
-            Entered::Interpret(f) if f.len == program.fast[at].len
-                && !matches!(f.op, FastOp::Native(_))
-        ));
+        assert!(matches!(got, Entered::Declined));
+        assert!(!matches!(program.fast[at].op, FastOp::Native(_)));
         assert_eq!((program.native.regions(), program.native.runs()), (1, 1));
         assert_eq!(program.native.failures(), 0);
     }
@@ -3021,22 +3171,15 @@ mod tests {
     /// An entry that costs nothing has no native form.
     #[test]
     fn entries_that_cost_nothing_are_not_lowered() {
-        let table = Table {
-            heads: Box::new([]),
-            limits: Limits::MOST,
-            earn: true,
-            regions: Cell::new(0),
-            bytes: Cell::new(0),
-        };
         let host = crate::host::TextHost::default();
         let mut program = crate::compile(LOOPS[0], &host).expect("compiles");
         let pcs: Vec<usize> = (0..program.fast.len())
-            .filter(|&pc| lower(&program, &table, pc, SOME_DEPTH).is_some())
+            .filter(|&pc| lower(&program, pc, SOME_DEPTH).is_some())
             .collect();
         assert!(!pcs.is_empty());
         for &pc in &pcs {
             program.fast[pc].len = 0;
-            assert!(lower(&program, &table, pc, SOME_DEPTH).is_none(), "{pc}");
+            assert!(lower(&program, pc, SOME_DEPTH).is_none(), "{pc}");
             assert!(!goes_to(&program, pc, SOME_DEPTH, &mut |_, _| {}), "{pc}");
         }
     }
@@ -3045,13 +3188,6 @@ mod tests {
     /// much as [`lower`] gives, with the same addresses to continue to.
     #[test]
     fn heads_are_found_for_every_entry_that_lowers() {
-        let table = Table {
-            heads: Box::new([]),
-            limits: Limits::MOST,
-            earn: true,
-            regions: Cell::new(0),
-            bytes: Cell::new(0),
-        };
         let mut lowered = 0;
         for source in LOOPS {
             let host = crate::host::TextHost::default();
@@ -3060,7 +3196,7 @@ mod tests {
                 for depth in [0, 1, 2, SOME_DEPTH, j::MOST_STACK as u8] {
                     let mut next = Vec::new();
                     let may = goes_to(&program, pc, depth, &mut |to, d| next.push((to, d)));
-                    let l = lower(&program, &table, pc, depth);
+                    let l = lower(&program, pc, depth);
                     assert_eq!(may, l.is_some(), "{source} {pc} {depth}");
                     if let Some(l) = l {
                         lowered += 1;

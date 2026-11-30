@@ -320,8 +320,9 @@ pub enum FastOp {
     },
     /// The start of a loop that may run as native code, the head of this
     /// number in [`Compiled::native`], which keeps the entry it replaced.
-    /// Where native code does not run, that entry runs. Only the VM puts
-    /// it there, after [`check`].
+    /// The VM stops before it and enters the native code. It stands only
+    /// in the entries the native code keeps for the VM to run, never in
+    /// [`Compiled::fast`].
     #[cfg(feature = "jit")]
     Native(u32),
 }
@@ -1738,7 +1739,7 @@ fn places(op: &FastOp, micro: &[Micro], place: &mut dyn FnMut(Var, usize)) -> bo
                 micro_places(m, place);
             }
         }
-        // Native code that belongs to another VM: this program runs unfused.
+        // No fuser makes it: a program that names one runs unfused.
         #[cfg(feature = "jit")]
         F::Native(_) => return false,
     }

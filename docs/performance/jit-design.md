@@ -112,10 +112,13 @@ returns when the next entry is outside the region, costs more than the
 budget left, or cannot do its work. A region that does not come back to its
 head is not compiled, because entering native code costs a call.
 
-The VM puts `FastOp::Native(n)` in place of the head's entry. `run_fused`
-calls region `n` there and continues from the `pc` it returns. Every other
-address keeps its interpreter entry, so the interpreter can continue from
-any address where native code stops.
+The VM keeps a copy of the program's entries with `FastOp::Native(n)` in
+place of the head's entry, and runs that copy. `run_fused` stops before a
+head the way it stops before a call; its caller enters region `n` and
+continues from the `pc` it returns
+([Entering native code outside the dispatch loop](#entering-native-code-outside-the-dispatch-loop)).
+Every other address keeps its interpreter entry, so the interpreter can
+continue from any address where native code stops.
 
 ### Entry kinds
 
@@ -280,7 +283,8 @@ compare where each slice ends, how it ends and what is printed.
 
 `run_code` runs fused code only when no debugger step, TRACE, watch,
 breakpoint, pending ON BREAK or work report (the speed model) is active.
-Native code runs inside `run_fused`, so the same tests turn it off.
+Native code is entered between two runs of `run_fused`, by its caller, so
+the same tests turn it off.
 `SB_JIT=0` in `smilebasic-check` (and `sb_core::jit::set_enabled`) makes no
 native code for programs loaded after it, to compare the same binary with
 and without it.
@@ -1231,8 +1235,7 @@ what it measured.
 
 ### What was chosen
 
-Native code does not make the call. It returns to `run_fused` before the
-call's entry, the interpreter makes the call with the code it has
+Native code does not make the call. It returns before the call's entry, the interpreter makes the call with the code it has
 (`run_fast`, `host_call`, `builtin_call`), and the entry after the call is
 a second way into the same region, a *resume point*. Three parts:
 
@@ -1316,8 +1319,8 @@ third candidate. It is the same design with more functions, more
   the `pc` and `left` it has today for an entry outside the region.
   `run_fused` tests the budget for the call's entry and stops for
   `run_fast`, the same as when it reaches the entry by itself. A resume
-  point is entered through `run_fused`'s own test of the replaced
-  entry's length, as a head is.
+  point is entered where `run_fused` stopped before it, after its test
+  of the entry's length, as a head is.
 - **Errors.** The call is made by `host_call` or `builtin_call` with its
   arguments on the VM's stack, so an error names the same argument and
   leaves the same stack. A failing stack entry returns `FAIL` at that
@@ -1331,8 +1334,8 @@ third candidate. It is the same design with more functions, more
   test, before any resume point runs.
 - **Callbacks and other slots.** After a call that leaves the running
   program in another slot, `run_fast` returns to `run_code`; a resume
-  point runs only when `run_fused` reaches its address in the program
-  that holds its table, and `enter` compares the address with the
+  point is entered only where `run_fused` stopped at its address in the
+  program that holds its table, and `enter` compares the address with the
   record's.
 - **Variables the call changes.** A command's results come back on the
   stack and are stored by the entries that follow; an array or string
@@ -1445,6 +1448,8 @@ such regions out, all on estimates in machine instructions
   enough for the interpreter to have spent about the cost of compiling
   it more than native code would have: entries times `COMPILE_COST`,
   divided by what the entries save in one pass, and at least 200 runs.
+  The runs are estimated from instructions run, not counted one by one
+  ([below](#entering-native-code-outside-the-dispatch-loop)).
   A loop of 64 entries that ran five times a frame was compiled after
   200 runs, for 21 ms, to save what 5,000 frames would pay back; it now
   waits for about 18,000 runs. VINT's loop still compiles in its first
@@ -1456,16 +1461,97 @@ such regions out, all on estimates in machine instructions
   instructions of the program per call, with six views) goes this way;
   SPMOVE's (69, with four) stays.
 
-A record has a `live` flag, which `run_fused` tests before it calls
-`enter`: a resume point is live while its loop has code that is not
-given up, a head until its loop fails to compile or is given up. A
-record that is not live costs that test and the run of the entry it
-replaced.
+A record is live or not: a resume point is live while its loop has code
+that is not given up, a head until its loop fails to compile or is given
+up. Only a live record stands in the entries the VM runs. The entry it
+replaced stands there otherwise, and the record costs nothing.
 
 The estimates are from two loops on one machine. They decide only
 time, never results (rule 2), and tests turn them off
 (`jit::set_earning`, `jit::set_hot_after`) so that every loop that can
 have a region is compared three ways.
+
+### Entering native code outside the dispatch loop
+
+The census of games showed the `jit` build's interpreter running up to
+6.7% more instructions than the default build's with native code off
+(S51_MEDAL4, which makes a host call every seven entries). Counts per
+function put all of it in `run_fast`, the function `run_fused` is
+inlined into. Builds with one part changed each took it apart:
+
+| Change to the `jit` build, native code off | S51_MEDAL4 against default |
+|---|---|
+| none | +6.7% |
+| the fuser's weight of a chain's step as in the default build | +6.7% |
+| the default build with `Value` as `#[repr(u8)]` | +0.4% |
+| `enter` given a second view of the variables | +6.7% |
+| `enter` marked cold | +7.3% |
+| no second run of the match on the replaced entry | +5.3% |
+| the `Native` arm stops the loop and does nothing else | +0.5% |
+
+The call of `Native::enter` in an arm of the match cost every other
+entry: with it, the dispatch kept `pc` and the next address in memory
+(two stores and a load per entry), and the start and end of `run_fused`
+grew. Nothing about the call's arguments mattered, only that it was
+there.
+
+So the call left the loop:
+
+- `run_fused` treats `FastOp::Native` like a call: it stops before it.
+  `run_fast` returns, and `run_larger`, between `run_code` and
+  `run_fast`, enters the native code (`Vm::enter_native`) and calls
+  `run_fast` again. Its inline part is one borrow and one test per
+  return of `run_fast`; the rest is out of line.
+- The entries `run_fused` runs are a copy of `Compiled::fast` kept with
+  the native code (`Native::entries`), which is never changed itself. A
+  live record stands in the copy; a record that goes out of use (a loop
+  that failed to compile or was given up, a resume point of one) gets
+  its entry back and costs nothing from then on. The VM borrows the
+  copy for each `run_fast`; records change it only between two.
+  `attach` makes the copy after `fuse::check`, from the entries it
+  checked, each time a VM takes a program, and a record only puts
+  `Native` in place of an entry's kind and the kind back. So every
+  entry `run_fused` runs names the places `check` bounded, which the
+  `unchecked-vars` view relies on.
+- Native code that is not entered leaves the entry to `step`
+  (`Entered::Declined`): a stack of another depth, a value that is not
+  a number, fewer variables than the code names, scratch space in use.
+  `step` costs more than the entry, so a record that declines 16 times
+  stands down.
+- A head whose loop is not compiled yet does not stop `run_fused` at
+  every run to count it. It is *set aside*: its entry stands in the
+  copy, the loop runs in the interpreter without stopping, and when the
+  head is put back (at the next head, at `run_larger`'s return, or
+  after as many instructions as the runs left to count would take) its
+  runs are the instructions run since, divided by the instructions
+  between two runs of the head. That number is measured a few times
+  first, by setting the head aside for its own entry alone and taking
+  the VM's count at its next run. One head is aside at a time, so a
+  loop inside it counts its own runs. The count is an estimate, and it
+  decides only when a loop is compiled.
+
+What it changed, x86-64, instructions per frame against the default
+build, native code off and on:
+
+| Program | Off, before | Off, after | On, before | On, after |
+|---|---|---|---|---|
+| S51_MEDAL4 | +6.7% | +1.9% | +9.0% | +1.9% |
+| TPERF VDEF | +6.0% | +2.2% | +5.2% | +2.2% |
+| TPERF VINT | +3.8% | +1.0% | -78.6% | -77.9% |
+| TPERF GARRAY | +3.6% | +1.2% | -33.3% | -32.0% |
+| TPERF GLINE | +2.2% | +0.6% | -3.9% | -1.7% |
+| TPERF SPMOVE | +0.6% | +0.2% | -1.0% | -0.5% |
+| four array statements and `SPOFS` | +5.7% | +1.7% | -19% | -13% |
+
+The interpreter's extra cost fell to between 0 and 2.2%. What is left is
+`Value`'s fixed layout (0.4 to 0.9%) and `run_larger`'s part of each
+return of `run_fast`, which shows in programs that go between fused
+code and `step` several times a statement. A loop that resumes after
+calls pays for the move: each entry into native code now starts and
+ends a `run_fused` more, about 160 instructions on top of the 350. The
+estimates of [What a region is worth](#what-a-region-is-worth) were
+left as they were: with `ENTER_COST` at 500 GLINE's loop gets no
+records, and it gains 1.7% of the frame with them.
 
 ### Numbers
 
@@ -1475,25 +1561,49 @@ checksums of all four builds are equal.
 
 | Scene | Default | `jit`, `SB_JIT=0` | Stage 3 | Stage 5 |
 |---|---|---|---|---|
-| SPMOVE | 77.622 | 78.056 | 77.851 | 76.876 |
-| GLINE | 20.079 | 20.518 | 20.311 | 19.288 |
-| GAME | 34.253 | 34.531 | 32.447 | 32.582 |
+| SPMOVE | 77.623 | 77.744 | 77.851 | 77.274 |
+| GLINE | 20.079 | 20.203 | 20.311 | 19.742 |
+| GAME | 34.252 | 34.348 | 32.445 | 32.499 |
 
-Over frames 3 to 83, VINT (1.905), VARRAY (2.252), GARRAY (9.397) and
-VREAL (3.252) are within 0.04 to 0.13 of stage 3, later by the wait
+Over frames 3 to 83, VINT (1.898), VARRAY (2.249), GARRAY (9.384) and
+VREAL (3.245) are within 0.03 to 0.12 of stage 3, later by the wait
 before compiling.
 
 SPMOVE's program is about 8.6 of its 77.6 million (the rest draws the
-sprites), so its gain of 0.75 is 9% of the program against the default
-build and 14% against the `jit` build's own interpreter. GLINE gains
-3.9% of the frame. GAME keeps stage 3's regions and gains nothing from
-this stage: its loops of GTRI and SPOFS are given up.
+sprites), so its gain of 0.35 is 4% of the program against the default
+build. GLINE gains 1.7% of the frame. GAME keeps stage 3's regions and
+gains nothing from this stage: its loops of GTRI and SPOFS are given
+up.
 
-Not measured yet: aarch64, the device, and the games of the census.
+The games of the census, whole frames over each game's measured frames,
+against the default build. The checksums are equal in every build.
+
+| Game | `jit`, `SB_JIT=0` | Stage 5 | Regions |
+|---|---|---|---|
+| S51_MEDAL4 | +1.9% | +1.9% | 1, given up |
+| NEON_DRIFTWAY | +0.2% | -0.4% | 7, 3 given up |
+| SOLIDGUNNER_V | +0.3% | +0.4% | 2, 1 given up |
+| OTAKA_PAC | +0.3% | +0.3% | 1, given up |
+| ELE2020 | +0.0% | +0.0% | none |
+| NK8_ROGUE2020 | +0.0% | -0.2% | 5 |
+| FINITI | +0.2% | +0.3% | 1 |
+| MAMANATSU | +0.0% | +0.2% | 1 |
+| TENSMA | +0.1% | +2.8% | 1, given up |
+| RYUSI | +0.1% | -0.5% | 2, 1 given up |
+| MOH_MOHAN | +0.5% | -0.3% | 2, 1 given up |
+
+No game gains more than half a percent of its frame. Their loops are
+short stretches between DEF calls, GOSUBs and host commands, and most
+of a frame is the commands themselves. TENSMA's 2.8% is one region of
+64 entries, compiled inside the measured frames and then given up, not
+a cost per frame. NEON_DRIFTWAY compiles for 105 ms in all, 85 ms of
+it one region of 239 KB: on a handheld that is several frames.
+
+Not measured yet: aarch64 and the device.
 
 ### Limits
 
-- A call costs about 350 instructions and a view 80. Less needs another
+- A call costs about 510 instructions and a view 80. Less needs another
   structure (the helper call, with its longer argument), not more
   trimming of `enter`.
 - `INC M%[J]` and `DEC` push their array, so native code leaves before
@@ -1501,10 +1611,12 @@ Not measured yet: aarch64, the device, and the games of the census.
   resumes at the next statement if that pays.
 - The `jit` build's interpreter runs more instructions than the
   default build's where native code does not apply: with `SB_JIT=0`,
-  0.6% of SPMOVE's frame and 6.0% of VDEF's. Stage 5 added to it: VDEF
-  with native code on ran 2.9% over the default build at stage 3 and
-  runs 5.2% over it now, with the `live` test and a larger `Native` arm
-  in `run_fused`. This is the next thing to take apart.
+  0.2% of SPMOVE's frame and 2.2% of VDEF's, after
+  [the call of native code left the dispatch loop](#entering-native-code-outside-the-dispatch-loop).
+- A region can take long to compile, and one that is given up soon
+  after was compiled for nothing (NEON_DRIFTWAY, TENSMA above). The
+  wait before compiling weighs what a region would save, not how long
+  one compilation holds a frame.
 - A region is at most 64 entries. A loop with calls spends them faster,
   since its arguments are entries of their own.
 - A resume point is a head record: the 1,024 records per program cover
@@ -1535,9 +1647,10 @@ aarch64 yet.
 
 ### What is left
 
-The census of the ten games with this stage, to see which loops it
-reaches; instruction counts on aarch64 and times on the device, with a
-kit for it; the `jit` build's interpreter cost.
+Instruction counts on aarch64 and times on the device, with a kit for
+it. For the games: what their loops spend in DEF calls and GOSUBs, to
+see whether running those natively would reach them, and a limit on
+what one compilation may hold up a frame.
 
 ## Rules for work on native code
 

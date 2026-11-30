@@ -1535,7 +1535,7 @@ impl Vm {
                     .get(self.pc)
                     // `!=` would call FastOp's PartialEq on every step.
                     .is_some_and(|f| !matches!(f.op, FastOp::Slow))
-                && let Some((pc, outcome)) = self.run_fast(&program, stop, host)
+                && let Some((pc, outcome)) = self.run_larger(&program, stop, host)
             {
                 if let Some(end) = self.settle(pc, outcome, host) {
                     return end;
@@ -1646,6 +1646,102 @@ impl Vm {
         }
     }
 
+    /// [`Vm::run_fast`], with the loops that have native code running it.
+    #[cfg(not(feature = "jit"))]
+    #[inline(always)]
+    fn run_larger(
+        &mut self,
+        program: &Compiled,
+        stop: u64,
+        host: &mut dyn Host,
+    ) -> Option<(usize, Result<Option<Status>>)> {
+        self.run_fast(program, stop, host)
+    }
+
+    /// [`Vm::run_fast`], with the loops that have native code running it:
+    /// `run_fast` stops before a live head, as it does before what `step`
+    /// runs. The entries are borrowed for `run_fast` alone, here rather
+    /// than in it, where the borrow would cost every call. Only what
+    /// every return of `run_fast` needs is inline.
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn run_larger(
+        &mut self,
+        program: &Compiled,
+        stop: u64,
+        host: &mut dyn Host,
+    ) -> Option<(usize, Result<Option<Status>>)> {
+        {
+            let entries = program.native.entries();
+            let outcome = self.run_fast(program, &entries, stop, host);
+            let head = matches!(entries.get(self.pc), Some(f) if matches!(f.op, FastOp::Native(_)));
+            if outcome.is_some() || !head {
+                return outcome;
+            }
+        }
+        self.run_natively(program, stop, host)
+    }
+
+    /// [`Vm::run_larger`] from a live head on: its native code runs, and
+    /// `run_fast` goes on behind it. A head that is still counting its
+    /// runs is set aside for as many instructions as that many runs take,
+    /// and `run_fast` runs the entry it replaced. Entering native code or
+    /// setting a head aside changes the entries, so neither happens
+    /// while they are borrowed.
+    #[cfg(feature = "jit")]
+    #[inline(never)]
+    fn run_natively(
+        &mut self,
+        program: &Compiled,
+        stop: u64,
+        host: &mut dyn Host,
+    ) -> Option<(usize, Result<Option<Status>>)> {
+        let outcome = self.run_from_head(program, stop, host);
+        program.native.put_back(self.executed);
+        outcome
+    }
+
+    #[cfg(feature = "jit")]
+    #[inline(always)]
+    fn run_from_head(
+        &mut self,
+        program: &Compiled,
+        stop: u64,
+        host: &mut dyn Host,
+    ) -> Option<(usize, Result<Option<Status>>)> {
+        use crate::jit::Entered;
+        // Where the count of the head set aside ends.
+        let mut limit = stop;
+        loop {
+            let at = program.native.entries().get(self.pc).copied()?;
+            match at.op {
+                FastOp::Native(head) => match self.enter_native(program, head, stop)? {
+                    Entered::Ran { .. } => {}
+                    Entered::Counting => {
+                        limit = (program.native).set_aside(head, self.executed, stop)?;
+                    }
+                    Entered::Failed { .. } | Entered::Declined => return None,
+                },
+                // The count ended: the head stands again.
+                _ if limit < stop && u64::from(at.len) > limit.saturating_sub(self.executed) => {
+                    program.native.put_back(self.executed);
+                    limit = stop;
+                }
+                _ => return None,
+            }
+            if self.executed >= stop {
+                return None;
+            }
+            // Native code may have run past the limit, which `run_fast`
+            // takes for the count it stops at: never one behind.
+            let entries = program.native.entries();
+            let outcome = self.run_fast(program, &entries, limit.max(self.executed), host);
+            if outcome.is_some() {
+                return outcome;
+            }
+        }
+    }
+
     /// Runs [`Compiled::fast`] until the budget is spent or something needs
     /// [`Vm::step`]: anything other than plain work on numbers, DEF calls
     /// within the slot and host calls, every failure included. An entry that
@@ -1653,19 +1749,35 @@ impl Vm {
     /// continues from the same place. A host call is made here the same way
     /// `step` makes it. Any outcome of it other than continuing is returned
     /// with the instruction's address, for [`Vm::settle`].
+    #[cfg_attr(feature = "jit", inline(never))]
     fn run_fast(
         &mut self,
         program: &Compiled,
+        #[cfg(feature = "jit")] entries: &[crate::fuse::Fast],
         stop: u64,
         host: &mut dyn Host,
     ) -> Option<(usize, Result<Option<Status>>)> {
         loop {
             // The call is read again here rather than handed back, which
             // keeps it out of the registers of `run_fused`'s other entries.
-            if !self.run_fused(program, stop) {
-                return None;
-            }
-            let fast = program.fast[self.pc];
+            #[cfg(not(feature = "jit"))]
+            let fast = {
+                if !self.run_fused(program, stop) {
+                    return None;
+                }
+                program.fast[self.pc]
+            };
+            // A live head is left to `run_larger`, like what `step` runs.
+            #[cfg(feature = "jit")]
+            let fast = {
+                if !self.run_fused(program, entries, stop) {
+                    return None;
+                }
+                match entries.get(self.pc) {
+                    Some(fast) if !matches!(fast.op, FastOp::Native(_)) => *fast,
+                    _ => return None,
+                }
+            };
             // The Nops of a FOR may lead the call in its entry.
             let nops = usize::from(fast.len) - 1;
             self.pc += nops;
@@ -1699,11 +1811,70 @@ impl Vm {
         }
     }
 
+    /// Enters the native code of record `head`, which stands at `self.pc`,
+    /// and continues where it stopped. `None` if the entry the head
+    /// replaced does not fit the budget or the running DEF lacks its
+    /// variables: `step` continues, as after `run_fast`.
+    #[cfg(feature = "jit")]
+    fn enter_native(
+        &mut self,
+        program: &Compiled,
+        head: u32,
+        stop: u64,
+    ) -> Option<crate::jit::Entered> {
+        let replaced = program.fast.get(self.pc)?;
+        let Vm {
+            stack,
+            globals,
+            frames,
+            locals,
+            pc: at,
+            executed,
+            execs,
+            ..
+        } = self;
+        let (_, _, base) = innermost(frames, locals);
+        let places = crate::fuse::global_places(program);
+        if !Vars::fits(globals, places) {
+            return None;
+        }
+        let mut vars = Vars::new(&mut globals[..], &mut locals[base..], places);
+        let left = stop.saturating_sub(*executed);
+        if u64::from(replaced.len) > left || !vars.covers(replaced) {
+            return None;
+        }
+        // The stack of the running DEF or program starts where its call,
+        // or the EXEC that started it, left it.
+        let on = crate::jit::Stack {
+            above: |stack: &[Value]| {
+                let base = match (execs.last(), frames.last()) {
+                    (Some(e), _) if frames.len() <= e.frames => e.stack,
+                    (_, Some(f)) => f.stack_base,
+                    (_, None) => 0,
+                };
+                stack.len().saturating_sub(base)
+            },
+            values: stack,
+        };
+        let entered = (program.native).enter(program, head, &mut vars, on, *at, left);
+        if let crate::jit::Entered::Ran { pc, left } | crate::jit::Entered::Failed { pc, left } =
+            entered
+        {
+            (*at, *executed) = (pc, stop - left);
+        }
+        Some(entered)
+    }
+
     /// [`Vm::run_fast`] up to a builtin or host call. DEF calls and returns
     /// within the slot are made here, the same way [`Vm::enter_def_on_stack`]
     /// and [`Vm::return_op`] make them.
     #[inline(always)]
-    fn run_fused(&mut self, program: &Compiled, stop: u64) -> bool {
+    fn run_fused(
+        &mut self,
+        program: &Compiled,
+        #[cfg(feature = "jit")] entries: &[crate::fuse::Fast],
+        stop: u64,
+    ) -> bool {
         let Vm {
             stack,
             globals,
@@ -1716,8 +1887,6 @@ impl Vm {
             executed,
             def_calls,
             call_idx,
-            #[cfg(feature = "jit")]
-            execs,
             ..
         } = self;
         let slot = *slot;
@@ -1735,29 +1904,12 @@ impl Vm {
         let mut left = stop.saturating_sub(*executed);
         // Whether it stopped before a builtin or host call.
         let mut call = false;
-        // The `match` on an entry's kind. With the `jit` feature it sits in
-        // a loop that a head repeats once on another entry. Without the
-        // feature it is the `match` alone, unchanged from a default build
-        // before native code (other forms moved its instruction counts).
-        macro_rules! entry_loop {
-            ($label:lifetime, $entry:ident = $init:expr, $($arms:tt)*) => {
-                #[cfg(feature = "jit")]
-                {
-                    let mut $entry: &crate::fuse::Fast = $init;
-                    $label: loop {
-                        match $entry.op {
-                            $($arms)*
-                        }
-                        break $label;
-                    }
-                }
-                #[cfg(not(feature = "jit"))]
-                match $init.op {
-                    $($arms)*
-                }
-            };
-        }
-        'run: while let Some(fast) = program.fast.get(pc) {
+        // With the `jit` feature the entries are those of
+        // `Native::entries`: a live head stands in them for the entry it
+        // replaced.
+        #[cfg(not(feature = "jit"))]
+        let entries = &program.fast[..];
+        'run: while let Some(fast) = entries.get(pc) {
             let len = u64::from(fast.len);
             if len > left {
                 break 'run;
@@ -1806,47 +1958,8 @@ impl Vm {
                     }
                 }};
             }
-            // A loop's head that does not run native code repeats the match
-            // once, on the entry it replaced.
-            entry_loop! {'entry, entry = fast,
+            match fast.op {
                 FastOp::Slow => break 'run,
-                // A loop with native code runs that code and continues from
-                // where it stops. A failure goes to `step`, the same as a
-                // chain's failure.
-                #[cfg(feature = "jit")]
-                FastOp::Native(head) => {
-                    if let Some(original) = program.native.asleep(head, pc) {
-                        entry = original;
-                        continue 'entry;
-                    }
-                    // The stack of the running DEF or program starts where
-                    // its call, or the EXEC that started it, left it.
-                    let on = crate::jit::Stack {
-                        above: |stack: &[Value]| {
-                            let base = match (execs.last(), frames.last()) {
-                                (Some(e), _) if frames.len() <= e.frames => e.stack,
-                                (_, Some(f)) => f.stack_base,
-                                (_, None) => 0,
-                            };
-                            stack.len().saturating_sub(base)
-                        },
-                        values: stack,
-                    };
-                    match program.native.enter(program, head, &mut vars, on, pc, left) {
-                        crate::jit::Entered::Ran { pc: to, left: rest } => {
-                            (pc, left) = (to, rest);
-                            continue 'run;
-                        }
-                        crate::jit::Entered::Failed { pc: to, left: rest } => {
-                            (pc, left) = (to, rest);
-                            break 'run;
-                        }
-                        crate::jit::Entered::Interpret(original) => {
-                            entry = original;
-                            continue 'entry;
-                        }
-                    }
-                }
                 FastOp::Nop => {}
                 FastOp::Push(a) => push_copy(stack, get(&vars, a)),
                 FastOp::Push2(a, b) => {
@@ -2080,6 +2193,13 @@ impl Vm {
                     next = frame.return_pc;
                     (stack_taken, gosub_base, base) = innermost(frames, locals);
                     vars = Vars::new(&mut globals[..], &mut locals[base..], places);
+                }
+                // A head's native code is entered by `run_larger`: here,
+                // the call would cost every other entry.
+                #[cfg(feature = "jit")]
+                FastOp::Native(_) => {
+                    call = true;
+                    break 'run;
                 }
                 FastOp::Host { .. } | FastOp::Call { .. } | FastOp::CallbackNext(_) => {
                     call = true;
