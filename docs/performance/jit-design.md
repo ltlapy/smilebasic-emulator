@@ -1601,6 +1601,67 @@ it one region of 239 KB: on a handheld that is several frames.
 
 Not measured yet: aarch64 and the device.
 
+### What ends native code in the games
+
+Counted to decide whether DEF calls and GOSUBs in native code would
+reach the games: an instrumented build classed every fused entry and
+single step the games ran over their measured frames. A *stretch* is
+the program's instructions between two entries that end native code.
+Running a stretch natively pays when it is longer than the cost of
+entering (510 machine instructions) divided by what an instruction of
+the program saves, taken here as three quarters of what the
+interpreter spends on one in that game.
+
+| Game | Entries with a native form | DEF calls | GOSUB, RETURN | Host commands | Other builtins | Other, `step` | Mean stretch | With DEF and GOSUB native | Pays from |
+|---|---|---|---|---|---|---|---|---|---|
+| S51_MEDAL4 | 90.5% | 0.0% | 0.0% | 9.5% | 0.0% | 0.0% | 9.5 | 9.5 | 16 |
+| NEON_DRIFTWAY | 79.0% | 0.3% | 1.7% | 2.1% | 1.1% | 15.6% | 22.9 | 21.6 | 39 |
+| SOLIDGUNNER_V | 59.0% | 30.3% | 2.3% | 3.9% | 1.4% | 3.0% | 5.9 | 11.9 | 22 |
+| OTAKA_PAC | 74.8% | 8.0% | 4.5% | 9.0% | 0.0% | 3.7% | 4.2 | 7.0 | 14 |
+| ELE2020 | 89.9% | 1.5% | 0.8% | 2.8% | 0.8% | 4.2% | 11.0 | 12.9 | 15 |
+| NK8_ROGUE2020 | 98.8% | 0.1% | 0.1% | 0.5% | 0.1% | 0.4% | 94.7 | 105.4 | 5 |
+| FINITI | 81.7% | 0.8% | 0.9% | 0.4% | 5.2% | 11.0% | 6.8 | 7.5 | 11 |
+| MAMANATSU | 91.1% | 0.8% | 0.9% | 5.9% | 0.1% | 1.2% | 13.3 | 13.7 | 66 |
+| TENSMA | 87.0% | 0.0% | 0.1% | 1.0% | 0.0% | 12.0% | 7.7 | 7.7 | 16 |
+| RYUSI | 99.9% | 0.0% | 0.0% | 0.1% | 0.0% | 0.0% | 814.6 | 814.6 | 23 |
+| MOH_MOHAN | 81.0% | 0.0% | 0.0% | 11.4% | 1.3% | 6.4% | 5.8 | 5.8 | 1 |
+
+The shares are of the program's instructions; the stretches are in
+them too.
+
+Upper bounds on the gain, in percent of the frame's machine
+instructions: every stretch long enough to pay runs natively, loops
+or not, with no limit on a region's size and nothing spent compiling.
+
+| Game | Stage 5, measured | Bound as built | DEF and GOSUB native | No call ends a region |
+|---|---|---|---|---|
+| S51_MEDAL4 | +1.9% | 0.0% | 0.0% | 37.4% |
+| NEON_DRIFTWAY | -0.4% | 1.0% | 1.1% | 1.8% |
+| SOLIDGUNNER_V | +0.4% | 0.3% | 1.4% | 4.8% |
+| OTAKA_PAC | +0.3% | 0.6% | 0.8% | 4.6% |
+| ELE2020 | +0.0% | 0.2% | 0.3% | 0.5% |
+| NK8_ROGUE2020 | -0.2% | 2.2% | 2.2% | 2.4% |
+| FINITI | +0.3% | 1.5% | 1.7% | 4.1% |
+| MAMANATSU | +0.2% | 0.0% | 0.0% | 0.2% |
+| TENSMA | +2.8% | 0.4% | 0.4% | 1.0% |
+| RYUSI | -0.5% | 1.1% | 1.1% | 1.2% |
+| MOH_MOHAN | -0.3% | 1.7% | 1.7% | 2.2% |
+
+- DEF calls and GOSUBs in native code would not reach the games. Only
+  SOLIDGUNNER_V spends much of its program in DEF calls (30%), and
+  with them native its stretches double to 12 instructions, still
+  half of what pays; its bound moves from 0.3% to 1.4% of the frame.
+  Every other game moves by 0.3% or less.
+- What ends native code in the games is the host command or builtin
+  every 4 to 23 instructions of the program, at 510 machine
+  instructions for leaving and entering again. The bound without that
+  cost is where the room is: S51_MEDAL4 37%, three games between 4
+  and 5%.
+- In nine of the eleven the program is under 15% of the frame's
+  instructions on a PC, where the frame includes composing the screen
+  in software; the rest is drawing. No form of native code moves
+  those frames by more than a few percent.
+
 ### Limits
 
 - A call costs about 510 instructions and a view 80. Less needs another
@@ -1648,9 +1709,10 @@ aarch64 yet.
 ### What is left
 
 Instruction counts on aarch64 and times on the device, with a kit for
-it. For the games: what their loops spend in DEF calls and GOSUBs, to
-see whether running those natively would reach them, and a limit on
-what one compilation may hold up a frame.
+it. A limit on what one compilation may hold up a frame. For the
+games, only calls made from native code would change the picture
+([What ends native code in the games](#what-ends-native-code-in-the-games)),
+which is the structure this stage decided against.
 
 ## Rules for work on native code
 
