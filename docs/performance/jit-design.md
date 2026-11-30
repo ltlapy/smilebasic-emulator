@@ -1708,6 +1708,11 @@ aarch64 yet.
 
 ### What is left
 
+Work on native code stopped after this stage, on the numbers above:
+the games do not gain, and what would reach them is the structure this
+stage decided against. The feature stays in the tree, off by default.
+Left undone, for whoever takes it up again:
+
 Instruction counts on aarch64 and times on the device, with a kit for
 it. A limit on what one compilation may hold up a frame. For the
 games, only calls made from native code would change the picture
@@ -1833,8 +1838,9 @@ about 10% counts only where the instruction counts move with it.
    VREAL (`SQR`, `SIN`), `ABS`, `MIN`, `MAX` in game loops. Expected:
    VREAL 7.1 to about 3 to 4 ms (an estimate); the helpers' calls cost more than the
    operators, so less than VINT's factor.
-5. **Calls.** In progress, on instruction counts alone (the stage 3
-   device run is owed; see rule 17). Regions that leave for a host
+5. **Calls.** Built, on instruction counts alone (the stage 3 device
+   run is owed; see rule 17), and the work stopped here: the feature
+   stays off by default. Regions that leave for a host
    command or a builtin call and continue after it, with native forms
    of the stack entries their arguments use
    ([Regions that continue after calls](#regions-that-continue-after-calls)).
@@ -1843,9 +1849,12 @@ about 10% counts only where the instruction counts move with it.
    a census shows they free a clear share: a DEF call is about 300
    aarch64 instructions of frame work that stays with the interpreter.
    Measured on x86-64: a loop of four array statements and SPOFS runs
-   19% fewer instructions, SPMOVE's program about 9%, GLINE's frame
-   3.9%; GAME gains nothing more. The commands' own work stays, and a
-   call costs about 350 instructions.
+   13% fewer instructions, SPMOVE's program about 4%, GLINE's frame
+   1.7%; GAME gains nothing more. The commands' own work stays, and a
+   call costs about 510 instructions. No game of the census gains more
+   than half a percent of its frame, and DEF calls and GOSUBs in native
+   code would not change that
+   ([What ends native code in the games](#what-ends-native-code-in-the-games)).
 
 Sensible places to stop: after stage 2, if programs people run are not
 the integer and real loops it covers (its gain on GAME is nil); after stage
