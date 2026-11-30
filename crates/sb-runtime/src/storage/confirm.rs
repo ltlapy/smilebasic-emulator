@@ -81,7 +81,7 @@ pub fn erase_confirm(slot: Option<usize>, unsaved: &[usize]) -> Confirm {
     Confirm {
         title: "Erase programs".to_string(),
         lines,
-        accept: "Erase",
+        accept: "Discard",
         accept_first: false,
     }
 }

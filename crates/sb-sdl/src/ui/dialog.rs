@@ -716,7 +716,7 @@ mod tests {
     #[test]
     fn buttons_answer_clicks() {
         let lines = vec!["Erase the program in slot 1.".to_string()];
-        let mut d = Dialog::new("Erase programs", lines, "Erase", (1280, 720));
+        let mut d = Dialog::new("Erase programs", lines, "Discard", (1280, 720));
         let (quit, cancel) = (d.button(0), d.button(1));
         assert!(quit.x + quit.w < cancel.x, "Quit sits left of Cancel");
         assert!(cancel.x + cancel.w <= d.frame().x + d.frame().w);

@@ -48,7 +48,7 @@ use crate::{
     windows::file_dialogs::load_edited, windows::file_dialogs::save_edited,
     windows::settings_window, windows::shortcuts,
 };
-use sb_runtime::storage::confirm::{Confirm, erase_confirm};
+use sb_runtime::storage::confirm::erase_confirm;
 
 /// The loop's next step once a screen has taken an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,11 +165,7 @@ pub fn dialog(
             if unsaved.is_empty() {
                 machine.new_slots(slot);
             } else {
-                let confirm = Confirm {
-                    accept: "Discard",
-                    ..erase_confirm(slot, &unsaved)
-                };
-                let open = Dialog::ask(&confirm, size);
+                let open = Dialog::ask(&erase_confirm(slot, &unsaved), size);
                 screens.dialog = Some((open, Asking::Erase(slot)));
             }
         }
