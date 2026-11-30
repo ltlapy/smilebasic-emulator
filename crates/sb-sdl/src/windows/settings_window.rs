@@ -843,7 +843,7 @@ impl SettingsWindow {
                         row.label,
                         tool_label(&settings.tools[n])
                     );
-                    fit(&label, (r.w - 2 * PAD) / CHAR)
+                    cut_to_chars(&label, (r.w - 2 * PAD) / CHAR)
                 }
             };
             draw_text(fb, font, r.x + PAD, r.y + 4, &label, TEXT);
@@ -880,7 +880,7 @@ impl SettingsWindow {
 }
 
 /// `text` cut to `chars` characters, ending in "..." when cut.
-fn fit(text: &str, chars: u32) -> String {
+fn cut_to_chars(text: &str, chars: u32) -> String {
     let chars = chars as usize;
     if text.chars().count() <= chars {
         return text.to_string();
@@ -1028,8 +1028,8 @@ mod tests {
     fn tool_labels() {
         assert_eq!(tool_label(""), "(none)");
         assert_eq!(tool_label("#TOOL/SBSMILE.PRG"), "#TOOL/SBSMILE.PRG");
-        assert_eq!(fit("F9 tool: /A.PRG", 20), "F9 tool: /A.PRG");
-        assert_eq!(fit("F9 tool: /ABCDEFGH.PRG", 12), "F9 tool: ...");
+        assert_eq!(cut_to_chars("F9 tool: /A.PRG", 20), "F9 tool: /A.PRG");
+        assert_eq!(cut_to_chars("F9 tool: /ABCDEFGH.PRG", 12), "F9 tool: ...");
     }
 
     #[test]

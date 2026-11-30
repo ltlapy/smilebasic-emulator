@@ -50,12 +50,12 @@ impl Picture {
     /// whole number of times, so that its pixels stay square, or else
     /// shrunk.
     pub fn fitted(pixels: &[u32], (w, h): (u32, u32), room: (u32, u32)) -> Picture {
-        Picture::scaled(pixels, (w, h), fit((w, h), room))
+        Picture::scaled(pixels, (w, h), fitted_size((w, h), room))
     }
 }
 
 /// Returns the size that [`Picture::fitted`] shows `(w, h)` at in `room`.
-pub fn fit((w, h): (u32, u32), (room_w, room_h): (u32, u32)) -> (u32, u32) {
+pub fn fitted_size((w, h): (u32, u32), (room_w, room_h): (u32, u32)) -> (u32, u32) {
     let (w, h) = (w.max(1), h.max(1));
     let times = (room_w / w).min(room_h / h);
     if times >= 1 {
@@ -218,10 +218,14 @@ mod tests {
 
     #[test]
     fn pictures_fit_and_scale() {
-        assert_eq!(fit((40, 40), (64, 64)), (40, 40), "grows only whole times");
-        assert_eq!(fit((40, 40), (80, 100)), (80, 80));
-        assert_eq!(fit((512, 256), (128, 128)), (128, 64));
-        assert_eq!(fit((256, 512), (128, 128)), (64, 128));
+        assert_eq!(
+            fitted_size((40, 40), (64, 64)),
+            (40, 40),
+            "grows only whole times"
+        );
+        assert_eq!(fitted_size((40, 40), (80, 100)), (80, 80));
+        assert_eq!(fitted_size((512, 256), (128, 128)), (128, 64));
+        assert_eq!(fitted_size((256, 512), (128, 128)), (64, 128));
         let p = Picture::scaled(&[1, 2, 3, 4], (2, 2), (4, 4));
         assert_eq!(&p.pixels[..4], [1, 1, 2, 2]);
         assert_eq!(&p.pixels[12..], [3, 3, 4, 4]);
