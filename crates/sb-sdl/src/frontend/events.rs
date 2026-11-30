@@ -939,7 +939,8 @@ pub fn pause_hotkeys(
                 button: Button::Start,
                 ..
             } if !web::IN_BROWSER
-                && inputs.hotkeys.start_down(true, select) == simple_ui::Start::Quit =>
+                && inputs.hotkeys.start_down(true, select)
+                    == crate::input::hotkeys::Start::Quit =>
             {
                 (screens.pause_menu, inputs.plus_down, *quit) = (None, None, true);
                 return true;

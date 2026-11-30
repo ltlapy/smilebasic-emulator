@@ -123,51 +123,6 @@ pub fn screen_filter(choice: SimpleUiFilter, mode: &ScreenMode, (w, h): (f32, f3
     }
 }
 
-/// The purpose of a press of Start.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Start {
-    /// With Select held and the Simple UI on: quit the emulator, the same
-    /// as the frontends of such handhelds do.
-    Quit,
-    /// The + button, as usual.
-    Plus,
-}
-
-/// The state that the Simple UI's hotkeys remember. Whether Select is held
-/// comes from the one place that tracks it, the `Select` of the right-stick
-/// mouse.
-#[derive(Debug, Default)]
-pub struct Hotkeys {
-    /// The Start held now was pressed with Select, so its release is not a
-    /// release of the + button.
-    select_start: bool,
-}
-
-impl Hotkeys {
-    /// A was pressed. Returns true when, with Select held and the Simple UI
-    /// on, it opens or closes the pause menu and is not a press of A.
-    pub fn a_down(&self, simple_ui: bool, select: bool) -> bool {
-        simple_ui && select
-    }
-
-    /// Start was pressed.
-    pub fn start_down(&mut self, simple_ui: bool, select: bool) -> Start {
-        if simple_ui && select {
-            self.select_start = true;
-            Start::Quit
-        } else {
-            Start::Plus
-        }
-    }
-
-    /// Start was released. Returns false when that Start was pressed with
-    /// Select, so that its release does not act as a release of the +
-    /// button.
-    pub fn start_up(&mut self) -> bool {
-        !std::mem::take(&mut self.select_start)
-    }
-}
-
 /// The label of a button in a hint: its name, or an arrow for the D-pad.
 #[derive(Clone, Copy)]
 enum Cap {

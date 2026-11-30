@@ -240,26 +240,6 @@ fn auto_smooths_a_smaller_screen_and_keeps_pixels_sharp_otherwise() {
     assert_eq!(program(&small), Filter::Bilinear);
 }
 
-#[test]
-fn select_and_a_open_the_menu_select_and_start_quit_and_start_alone_is_plus() {
-    let mut keys = Hotkeys::default();
-    assert!(!keys.a_down(true, false));
-    assert_eq!(keys.start_down(true, false), Start::Plus);
-    assert!(keys.start_up(), "its release is the + button's");
-    assert!(keys.a_down(true, true));
-    assert_eq!(keys.start_down(true, true), Start::Quit);
-    // Its release is not a release of the + button, even when Select
-    // is released first.
-    assert!(!keys.start_up());
-    assert!(!keys.a_down(true, false));
-    assert_eq!(keys.start_down(true, false), Start::Plus);
-    assert!(keys.start_up());
-    // On the desktop, Select changes nothing.
-    assert!(!keys.a_down(false, true));
-    assert_eq!(keys.start_down(false, true), Start::Plus);
-    assert!(keys.start_up());
-}
-
 fn menu_settings() -> MenuSettings {
     MenuSettings::of(&Settings::default())
 }

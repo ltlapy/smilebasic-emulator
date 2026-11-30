@@ -8,8 +8,8 @@ use sdl3::event::Event;
 use sdl3::gamepad::{Axis, Button};
 
 use crate::input::controls::{self, Controls};
+use crate::input::hotkeys::Hotkeys;
 use crate::input::pad_repeat::{Dir, PadRepeat};
-use crate::windows::simple_ui;
 
 /// The `input_screen` number when none of the emulator's screens takes the
 /// input.
@@ -35,7 +35,7 @@ pub struct Inputs {
     pub controls: Controls,
     pub typing: controls::typing::Typing,
     /// Select, for the Simple UI's menu and quitting.
-    pub hotkeys: simple_ui::Hotkeys,
+    pub hotkeys: Hotkeys,
     /// Holding the pad's up or down repeats in the projects, and the left
     /// stick works as the pad there.
     pub pad_repeat: PadRepeat,
@@ -60,7 +60,7 @@ impl Inputs {
         Inputs {
             controls,
             typing: controls::typing::Typing::default(),
-            hotkeys: simple_ui::Hotkeys::default(),
+            hotkeys: Hotkeys::default(),
             pad_repeat: PadRepeat::default(),
             pad_screen: NO_SCREEN,
             pad_ticked_at: Instant::now(),

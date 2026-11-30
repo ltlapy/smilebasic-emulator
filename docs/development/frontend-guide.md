@@ -15,7 +15,7 @@ device and the SoundFont), `console.rs` (the console of a Windows build),
 | Folder | What it holds |
 |---|---|
 | `frontend/` | The loop's bookkeeping: the screens and their order (`screens.rs`), what they do with an event (`events.rs`, `events/`), where a program returns (`home.rs`), running frames (`frames.rs`), pacing, the standby thread, placement, the windows' sizes, the clipboard, and the drawing of each window's UI (`draw.rs`) |
-| `input/` | What programs read of controllers, keys and the mouse (`controls.rs`, `controls/typing.rs`), what the frontend keeps of them (`inputs.rs`), what keys stand for (`keys.rs`), the pad's repeat and the right-stick mouse |
+| `input/` | What programs read of controllers, keys and the mouse (`controls.rs`, `controls/typing.rs`), what the frontend keeps of them (`inputs.rs`), what keys stand for (`keys.rs`), the pad's repeat, the Simple UI's hotkeys (`hotkeys.rs`) and the right-stick mouse |
 | `render/` | Renderers and their recovery, the frame textures, the GPU path (`gpu.rs`, `gpu/`), the layers drawn over the screens and the drawn cursor |
 | `ui/` | Drawing at display resolution (`ui.rs` itself) and what the windows share: dialogs and buttons, the menu bar, the right-click menu, the text field, the notices |
 | `windows/` | The emulator's own windows: Projects (`projects.rs`, `projects/`) and its viewers, the package window, the Simple UI (`simple_ui.rs`, `simple_ui/`), the file dialogs, settings, shortcuts, colors, and a program's DIALOG |
@@ -71,7 +71,7 @@ struct fits.
 | What a key or a click does that no screen took: in the program, the editor, the debugger's panel, DIRECT mode, on the menu bar | `events::below::below_screens` (`frontend/events/below.rs`), in the place its order gives |
 | What a menu bar item does | `events::actions::menu_action` (`frontend/events/actions.rs`) |
 | A key that does what a menu item does | The key gives the `Action` (`debug_key`, `events::below::editor_ctrl_action`), `below_screens` returns it, and the loop calls `menu_action` |
-| The Simple UI's hotkeys (Select+A, Select+Start, F8) | `events::pause_hotkeys` |
+| The Simple UI's hotkeys (Select+A, Select+Start, F8) | `events::pause_hotkeys`; what they remember between events is `input/hotkeys.rs` |
 | The screen a program returns to when it ends, after Projects, the game list or a package ran it, and the wait for A after its error | `frontend/home.rs` (`Home::follow`, `Home::waiting_event`) |
 | Running the program's frames in an iteration, and the guard against a panic in one | `frontend/frames.rs` (`run_frames`, `FrameGuard`) |
 | Whether Select is held | `stick_mouse::Select` (`input/stick_mouse.rs`), the only place that follows it |

@@ -2,6 +2,7 @@
 //! and what the frontend keeps of them for its own screens.
 
 pub mod controls;
+pub mod hotkeys;
 pub mod inputs;
 pub mod keys;
 pub mod pad_repeat;
