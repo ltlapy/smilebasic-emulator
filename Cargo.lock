@@ -638,7 +638,7 @@ checksum = "fa4bcfea87b1b7f7a4c3eecc18934a88943b0cd3c16b69965aed94ffa4868954"
 
 [[package]]
 name = "sb-check"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sb-profiles",
  "sb-runtime",
@@ -646,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "sb-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sb-jit",
  "stacker",
@@ -654,14 +654,14 @@ dependencies = [
 
 [[package]]
 name = "sb-import"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sb-runtime",
 ]
 
 [[package]]
 name = "sb-jit"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cranelift-codegen",
  "cranelift-frontend",
@@ -670,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "sb-profiles"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sb-core",
  "sb-runtime",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "sb-runtime"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "ab_glyph",
  "chrono",
@@ -695,7 +695,7 @@ dependencies = [
 
 [[package]]
 name = "sb-sdl"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "sb-core",
  "sb-profiles",
