@@ -1,6 +1,6 @@
 # Changelog
 
-What changed for users in each release. The newest release is first.
+User-visible changes in each release, newest first.
 
 ## 0.1.1 (2026-11-30)
 
@@ -48,5 +48,5 @@ What changed for users in each release. The newest release is first.
 
 ## 0.1.0 beta 1 (2026-11-21)
 
-The first public build: SmileBASIC 4 programs on Windows, macOS, Linux and
-Linux handhelds, with the editor, the debugger and the project manager.
+The first public build. It runs SmileBASIC 4 programs on Windows, macOS, Linux
+and Linux handhelds, and has the editor, the debugger and the project manager.

@@ -26,7 +26,7 @@ BUILT = ("smilebasic.js", "smilebasic.wasm")
 # The browser build leaves the SoundFont out of the program; the page fetches it.
 SOUNDS = REPO / "crates" / "sb-sdl" / "sounds"
 SOUND_FILES = ("GeneralUser-GS.sf2", "GeneralUser-GS-LICENSE.txt")
-# The licenses of what the build links go with every copy that is given out.
+# Every copy given out carries the licenses of the crates, SDL, fonts and SoundFont in it.
 NOTICES = "THIRD-PARTY-NOTICES.txt"
 
 LINK_ARGS = (

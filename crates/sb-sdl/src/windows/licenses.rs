@@ -1,7 +1,7 @@
-//! Help > Licenses, and Licenses in the Simple UI's pause menu: the
-//! emulator's own licenses and THIRD-PARTY-NOTICES.txt, in a window. A copy
-//! that came without its files, such as the browser's page, still shows
-//! the licenses of everything in it.
+//! Help > Licenses, and Licenses in the menu over the Simple UI's game
+//! list: the emulator's own licenses and THIRD-PARTY-NOTICES.txt, in a
+//! window. A copy that came without those files, such as the browser's
+//! page, can still show them.
 
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;

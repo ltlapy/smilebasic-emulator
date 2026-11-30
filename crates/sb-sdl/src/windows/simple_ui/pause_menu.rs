@@ -119,8 +119,9 @@ impl PauseMenu {
         if program {
             rows.push(Some(Choice::List));
         }
-        // Over a program the menu is full: every row shows down to the
-        // Medium size. The menu over the game list has the room.
+        // The menu over a program shows every row down to the Medium
+        // size, and one more row would not fit. The menu over the game
+        // list has room.
         if !program {
             rows.push(Some(Choice::Licenses));
         }

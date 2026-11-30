@@ -240,8 +240,8 @@ impl Action {
             | Action::Find
             | Action::Replace
             | Action::Index => !context.running || context.detached,
-            // Clearing the screens of a running program, or its slots,
-            // would leave it out of step with what it drew and runs.
+            // These change a program's screens or slots, which do not
+            // match a running program's state afterward.
             Action::Projects
             | Action::SaveSlot
             | Action::LoadSlot

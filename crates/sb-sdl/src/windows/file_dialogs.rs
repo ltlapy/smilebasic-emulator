@@ -117,8 +117,8 @@ impl SaveDialog {
         }
     }
 
-    /// Save does what Enter does. Cancel or a click outside the window
-    /// closes it.
+    /// Save acts like Enter. Cancel or a click outside the window closes
+    /// it.
     pub fn click(&mut self, at: (i32, i32)) -> Outcome {
         let [save, cancel] = self.buttons();
         if save.contains(at) {
@@ -500,7 +500,7 @@ impl FilePicker {
         (i < self.entries.len()).then_some(i)
     }
 
-    /// The label of the button that does what Enter does.
+    /// The label of the button that acts like Enter.
     fn accept(&self) -> &'static str {
         match (&self.project, &self.purpose) {
             (None, _) => "Open",
@@ -510,7 +510,7 @@ impl FilePicker {
         }
     }
 
-    /// The button that does what Enter does, and Cancel.
+    /// The button that acts like Enter, and Cancel.
     fn buttons(&self) -> [Rect; 2] {
         bottom_buttons(self.frame(), [self.accept(), "Cancel"])
     }
