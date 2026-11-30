@@ -223,6 +223,40 @@ pub fn fit(text: &str, width: u32) -> String {
     cut
 }
 
+/// Splits a line into pieces at most `max` pixels wide as [`draw_text`]
+/// draws them. It splits after a space where there is one; Japanese text
+/// has none.
+pub(crate) fn wrap(line: &str, max: u32) -> Vec<String> {
+    let mut pieces = Vec::new();
+    let mut rest: Vec<char> = line.chars().collect();
+    loop {
+        let fits = fitting_chars(&rest, max);
+        if rest.len() <= fits {
+            break;
+        }
+        let cut = match rest[..=fits].iter().rposition(|&c| c == ' ') {
+            Some(space) if space > 0 => space,
+            _ => fits,
+        };
+        pieces.push(rest[..cut].iter().collect());
+        let skip = usize::from(rest.get(cut) == Some(&' '));
+        rest.drain(..cut + skip);
+    }
+    pieces.push(rest.into_iter().collect());
+    pieces
+}
+
+/// Returns the number of the first characters of `chars` that fit in `max`
+/// pixels, at least one.
+fn fitting_chars(chars: &[char], max: u32) -> usize {
+    let mut used = 0;
+    let fit = chars.iter().take_while(|&&c| {
+        used += char_width(c);
+        used <= max
+    });
+    fit.count().max(1)
+}
+
 pub fn fill(fb: &mut Framebuffer, r: Rect, color: u32) {
     if dry(fb, r, ("fill", r, color)) {
         if let (1..=0xFE, Some(r)) = (color >> 24, r.within((fb.width(), fb.height()))) {

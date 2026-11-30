@@ -6,11 +6,11 @@ use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
 
 use super::{BACKDROP, CAP_HEIGHT, Cap, cap_width, draw_cap};
+use crate::ui::wrap;
 use crate::ui::{
     CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, draw_text_double, fill, text_width,
 };
 use crate::web;
-use crate::windows::program_dialog::wrap;
 use crate::windows::projects::FOLDER;
 
 /// The text of the welcome screen, below the emulator's name.

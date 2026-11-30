@@ -8,8 +8,8 @@ use std::collections::VecDeque;
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
 
+use crate::ui::wrap;
 use crate::ui::{BACKGROUND, BORDER, CHAR, PAD, Rect, TEXT, draw_text, fill, outline, text_width};
-use crate::windows::program_dialog::wrap;
 
 /// About 2.5 seconds at 60 frames per second.
 const SHOW_FRAMES: u32 = 150;

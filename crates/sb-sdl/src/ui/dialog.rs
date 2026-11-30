@@ -1,6 +1,7 @@
 //! Yes-or-no questions, such as before quitting with unsaved programs,
-//! drawn over the screen like the menu bar, and the buttons that they share
-//! with the emulator's other windows.
+//! drawn over the screen like the menu bar, the buttons that they share
+//! with the emulator's other windows, and the frame and lines that they
+//! share with a program's DIALOG.
 
 use sb_runtime::Framebuffer;
 use sb_runtime::font::Font;
@@ -8,8 +9,10 @@ use sb_runtime::storage::confirm::{Confirm, unsaved_lines};
 use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
 
-use crate::ui::{BORDER, CHAR, LINE, PAD, Rect, TEXT, draw_text, fill, focus_face, text_width};
-use crate::windows::program_dialog::{centered, draw_lines, draw_window, line_y, wrap_lines};
+use crate::ui::{
+    BACKGROUND, BORDER, CHAR, HIGHLIGHT, LINE, PAD, Rect, TEXT, draw_text, fill, focus_face,
+    text_width, wrap,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -425,6 +428,70 @@ impl Dialog {
         }
         row(&self.labels).draw(fb, font, f, self.focus, self.hover);
     }
+}
+
+// The parts that the emulator's dialogs and a program's DIALOG lay out and
+// draw the same way.
+
+/// A window of `w` by `h` in the middle of a display of `size`.
+pub(crate) fn centered(size: (u32, u32), w: u32, h: u32) -> Rect {
+    Rect {
+        x: size.0.saturating_sub(w) / 2,
+        y: size.1.saturating_sub(h) / 2,
+        w,
+        h,
+    }
+}
+
+/// The window `f` with its title bar and `title`, cut to fit.
+pub(crate) fn draw_window(fb: &mut Framebuffer, font: &Font, f: Rect, title: &str) {
+    fill(fb, f, BORDER);
+    let inner = Rect {
+        x: f.x + 2,
+        y: f.y + 2,
+        w: f.w - 4,
+        h: f.h - 4,
+    };
+    fill(fb, inner, BACKGROUND | 0xFF00_0000);
+    fill(fb, Rect { h: LINE, ..inner }, HIGHLIGHT);
+    let title = fitted(title, f.w.saturating_sub(4 * PAD));
+    draw_text(fb, font, f.x + 2 * PAD, f.y + 6, &title, TEXT);
+}
+
+/// The top of line `i` of the body of the window `f`.
+pub(crate) fn line_y(f: Rect, i: u32) -> u32 {
+    f.y + LINE + 2 * PAD + i * LINE
+}
+
+/// The body's lines.
+pub(crate) fn draw_lines(fb: &mut Framebuffer, font: &Font, f: Rect, lines: &[String]) {
+    for (i, line) in lines.iter().enumerate() {
+        let y = line_y(f, i as u32) + (LINE - CHAR) / 2;
+        draw_text(fb, font, f.x + 2 * PAD, y, line, TEXT);
+    }
+}
+
+/// `text` cut to `width` with a `~`, or unchanged if it fits, which
+/// allocates nothing.
+pub(crate) fn fitted(text: &str, width: u32) -> std::borrow::Cow<'_, str> {
+    match text_width(text) <= width {
+        true => text.into(),
+        false => crate::ui::fit(text, width).into(),
+    }
+}
+
+/// `lines` wrapped to `width`, and no more than `max` of them (at least
+/// one): the last shown ends in `~` when there is more.
+pub(crate) fn wrap_lines(lines: &[String], width: u32, max: usize) -> Vec<String> {
+    let mut all = lines.iter().flat_map(|l| wrap(l, width));
+    let mut shown: Vec<String> = all.by_ref().take(max.max(1)).collect();
+    if all.next().is_some()
+        && let Some(last) = shown.last_mut()
+    {
+        last.push('~');
+        *last = crate::ui::fit(last, width);
+    }
+    shown
 }
 
 #[cfg(test)]

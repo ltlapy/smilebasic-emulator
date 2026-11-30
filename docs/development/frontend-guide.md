@@ -84,8 +84,8 @@ struct fits.
 | Making a renderer, the wait while none can start, the editor's own window | `render/renderer.rs` (`make_canvas`, `new_renderer`, `EditorWindow`) |
 | A bench action, `at=ITERATION:WHAT` | `bench::act`; `sleep:` stays in the loop, which lends the machine meanwhile. What the bench opens once set up is `bench::open` |
 | The buttons of a dialog, a window or a program's DIALOG | `dialog::Buttons` in `ui/dialog.rs` |
-| What a dialog and a program's DIALOG lay out and draw the same way | The functions at the end of `windows/program_dialog.rs` (`draw_window`, `draw_lines`, `wrap_lines`, ...) |
-| Text cut to a width | `ui::fit` |
+| What a dialog and a program's DIALOG lay out and draw the same way | The functions at the end of `ui/dialog.rs` (`draw_window`, `draw_lines`, `wrap_lines`, ...) |
+| Text cut to a width, or wrapped to it | `ui::fit`, `ui::wrap` |
 | What the UI looks like on a frame | `draw::Ui::draw` (`frontend/draw.rs`) |
 | Copying layers to a window | `Overlays::copy_main`, `copy_editor` |
 | Where something goes in a window, or which pixel the pointer is over | `frontend/placement.rs` |

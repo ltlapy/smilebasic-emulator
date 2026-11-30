@@ -8,11 +8,10 @@ use sb_runtime::commands::dialog::{DialogAnswer, DialogKind, ProgramDialog, name
 use sb_runtime::font::Font;
 use sdl3::keyboard::Keycode;
 
-use crate::ui::dialog::{Arrange, Buttons, moved_focus};
-use crate::ui::{
-    BACKGROUND, BORDER, CHAR, HIGHLIGHT, LINE, PAD, Rect, TEXT, char_width, draw_text, fill,
-    text_width,
+use crate::ui::dialog::{
+    Arrange, Buttons, centered, draw_lines, draw_window, line_y, moved_focus, wrap_lines,
 };
+use crate::ui::{BORDER, CHAR, LINE, PAD, Rect, TEXT, draw_text, fill, text_width};
 
 /// The narrowest the window gets, so that short messages still look like
 /// a dialog.
@@ -245,107 +244,10 @@ impl ProgramView {
     }
 }
 
-// The parts that the emulator's dialogs and a program's DIALOG lay out and
-// draw the same way.
-
-/// A window of `w` by `h` in the middle of a display of `size`.
-pub(crate) fn centered(size: (u32, u32), w: u32, h: u32) -> Rect {
-    Rect {
-        x: size.0.saturating_sub(w) / 2,
-        y: size.1.saturating_sub(h) / 2,
-        w,
-        h,
-    }
-}
-
-/// The window `f` with its title bar and `title`, cut to fit.
-pub(crate) fn draw_window(fb: &mut Framebuffer, font: &Font, f: Rect, title: &str) {
-    fill(fb, f, BORDER);
-    let inner = Rect {
-        x: f.x + 2,
-        y: f.y + 2,
-        w: f.w - 4,
-        h: f.h - 4,
-    };
-    fill(fb, inner, BACKGROUND | 0xFF00_0000);
-    fill(fb, Rect { h: LINE, ..inner }, HIGHLIGHT);
-    let title = fitted(title, f.w.saturating_sub(4 * PAD));
-    draw_text(fb, font, f.x + 2 * PAD, f.y + 6, &title, TEXT);
-}
-
-/// The top of line `i` of the body of the window `f`.
-pub(crate) fn line_y(f: Rect, i: u32) -> u32 {
-    f.y + LINE + 2 * PAD + i * LINE
-}
-
-/// The body's lines.
-pub(crate) fn draw_lines(fb: &mut Framebuffer, font: &Font, f: Rect, lines: &[String]) {
-    for (i, line) in lines.iter().enumerate() {
-        let y = line_y(f, i as u32) + (LINE - CHAR) / 2;
-        draw_text(fb, font, f.x + 2 * PAD, y, line, TEXT);
-    }
-}
-
-/// `text` cut to `width` with a `~`, or unchanged if it fits, which
-/// allocates nothing.
-pub(crate) fn fitted(text: &str, width: u32) -> std::borrow::Cow<'_, str> {
-    match text_width(text) <= width {
-        true => text.into(),
-        false => crate::ui::fit(text, width).into(),
-    }
-}
-
-/// `lines` wrapped to `width`, and no more than `max` of them (at least
-/// one): the last shown ends in `~` when there is more.
-pub(crate) fn wrap_lines(lines: &[String], width: u32, max: usize) -> Vec<String> {
-    let mut all = lines.iter().flat_map(|l| wrap(l, width));
-    let mut shown: Vec<String> = all.by_ref().take(max.max(1)).collect();
-    if all.next().is_some()
-        && let Some(last) = shown.last_mut()
-    {
-        last.push('~');
-        *last = crate::ui::fit(last, width);
-    }
-    shown
-}
-
-/// Splits a line into pieces at most `max` pixels wide as [`draw_text`]
-/// draws them. It splits after a space where there is one; Japanese text
-/// has none.
-pub(crate) fn wrap(line: &str, max: u32) -> Vec<String> {
-    let mut pieces = Vec::new();
-    let mut rest: Vec<char> = line.chars().collect();
-    loop {
-        let fits = fitting_chars(&rest, max);
-        if rest.len() <= fits {
-            break;
-        }
-        let cut = match rest[..=fits].iter().rposition(|&c| c == ' ') {
-            Some(space) if space > 0 => space,
-            _ => fits,
-        };
-        pieces.push(rest[..cut].iter().collect());
-        let skip = usize::from(rest.get(cut) == Some(&' '));
-        rest.drain(..cut + skip);
-    }
-    pieces.push(rest.into_iter().collect());
-    pieces
-}
-
-/// Returns the number of the first characters of `chars` that fit in `max`
-/// pixels, at least one.
-fn fitting_chars(chars: &[char], max: u32) -> usize {
-    let mut used = 0;
-    let fit = chars.iter().take_while(|&&c| {
-        used += char_width(c);
-        used <= max
-    });
-    fit.count().max(1)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ui::wrap;
 
     /// The place of button `i`.
     fn button(v: &ProgramView, i: usize) -> Rect {

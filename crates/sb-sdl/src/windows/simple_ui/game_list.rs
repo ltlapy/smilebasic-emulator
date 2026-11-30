@@ -10,11 +10,11 @@ use sdl3::keyboard::Keycode;
 
 use super::{BACKDROP, Cap, Hint, border, draw_hint_bar, draw_top_bar};
 use crate::ui::fit;
+use crate::ui::wrap;
 use crate::ui::{
     CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, draw_text, draw_text_scaled, fill,
     image_scaled, text_width,
 };
-use crate::windows::program_dialog::wrap;
 use crate::windows::projects::{ERROR, FOLDER, Listed, PANEL, SEPARATOR, WELL, usable};
 
 pub(super) const MAIN: &str = "MAIN.PRG";
