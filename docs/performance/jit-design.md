@@ -1632,7 +1632,7 @@ At the last commit of this stage's code:
 - every test in the default, `jit`, and `jit` with `unchecked-vars`
   builds, and clippy in the default and `jit` builds;
 - `tests/jit_random.rs` on 36,000 programs in a `release` build
-  (35,675 compiled, native code ran in 28,473, and in 14,098 of the
+  (35,675 compiled, native code ran in 28,495, and in 14,119 of the
   17,861 with arrays), and `tests/fuse_random.rs`, whose programs call
   the test host's commands and builtins in loops, on 100,000;
 - AddressSanitizer (nightly `-Zsanitizer=address`, x86-64) on the unit
