@@ -72,7 +72,7 @@ pub fn menu_action(
             let open = Dialog::choose("New", lines, &choices, size);
             screens.dialog = Some((open, Asking::New));
         }
-        Action::Tidy => machine.tidy(),
+        Action::Tidy => machine.tidy_now(),
         Action::Undo => machine.edit().undo(),
         Action::Redo => machine.edit().redo(),
         action @ (Action::Cut | Action::Copy) => {

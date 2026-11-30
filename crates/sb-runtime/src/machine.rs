@@ -1847,6 +1847,16 @@ impl Machine {
         self.rt.sound.stop_all();
     }
 
+    /// [`Machine::tidy`] for the menu bar, while no program runs: DIRECT
+    /// mode then starts over at the top with OK, as it does after a program
+    /// that the setting tidied, and the line being typed is dropped.
+    pub fn tidy_now(&mut self) {
+        self.tidy();
+        if !self.is_running() {
+            self.ready();
+        }
+    }
+
     /// A line typed in DIRECT mode failed: ENVSTAT's status says so, and
     /// its error, argument, place and line stay unchanged.
     fn direct_error(&mut self) {

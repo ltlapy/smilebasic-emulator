@@ -180,6 +180,20 @@ fn the_menus_new_erases_a_slot_or_all_with_the_editor_open() {
 }
 
 #[test]
+fn the_menus_clear_starts_direct_mode_over_at_the_top() {
+    let mut m = machine();
+    enter(&mut m, "?1");
+    m.type_text("LEFT OVER");
+    m.frame();
+    m.tidy_now();
+    m.frame();
+    assert_eq!(rows(&m), ["OK"]);
+    // The next line typed starts under it, without the old text.
+    enter(&mut m, "?2");
+    assert_eq!(rows(&m), ["OK", "?2", "2", "OK"]);
+}
+
+#[test]
 fn perfend_times_add_up_until_run() {
     let mut m = machine();
     m.set_slot(

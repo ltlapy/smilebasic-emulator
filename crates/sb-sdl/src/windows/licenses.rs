@@ -9,12 +9,12 @@ use sdl3::gamepad::Button;
 use sdl3::keyboard::Keycode;
 
 use crate::ui::{
-    BORDER, DISABLED, LINE, PAD, Rect, TEXT, char_width, draw_text, outline, text_width, window,
+    BORDER, DISABLED, LINE, PAD, Rect, TEXT, bottom_buttons, button, char_width, draw_text, hovers,
+    outline, text_width, window,
 };
 use crate::windows::shortcuts::{Outcome, scroll_step, wrap};
 
-const OWN: &str = "The SmileBASIC emulator's own code is under MIT OR Apache-2.0, at your option. \
-                   Both texts follow, then the notices of the work that its binaries also hold.";
+const OWN: &str = "The SmileBASIC emulator's own code is under MIT OR Apache-2.0, at your option.";
 const MIT: &str = include_str!("../../../../LICENSE-MIT");
 const APACHE: &str = include_str!("../../../../LICENSE-APACHE");
 const NOTICES: &str = include_str!("../../../../THIRD-PARTY-NOTICES.txt");
@@ -71,6 +71,7 @@ pub struct LicensesWindow {
     size: (u32, u32),
     lines: Vec<String>,
     scroll: usize,
+    mouse: Option<(i32, i32)>,
 }
 
 impl LicensesWindow {
@@ -79,6 +80,7 @@ impl LicensesWindow {
             size,
             lines: Vec::new(),
             scroll: 0,
+            mouse: None,
         };
         window.lay_out();
         window
@@ -177,9 +179,17 @@ impl LicensesWindow {
         self.scroll_by(3 * lines);
     }
 
-    /// A click outside the window closes it.
+    fn close_button(&self) -> Rect {
+        bottom_buttons(self.frame(), ["Close"])[0]
+    }
+
+    pub fn mouse_move(&mut self, at: (i32, i32)) {
+        self.mouse = Some(at);
+    }
+
+    /// A click on Close or outside the window closes it.
     pub fn click(&self, at: (i32, i32)) -> Outcome {
-        match self.frame().contains(at) {
+        match self.frame().contains(at) && !self.close_button().contains(at) {
             true => Outcome::Stay,
             false => Outcome::Close,
         }
@@ -198,11 +208,15 @@ impl LicensesWindow {
         let y = f.y + f.h - LINE - PAD + 4;
         let last = (self.scroll + self.rows()).min(self.lines.len());
         let place = format!("{last}/{}", self.lines.len());
-        let place_x = (list.x + list.w).saturating_sub(text_width(&place));
+        let close = self.close_button();
+        let place_x = close.x.saturating_sub(PAD + text_width(&place));
         if list.x + text_width(HINT) + PAD <= place_x {
             draw_text(fb, font, list.x, y, HINT, DISABLED);
         }
-        draw_text(fb, font, place_x, y, &place, DISABLED);
+        if list.x <= place_x {
+            draw_text(fb, font, place_x, y, &place, DISABLED);
+        }
+        button(fb, font, close, "Close", hovers(self.mouse, close), true);
     }
 }
 
@@ -256,6 +270,8 @@ mod tests {
         w.wheel(-1);
         assert_eq!(w.scroll, w.lines.len() - w.rows() - 3);
         assert_eq!(w.click((0, 0)), Outcome::Close);
+        assert_eq!(w.click(w.close_button().center()), Outcome::Close);
+        assert_eq!(w.click(w.list().center()), Outcome::Stay);
         w.set_size((640, 480));
         assert_eq!(w.scroll, 0, "a new layout starts at the top");
         for close in [Button::East, Button::South] {

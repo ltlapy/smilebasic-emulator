@@ -10,8 +10,8 @@ use sb_runtime::storage::confirm::FileConfirm;
 use sdl3::keyboard::Keycode;
 
 use crate::ui::{
-    BORDER, CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, button, draw_text, fill, outline,
-    text_width, window,
+    BORDER, CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, bottom_buttons, button, draw_text,
+    fill, hovers, outline, text_width, window,
 };
 use crate::windows::shortcuts::wrap;
 
@@ -578,6 +578,7 @@ pub struct SettingsWindow {
     in_pages: bool,
     /// The chosen tool row's button.
     button: usize,
+    mouse: Option<(i32, i32)>,
 }
 
 impl SettingsWindow {
@@ -588,6 +589,7 @@ impl SettingsWindow {
             chosen: 0,
             in_pages: false,
             button: CHOOSE,
+            mouse: None,
         }
     }
 
@@ -773,7 +775,12 @@ impl SettingsWindow {
         Outcome::Stay
     }
 
+    fn close_button(&self) -> Rect {
+        bottom_buttons(self.frame(), ["Close"])[0]
+    }
+
     pub fn mouse_move(&mut self, at: (i32, i32)) {
+        self.mouse = Some(at);
         if let Some(i) = (0..self.rows().len()).find(|&i| self.row_rect(i).contains(at)) {
             self.choose(i);
             self.in_pages = false;
@@ -790,7 +797,7 @@ impl SettingsWindow {
     /// it; on a button presses it. A click outside the window closes the
     /// window.
     pub fn click(&mut self, at: (i32, i32), settings: &mut Settings) -> Outcome {
-        if !self.frame().contains(at) {
+        if !self.frame().contains(at) || self.close_button().contains(at) {
             return Outcome::Close;
         }
         if let Some(i) = (0..PAGES.len()).find(|&i| self.page_row(i).contains(at)) {
@@ -883,6 +890,8 @@ impl SettingsWindow {
         }
         let y = f.y + f.h - LINE - PAD + 4;
         draw_text(fb, font, f.x + 2 * PAD, y, HINT, DISABLED);
+        let close = self.close_button();
+        button(fb, font, close, "Close", hovers(self.mouse, close), true);
     }
 }
 

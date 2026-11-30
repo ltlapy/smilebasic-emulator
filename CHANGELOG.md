@@ -16,9 +16,10 @@ What changed for users in each release. The newest release is first.
   game list.
 - File > New erases the program in one slot or in all of them, like `NEW`. It
   asks first when a slot has unsaved changes.
-- Run > "Clear screen and stop sound" does immediately what "Clear screen and
-  sound when a program ends" does at a program's end. It is disabled while a
-  program runs.
+- Run > "Clear screen and stop sound" clears the screens and stops the sound,
+  and DIRECT mode starts over at the top. It is disabled while a program runs.
+- The settings, the keyboard shortcuts, and the windows of Ctrl+S and Ctrl+L
+  have buttons for closing, saving and loading, which only keys did before.
 - The error that stops a program also shows in a notice at the bottom of the
   window, since a program's console layout can push the message off the
   screen.

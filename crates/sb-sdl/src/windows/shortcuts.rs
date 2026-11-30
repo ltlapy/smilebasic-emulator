@@ -6,7 +6,8 @@ use sb_runtime::font::Font;
 use sdl3::keyboard::Keycode;
 
 use crate::ui::{
-    BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, draw_text, outline, text_width, window,
+    BORDER, CHAR, DISABLED, LINE, PAD, Rect, TEXT, bottom_buttons, button, draw_text, hovers,
+    outline, text_width, window,
 };
 
 const SHORTCUTS: &str = include_str!("../../../../docs/using/shortcuts.md");
@@ -95,6 +96,7 @@ pub struct ShortcutsWindow {
     size: (u32, u32),
     lines: Vec<Line>,
     scroll: usize,
+    mouse: Option<(i32, i32)>,
 }
 
 impl ShortcutsWindow {
@@ -103,6 +105,7 @@ impl ShortcutsWindow {
             size,
             lines: Vec::new(),
             scroll: 0,
+            mouse: None,
         };
         let keys_width = KEYS_WIDTH;
         let width = window.list().w - KEYS_WIDTH - 3 * PAD;
@@ -178,9 +181,17 @@ impl ShortcutsWindow {
         self.scroll_by(3 * lines);
     }
 
-    /// A click outside the window closes it.
+    fn close_button(&self) -> Rect {
+        bottom_buttons(self.frame(), ["Close"])[0]
+    }
+
+    pub fn mouse_move(&mut self, at: (i32, i32)) {
+        self.mouse = Some(at);
+    }
+
+    /// A click on Close or outside the window closes it.
     pub fn click(&self, at: (i32, i32)) -> Outcome {
-        match self.frame().contains(at) {
+        match self.frame().contains(at) && !self.close_button().contains(at) {
             true => Outcome::Stay,
             false => Outcome::Close,
         }
@@ -205,6 +216,8 @@ impl ShortcutsWindow {
         outline(fb, list, BORDER);
         let y = f.y + f.h - LINE - PAD + 4;
         draw_text(fb, font, list.x, y, HINT, DISABLED);
+        let close = self.close_button();
+        button(fb, font, close, "Close", hovers(self.mouse, close), true);
     }
 }
 
@@ -247,5 +260,7 @@ mod tests {
         w.wheel(-1);
         assert_eq!(w.scroll, w.lines.len() - w.rows() - 3);
         assert_eq!(w.key(Keycode::Escape), Outcome::Close);
+        assert_eq!(w.click(w.close_button().center()), Outcome::Close);
+        assert_eq!(w.click(w.list().center()), Outcome::Stay);
     }
 }

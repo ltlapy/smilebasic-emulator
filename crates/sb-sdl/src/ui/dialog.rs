@@ -34,7 +34,14 @@ pub(crate) enum Arrange {
     /// window, and else one above the other across its width. Up and Down
     /// move the focus as well as Left and Right.
     RowOrColumn,
+    /// Each button as wide as its label, in one row, with a gap before the
+    /// last: choices, then Cancel. Left and Right move the focus.
+    Choices,
 }
+
+/// The gap that sets Cancel apart from the choices, more than the gap
+/// between two buttons.
+const CHOICES_GAP: u32 = 3 * PAD;
 
 /// A key or a controller's button that chose.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,20 +69,34 @@ impl<S: AsRef<str>> Buttons<'_, S> {
     fn width(&self, i: usize) -> u32 {
         match self.arrange {
             Arrange::Row => self.widest(),
-            Arrange::RowOrColumn => text_width(self.labels[i].as_ref()) + 4 * PAD,
+            Arrange::RowOrColumn | Arrange::Choices => {
+                text_width(self.labels[i].as_ref()) + 4 * PAD
+            }
         }
+    }
+
+    /// The gap between button `i` and the next one.
+    fn gap_after(&self, i: usize) -> u32 {
+        let before_last = i + 2 == self.labels.len();
+        match self.arrange {
+            Arrange::Choices if before_last => PAD + CHOICES_GAP,
+            _ => PAD,
+        }
+    }
+
+    /// The width of the buttons in one row, with their gaps.
+    pub(crate) fn row_width(&self) -> u32 {
+        let n = self.labels.len();
+        let gaps = (0..n.saturating_sub(1)).map(|i| self.gap_after(i));
+        (0..n).map(|i| self.width(i)).chain(gaps).sum()
     }
 
     /// Whether the buttons go in one row in a window whose inside, within
     /// its padding, is `inner` wide.
     fn in_row(&self, inner: u32) -> bool {
-        let n = self.labels.len();
         match self.arrange {
-            Arrange::Row => true,
-            Arrange::RowOrColumn => {
-                let row = (0..n).map(|i| self.width(i)).sum::<u32>();
-                row + PAD * n.saturating_sub(1) as u32 <= inner
-            }
+            Arrange::Row | Arrange::Choices => true,
+            Arrange::RowOrColumn => self.row_width() <= inner,
         }
     }
 
@@ -99,7 +120,7 @@ impl<S: AsRef<str>> Buttons<'_, S> {
         match self.in_row(inner) {
             true => {
                 let from_right = (i..n).map(|j| self.width(j)).sum::<u32>();
-                let from_right = from_right + (n - 1 - i) as u32 * PAD;
+                let from_right = from_right + (i..n - 1).map(|j| self.gap_after(j)).sum::<u32>();
                 Rect {
                     x: frame.x + frame.w - 2 * PAD - from_right,
                     y: bottom - LINE,
@@ -213,14 +234,6 @@ fn draw_buttons<'a>(
     }
 }
 
-/// The buttons of a dialog.
-fn row(labels: &[String]) -> Buttons<'_, String> {
-    Buttons {
-        labels,
-        arrange: Arrange::Row,
-    }
-}
-
 pub struct Dialog {
     title: String,
     given_lines: Vec<String>,
@@ -326,6 +339,17 @@ impl Dialog {
         }
     }
 
+    /// The buttons: a row of equal ones, or choices and then Cancel.
+    fn buttons(&self) -> Buttons<'_, String> {
+        Buttons {
+            labels: &self.labels,
+            arrange: match self.choices {
+                true => Arrange::Choices,
+                false => Arrange::Row,
+            },
+        }
+    }
+
     /// The answer that button `i` gives.
     fn answer_of(&self, i: usize) -> Answer {
         match self.choices {
@@ -381,8 +405,10 @@ impl Dialog {
             .max()
             .unwrap_or(0);
         // No wider than the display: a long title is cut, and so is a field.
-        let n = self.labels.len().max(2) as u32;
-        let buttons = n * row(&self.labels).widest() + (n - 1) * PAD;
+        let buttons = match self.choices {
+            true => self.buttons().row_width(),
+            false => 2 * self.buttons().widest() + PAD,
+        };
         let w = (text.max(buttons) + 4 * PAD).min(self.size.0);
         let h = self.body_lines() * LINE + CHROME_HEIGHT;
         centered(self.size, w, h)
@@ -390,17 +416,17 @@ impl Dialog {
 
     #[cfg(test)]
     fn button(&self, i: usize) -> Rect {
-        row(&self.labels).place(self.frame(), i)
+        self.buttons().place(self.frame(), i)
     }
 
     /// The mouse shows which button a click chooses. It does not move the
     /// focus, which Enter and A choose.
     pub fn mouse_move(&mut self, at: (i32, i32)) {
-        self.hover = row(&self.labels).at(self.frame(), at);
+        self.hover = self.buttons().at(self.frame(), at);
     }
 
     pub fn click(&mut self, at: (i32, i32)) -> Option<Answer> {
-        let at = row(&self.labels).at(self.frame(), at);
+        let at = self.buttons().at(self.frame(), at);
         at.map(|i| self.answer_of(i))
     }
 
@@ -420,7 +446,9 @@ impl Dialog {
                 _ => {}
             }
         }
-        let press = row(&self.labels).key(&mut self.focus, key);
+        let mut focus = self.focus;
+        let press = self.buttons().key(&mut focus, key);
+        self.focus = focus;
         self.answer(press)
     }
 
@@ -433,7 +461,9 @@ impl Dialog {
         if button == Button::East && self.field.is_some() {
             return Some(Answer::Accept);
         }
-        let press = row(&self.labels).pad(&mut self.focus, button);
+        let mut focus = self.focus;
+        let press = self.buttons().pad(&mut focus, button);
+        self.focus = focus;
         self.answer(press)
     }
 
@@ -458,7 +488,7 @@ impl Dialog {
             let y = field.y + (LINE - CHAR) / 2;
             draw_text(fb, font, field.x + PAD, y, &format!("{shown}_"), TEXT);
         }
-        row(&self.labels).draw(fb, font, f, self.focus, self.hover);
+        self.buttons().draw(fb, font, f, self.focus, self.hover);
     }
 }
 
@@ -551,9 +581,13 @@ mod tests {
         let all = d.button(0).center();
         assert_eq!(d.click(all), Some(Answer::Choice(0)));
         assert_eq!(d.click(d.button(3).center()), Some(Answer::Cancel));
-        // Every button is inside the window.
+        // Every button is inside the window, each as wide as its label
+        // needs, with Cancel set apart.
         let f = d.frame();
         assert!(d.button(0).x >= f.x + 2 * PAD && d.button(3).x + d.button(3).w <= f.x + f.w);
+        assert!(d.button(1).w < d.button(0).w && d.button(0).w < d.button(3).w);
+        let gap = |i: usize| d.button(i + 1).x - (d.button(i).x + d.button(i).w);
+        assert_eq!((gap(0), gap(1), gap(2)), (PAD, PAD, PAD + CHOICES_GAP));
     }
 
     #[test]

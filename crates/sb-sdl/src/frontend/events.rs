@@ -48,7 +48,7 @@ use crate::{
     windows::file_dialogs::load_edited, windows::file_dialogs::save_edited,
     windows::settings_window, windows::shortcuts,
 };
-use sb_runtime::storage::confirm::erase_confirm;
+use sb_runtime::storage::confirm::{Confirm, erase_confirm};
 
 /// The loop's next step once a screen has taken an event.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -165,7 +165,11 @@ pub fn dialog(
             if unsaved.is_empty() {
                 machine.new_slots(slot);
             } else {
-                let open = Dialog::ask(&erase_confirm(slot, &unsaved), size);
+                let confirm = Confirm {
+                    accept: "Discard",
+                    ..erase_confirm(slot, &unsaved)
+                };
+                let open = Dialog::ask(&confirm, size);
                 screens.dialog = Some((open, Asking::Erase(slot)));
             }
         }
@@ -547,6 +551,10 @@ pub fn file_dialog(
             picker.mouse_move(to_display(x, y));
             file_dialogs::Outcome::Stay
         }
+        (FileDialog::Save(d), Event::MouseMotion { x, y, .. }) => {
+            d.mouse_move(to_display(x, y));
+            file_dialogs::Outcome::Stay
+        }
         (FileDialog::Load(picker), Event::MouseWheel { y, .. }) => {
             picker.wheel(-y.round() as i32);
             file_dialogs::Outcome::Stay
@@ -651,6 +659,10 @@ pub fn shortcuts_window(
         Event::KeyDown {
             keycode: Some(key), ..
         } => open.key(key),
+        Event::MouseMotion { x, y, .. } => {
+            open.mouse_move(to_display(x, y));
+            shortcuts::Outcome::Stay
+        }
         Event::MouseWheel { y, .. } => {
             open.wheel(-y.round() as i32);
             shortcuts::Outcome::Stay
@@ -687,6 +699,10 @@ pub fn licenses_window(
             keycode: Some(key), ..
         } => open.key(key),
         Event::GamepadButtonDown { button, .. } => open.pad(button),
+        Event::MouseMotion { x, y, .. } => {
+            open.mouse_move(to_display(x, y));
+            shortcuts::Outcome::Stay
+        }
         Event::MouseWheel { y, .. } => {
             open.wheel(-y.round() as i32);
             shortcuts::Outcome::Stay

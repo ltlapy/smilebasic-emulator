@@ -537,6 +537,35 @@ pub fn panel(fb: &mut Framebuffer, font: &Font, f: Rect, title: &str, focused: b
     draw_text(fb, font, f.x + 2 * PAD, f.y + 6, title, TEXT);
 }
 
+/// The places of the buttons `labels` on the hint line at the bottom of
+/// the window `f`: right-aligned, in order, each as wide as its label
+/// needs.
+pub fn bottom_buttons<const N: usize>(f: Rect, labels: [&str; N]) -> [Rect; N] {
+    let mut right = f.x + f.w - 2 * PAD;
+    let mut places = [Rect {
+        x: 0,
+        y: 0,
+        w: 0,
+        h: 0,
+    }; N];
+    for (place, label) in places.iter_mut().zip(labels).rev() {
+        let w = text_width(label) + 4 * PAD;
+        *place = Rect {
+            x: right.saturating_sub(w),
+            y: f.y + f.h - LINE - PAD,
+            w,
+            h: LINE,
+        };
+        right = place.x.saturating_sub(PAD);
+    }
+    places
+}
+
+/// Whether the mouse at `mouse` is over `r`.
+pub fn hovers(mouse: Option<(i32, i32)>, r: Rect) -> bool {
+    mouse.is_some_and(|at| r.contains(at))
+}
+
 pub fn button(
     fb: &mut Framebuffer,
     font: &Font,

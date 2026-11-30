@@ -14,8 +14,8 @@ use std::time::SystemTime;
 use crate::ui::dialog::Dialog;
 use crate::ui::toast::Toasts;
 use crate::ui::{
-    BORDER, CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, draw_text, fill, outline, text_width,
-    window,
+    BORDER, CHAR, DISABLED, HIGHLIGHT, LINE, PAD, Rect, TEXT, bottom_buttons, button, draw_text,
+    fill, hovers, outline, text_width, window,
 };
 
 /// The longest name typed, a little over the limit so that a name that
@@ -67,6 +67,7 @@ pub struct SaveDialog {
     title: String,
     project: String,
     name: String,
+    mouse: Option<(i32, i32)>,
 }
 
 impl SaveDialog {
@@ -76,12 +77,22 @@ impl SaveDialog {
             title: format!("Slot {slot}: Save file"),
             project: project_label(project).to_string(),
             name: name.to_string(),
+            mouse: None,
         }
     }
 
     fn frame(&self) -> Rect {
-        // Title bar, the project, the name box, the hint.
+        // Title bar, the project, the name box, the buttons.
         centered(self.size, 40 * CHAR + 4 * PAD, 4 * LINE + 6 * PAD)
+    }
+
+    /// Save and Cancel.
+    fn buttons(&self) -> [Rect; 2] {
+        bottom_buttons(self.frame(), ["Save", "Cancel"])
+    }
+
+    pub fn mouse_move(&mut self, at: (i32, i32)) {
+        self.mouse = Some(at);
     }
 
     pub fn text(&mut self, text: &str) {
@@ -106,9 +117,14 @@ impl SaveDialog {
         }
     }
 
-    /// A click outside the window closes it.
-    pub fn click(&self, at: (i32, i32)) -> Outcome {
-        match self.frame().contains(at) {
+    /// Save does what Enter does. Cancel or a click outside the window
+    /// closes it.
+    pub fn click(&mut self, at: (i32, i32)) -> Outcome {
+        let [save, cancel] = self.buttons();
+        if save.contains(at) {
+            return self.key(Keycode::Return);
+        }
+        match self.frame().contains(at) && !cancel.contains(at) {
             true => Outcome::Stay,
             false => Outcome::Close,
         }
@@ -142,8 +158,10 @@ impl SaveDialog {
                 TEXT,
             );
         }
-        let hint = "Enter: save  Esc: cancel";
-        draw_text(fb, font, left, f.y + f.h - LINE - PAD + 4, hint, DISABLED);
+        let [save, cancel] = self.buttons();
+        let named = !self.name.is_empty();
+        button(fb, font, save, "Save", hovers(self.mouse, save), named);
+        button(fb, font, cancel, "Cancel", hovers(self.mouse, cancel), true);
     }
 }
 
@@ -188,6 +206,7 @@ pub struct FilePicker {
     /// The modification time of the listed folder, taken when the list was
     /// read.
     read_at: Option<SystemTime>,
+    mouse: Option<(i32, i32)>,
 }
 
 impl FilePicker {
@@ -244,6 +263,7 @@ impl FilePicker {
             error: None,
             field,
             read_at: None,
+            mouse: None,
         };
         picker.open(Some(project.to_string()), storage);
         picker.choose(FIRST_FILE_ROW);
@@ -480,7 +500,23 @@ impl FilePicker {
         (i < self.entries.len()).then_some(i)
     }
 
+    /// The label of the button that does what Enter does.
+    fn accept(&self) -> &'static str {
+        match (&self.project, &self.purpose) {
+            (None, _) => "Open",
+            (Some(_), Purpose::Load(_)) => "Load",
+            (Some(_), Purpose::Tool(_)) => "Choose",
+            (Some(_), Purpose::Copy { .. }) => "Copy",
+        }
+    }
+
+    /// The button that does what Enter does, and Cancel.
+    fn buttons(&self) -> [Rect; 2] {
+        bottom_buttons(self.frame(), [self.accept(), "Cancel"])
+    }
+
     pub fn mouse_move(&mut self, at: (i32, i32)) {
+        self.mouse = Some(at);
         if let Some(i) = self.row_at(at) {
             self.chosen = i;
         }
@@ -490,8 +526,12 @@ impl FilePicker {
     /// row puts its name in the name box, to copy over that file. A click
     /// outside the window closes it.
     pub fn click(&mut self, at: (i32, i32), storage: &Storage) -> Outcome {
-        if !self.frame().contains(at) {
+        let [accept, cancel] = self.buttons();
+        if !self.frame().contains(at) || cancel.contains(at) {
             return Outcome::Close;
+        }
+        if accept.contains(at) {
+            return self.act(storage);
         }
         let Some(i) = self.row_at(at) else {
             return Outcome::Stay;
@@ -573,15 +613,21 @@ impl FilePicker {
         }
         let hint = match (&self.error, &self.purpose, &self.project) {
             (Some(e), _, _) => e.clone(),
-            (None, Purpose::Load(_), _) => {
-                "Type to narrow  Enter: load  Backspace: projects  Esc: cancel".to_string()
+            (None, Purpose::Load(_) | Purpose::Tool(_), _) => {
+                "Type to narrow  Backspace: projects".to_string()
             }
-            (None, Purpose::Tool(_), _) => {
-                "Type to narrow  Enter: choose  Backspace: projects  Esc: cancel".to_string()
-            }
-            (None, Purpose::Copy { .. }, None) => "Enter: open  Esc: cancel".to_string(),
-            (None, Purpose::Copy { .. }, Some(_)) => "Enter: copy  Esc: cancel".to_string(),
+            (None, Purpose::Copy { .. }, _) => String::new(),
         };
+        let [accept, cancel] = self.buttons();
+        button(
+            fb,
+            font,
+            accept,
+            self.accept(),
+            hovers(self.mouse, accept),
+            true,
+        );
+        button(fb, font, cancel, "Cancel", hovers(self.mouse, cancel), true);
         draw_text(
             fb,
             font,
