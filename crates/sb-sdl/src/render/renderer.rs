@@ -20,7 +20,7 @@ use crate::editor::editor_layout::{self, Layout};
 use crate::input::controls::Controls;
 use crate::render::recovery::{self, OwnedCreator, Recovery, RendererWatch};
 use crate::render::textures::{TextureKind, frame_texture};
-use crate::ui::menu::MenuBar;
+use crate::ui::MENU_BAR_HEIGHT;
 use crate::{AnyError, EDITOR_TITLE, TITLE, failure_message, frontend::pacing};
 
 /// The editor's own window, with its renderer.
@@ -98,7 +98,7 @@ impl EditorWindow {
             let _ = window.set_minimum_size(least.0, least.1);
         }
         let look = (settings.editor_font, settings.editor_size);
-        Ok(Layout::new(pixels, scale, look, display, MenuBar::HEIGHT))
+        Ok(Layout::new(pixels, scale, look, display, MENU_BAR_HEIGHT))
     }
 }
 

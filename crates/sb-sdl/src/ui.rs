@@ -28,6 +28,8 @@ pub const CHAR: u32 = 8 * GLYPH_SCALE;
 pub const PAD: u32 = 8;
 /// The height of a line of text in windows, and of buttons.
 pub const LINE: u32 = 24;
+/// The menu bar's height on the display.
+pub const MENU_BAR_HEIGHT: u32 = 24;
 
 pub const BACKGROUND: u32 = 0xE818_1818;
 pub const HIGHLIGHT: u32 = 0xFF2F_5FAF;
@@ -509,9 +511,9 @@ pub fn side_rect((w, h): (u32, u32), left: bool, min_w: u32) -> Rect {
     let pw = (w / 2).max(min_w).min(w);
     Rect {
         x: if left { 0 } else { w - pw },
-        y: crate::ui::menu::MenuBar::HEIGHT,
+        y: MENU_BAR_HEIGHT,
         w: pw,
-        h: h.saturating_sub(crate::ui::menu::MenuBar::HEIGHT),
+        h: h.saturating_sub(MENU_BAR_HEIGHT),
     }
 }
 

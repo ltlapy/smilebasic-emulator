@@ -67,7 +67,7 @@ use ui::dialog::Dialog;
 use ui::keyhint::KeyHint;
 use ui::menu::{Context, MenuBar};
 use ui::toast::Toasts;
-use ui::{corner, slow_hint};
+use ui::{MENU_BAR_HEIGHT, corner, slow_hint};
 use web::Pick;
 use windows::colors::{load_colors, save_colors};
 use windows::package::Package;
@@ -1512,7 +1512,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
         // nothing for the editor.
         let fill = editing.then(|| {
             let scale = placement::menu_scale(display, display_w, (out_w, out_h));
-            let bar = (MenuBar::HEIGHT as f32 * scale).ceil() as u32;
+            let bar = (MENU_BAR_HEIGHT as f32 * scale).ceil() as u32;
             let look = (settings.editor_font, settings.editor_size);
             placement::editor_fill(display, (out_w, out_h), look, bar)
         });
@@ -1817,7 +1817,7 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
                 let bar = if i == ui { &menu } else { &closed_bar };
                 let width = menus_apart.map_or(size.0, |place| place.size.0);
                 drawing!(
-                    overlays.bar[i].update(creator, (width, MenuBar::HEIGHT), |fb| {
+                    overlays.bar[i].update(creator, (width, MENU_BAR_HEIGHT), |fb| {
                         bar.draw_bar(fb, font)
                     })
                 );
@@ -1831,8 +1831,8 @@ fn frontend(machine: &mut Machine, recovery: &mut Recovery, start: Start) -> Res
             // height where the bar is placed apart at 1x from a display
             // scaled below 1x.
             let bar_h = match menus_apart {
-                Some(_) => (MenuBar::HEIGHT as f32 * display_w as f32 / display.w).ceil() as u32,
-                None => MenuBar::HEIGHT,
+                Some(_) => (MENU_BAR_HEIGHT as f32 * display_w as f32 / display.w).ceil() as u32,
+                None => MENU_BAR_HEIGHT,
             };
             let bar = ui::Rect {
                 x: 0,

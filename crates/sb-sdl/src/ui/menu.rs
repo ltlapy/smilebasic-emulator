@@ -15,10 +15,12 @@ use sb_runtime::settings::Settings;
 use crate::editor::editor_layout::SIZES;
 use crate::frontend::window::SCALES;
 use crate::ui::{
-    BACKGROUND, BORDER, DISABLED, HIGHLIGHT, PAD, Rect, TEXT, draw_text, fill, outline, text_width,
+    BACKGROUND, BORDER, DISABLED, HIGHLIGHT, MENU_BAR_HEIGHT, PAD, Rect, TEXT, draw_text, fill,
+    outline, text_width,
 };
 
-const ROW_HEIGHT: u32 = 24;
+/// A row of the bar or of an open menu.
+const ROW_HEIGHT: u32 = MENU_BAR_HEIGHT;
 /// The mark before a command: blank, as wide as a check box.
 const NO_MARK: &str = "   ";
 
@@ -863,9 +865,6 @@ impl MenuBar {
             None => Click::Ignored,
         }
     }
-
-    /// The bar's height on the display.
-    pub const HEIGHT: u32 = ROW_HEIGHT;
 
     /// Draws the bar onto a transparent frame as wide as the display; the
     /// open menus are drawn separately, with [`MenuBar::draw_lists`].
